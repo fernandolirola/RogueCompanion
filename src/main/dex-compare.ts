@@ -1,26 +1,18 @@
-// Compara um inimigo com a sua Dex (design, "Comparação com a Dex").
-import { abilityBit, natureBit, DEX_SHINY_BIT, NATURE_NAMES, PASSIVE_UNLOCKED_BIT } from "./constants";
-
-const STAT_SHORT = ["HP", "Atk", "Def", "SpA", "SpD", "Spe"];
+import { abilityBit, natureBit, natureEffect, DEX_SHINY_BIT, NATURE_NAMES, PASSIVE_UNLOCKED_BIT } from "./constants";
 import type { DexEntry, MonSnap } from "./types";
+import { STAT_LABELS } from "./ui/text";
 
 export type NatureRank = { value: number; rank: number; verdict: "boa" | "neutra" | "ruim" };
 
 export type DexCompare = {
-  worth: boolean;
-  /** Motivos curtos para mostrar no card quando vale capturar. */
   reasons: string[];
   perfectIvs: number[];
   newSpecies: boolean;
   newShiny: boolean;
-  betterIvs: Array<{ stat: number; theirs: number; yours: number }> | null;
   nature: { id: number; isNew: boolean; rank: NatureRank } | null;
   ability: { name: string; isNew: boolean };
   passive: { unlocked: boolean; candies: number };
 };
-
-// Natureza n sobe NAT_ORDER[n/5] e baixa NAT_ORDER[n%5] (índices HP, Atk, Def, SpA, SpD, Spe).
-const NAT_ORDER = [1, 2, 5, 3, 4];
 
 /** Peso de cada atributo para a espécie: ataque principal pelos atributos base, depois velocidade e defesas. */
 function speciesWeights(base: number[]): number[] {
@@ -30,12 +22,12 @@ function speciesWeights(base: number[]): number[] {
 }
 
 function natureValue(n: number, w: number[]): number {
-  const up = NAT_ORDER[Math.floor(n / 5)], down = NAT_ORDER[n % 5];
-  return up === down ? 0 : 0.1 * (w[up] - w[down]);
+  const e = natureEffect(n);
+  return e ? 0.1 * (w[e.up] - w[e.down]) : 0;
 }
 
 /** Posição da natureza entre as 25 para essa espécie (1 = melhor) e um veredito simples. */
-export function rankNature(n: number, baseStats: number[]): NatureRank {
+function rankNature(n: number, baseStats: number[]): NatureRank {
   const w = speciesWeights(baseStats);
   const value = natureValue(n, w);
   const rank = 1 + Array.from({ length: 25 }, (_, i) => natureValue(i, w)).filter((v) => v > value + 1e-9).length;
@@ -45,13 +37,6 @@ export function rankNature(n: number, baseStats: number[]): NatureRank {
 export function compareWithDex(enemy: MonSnap, dex: DexEntry | null): DexCompare {
   const newSpecies = !dex || dex.caughtAttr === 0n;
   const newShiny = enemy.shiny && (!dex || (dex.caughtAttr & DEX_SHINY_BIT) === 0n);
-
-  const betterIvs = enemy.ivs
-    ? enemy.ivs.flatMap((theirs, stat) => {
-        const yours = dex?.ivs[stat] ?? 0;
-        return theirs > yours ? [{ stat, theirs, yours }] : [];
-      })
-    : null;
 
   const nature = enemy.nature === null ? null : {
     id: enemy.nature,
@@ -71,11 +56,10 @@ export function compareWithDex(enemy: MonSnap, dex: DexEntry | null): DexCompare
   const reasons = [
     newSpecies ? "Espécie nova" : "",
     newShiny ? "Shiny novo" : "",
-    !newSpecies && ability.isNew ? `Habilidade nova: ${ability.name}` : "",
-    perfectIvs.length ? `IV 31 em ${perfectIvs.map((s) => STAT_SHORT[s]).join(", ")}` : "",
-    goodNewNature ? `Natureza nova e boa: ${NATURE_NAMES[nature!.id]} (posição ${nature!.rank.rank} de 25)` : "",
+    !newSpecies && ability.isNew ? `Habilidade ${ability.name}` : "",
+    perfectIvs.length ? `IV 31 em ${perfectIvs.map((s) => STAT_LABELS[s]).join(", ")}` : "",
+    goodNewNature ? `Natureza ${NATURE_NAMES[nature!.id]}` : "",
   ].filter(Boolean);
-  const worth = reasons.length > 0;
 
-  return { worth, reasons, perfectIvs, newSpecies, newShiny, betterIvs, nature, ability, passive };
+  return { reasons, perfectIvs, newSpecies, newShiny, nature, ability, passive };
 }

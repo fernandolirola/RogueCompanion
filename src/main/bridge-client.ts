@@ -1,4 +1,3 @@
-// Mundo MAIN: conversa com o mundo isolado (chrome.storage) por postMessage.
 import { DEFAULT_SETTINGS, type Settings } from "./redact";
 import type { RunRecord } from "./types";
 

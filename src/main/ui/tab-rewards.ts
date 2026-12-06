@@ -1,9 +1,7 @@
-// Aba Recompensas: opções da tela de itens e da loja com nota e motivo, ou os itens que o time já tem.
 import type { ScoredReward } from "../rewards";
 import type { Assets } from "./assets";
 import { TIER_BALLS, TIER_LABELS, emptyState, esc } from "./text";
 
-/** Nota mínima para a loja marcar "Vale comprar". */
 const BUY_SCORE = 60;
 
 function card(s: ScoredReward, badge: string | null, assets?: Assets): string {
@@ -12,18 +10,36 @@ function card(s: ScoredReward, badge: string | null, assets?: Assets): string {
   return `<div class="${badge ? "frame rw best" : "card rw"}"><div class="row">${u ? `<img class="rw-ic" src="${u}" alt="">` : ""}<div class="grow">`
     + `<div class="name">${esc(s.name)}${cost}${badge ? `<span class="verdict yes">${badge}</span>` : ""}</div>`
     + (s.tier !== undefined && TIER_LABELS[s.tier] ? `<div class="tier t${s.tier}">${assets && assets.item(TIER_BALLS[s.tier]) ? `<img src="${assets.item(TIER_BALLS[s.tier])}" alt="">` : ""}${TIER_LABELS[s.tier]}</div>` : "")
-    + `<div class="score" role="img" aria-label="nota ${s.score} de 100"><i style="width:${Math.max(4, Math.min(100, s.score))}%"></i></div>`
-    + `<div class="why">${esc(s.reason)}</div></div></div></div>`;
+    + `<div class="rseg" role="img" aria-label="nota ${s.score} de 100" title="Nota ${s.score} de 100">${Array.from({ length: 5 }, (_, k) => `<i${k < Math.round(s.score / 20) ? ' class="on"' : ""}></i>`).join("")}</div>`
+    + `<div class="why" title="${esc(s.reason)}">${esc(short(s.reason))}</div></div></div></div>`;
 }
 
-export function renderRewards(scored: ScoredReward[] | null, heldItems: string[], assets?: Assets): string {
+function short(r: string): string {
+  const i = r.indexOf(". ");
+  return i > 0 ? r.slice(0, i + 1) : r;
+}
+
+const RECOMMEND_SCORE = 45;
+
+export type RerollInfo = { cost: number; money: number };
+
+function rerollAdvice(best: number, r: RerollInfo | null | undefined): string {
+  if (!r || !(r.cost > 0)) return "";
+  const cost = `${r.cost.toLocaleString("pt-BR")} de ${r.money.toLocaleString("pt-BR")}`;
+  if (r.cost > r.money) return `<div class="reroll">Reroll custa ${r.cost.toLocaleString("pt-BR")}; você não tem o bastante.</div>`;
+  if (best >= 60) return `<div class="reroll no"><strong>Não vale rerolar</strong>: já tem uma boa opção. Custo ${cost}.</div>`;
+  if (best < 45 && r.cost <= r.money * 0.3) return `<div class="reroll yes"><strong>Vale rerolar</strong>: nenhuma opção ajuda muito e o custo é baixo (${cost}).</div>`;
+  return `<div class="reroll">Reroll custa ${cost}. As opções são medianas; decida pelo seu dinheiro.</div>`;
+}
+
+export function renderRewards(scored: ScoredReward[] | null, heldItems: string[], assets?: Assets, reroll?: RerollInfo | null): string {
   if (scored && scored.length) {
     const picks = scored.filter((s) => s.source === "reward");
     const shop = scored.filter((s) => s.source === "shop");
-    // Só recomenda quando uma opção se destaca; empate não tem vencedor.
-    const clear = picks.length > 1 && picks[0].score > picks[1].score;
+    // Só recomenda quando a melhor é boa de verdade; opções fracas ficam com o conselho de reroll.
+    const clear = picks.length > 0 && picks[0].score >= RECOMMEND_SCORE && (picks.length === 1 || picks[0].score > picks[1].score);
     let h = `<section><h2>Opções desta recompensa</h2><div class="rw-list">`
-      + picks.map((s, i) => card(s, i === 0 && clear ? "Recomendado" : null, assets)).join("") + `</div></section>`;
+      + picks.map((s, i) => card(s, i === 0 && clear ? "Recomendado" : null, assets)).join("") + `</div>${rerollAdvice(picks.length ? Math.max(...picks.map((p) => p.score)) : 0, reroll)}</section>`;
     if (shop.length) {
       h += `<section><h2>Loja</h2><div class="rw-list">`
         + shop.map((s) => card(s, s.score >= BUY_SCORE ? "Vale comprar" : null, assets)).join("") + `</div></section>`;

@@ -1,4 +1,3 @@
-// Mundo isolado: chrome.storage.local <-> postMessage com o mundo MAIN.
 import type { BridgeRequest, BridgeResponse } from "../main/bridge-client";
 import type { RunRecord } from "../main/types";
 
@@ -10,7 +9,7 @@ export type StorageLike = {
   set(items: Record<string, unknown>): Promise<void>;
 };
 
-export function installBridge(storage: StorageLike, win: Window = window, allowedOrigin = "https://pokerogue.net"): () => void {
+function installBridge(storage: StorageLike, win: Window = window, allowedOrigin = "https://pokerogue.net"): () => void {
   const reply = (id: string, value?: unknown, error?: string) => {
     const msg: BridgeResponse = { source: SOURCE, dir: "res", id, value, error };
     win.postMessage(msg, allowedOrigin);

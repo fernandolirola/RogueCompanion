@@ -1,4 +1,3 @@
-// Converte observações do jogo (fase + batalha) em histórico da run.
 import { PHASE } from "./constants";
 import type { BattleSnap, RunRecord, WaveRecord } from "./types";
 import { MODE_NAMES } from "./ui/text";

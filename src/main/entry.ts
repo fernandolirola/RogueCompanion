@@ -1,4 +1,3 @@
-// Ponto de entrada do mundo MAIN: captura a cena, monta o painel e roda o loop de 500 ms.
 import { captureScene, isBattleScene } from "./capture";
 import { createAdapter } from "./adapter";
 import { PHASE } from "./constants";
@@ -9,13 +8,14 @@ import { recommend, risks, suggestSwitch } from "./recommend";
 import { scoreRewards } from "./rewards";
 import { createTracker } from "./run-tracker";
 import type { BattleSnap, BiomeTable, DexEntry, MonSnap, RewardContext, RewardOption, RunRecord, SpeciesDetail } from "./types";
-import { encounterChances, reachChanceWithoutMap, routeWithMap, routeWithoutMap, type BiomeChance } from "./biomes";
+import { encounterChances, reachChanceWithoutMap, routeWithMap, routeWithoutMap, transitionsWithoutMap, type BiomeChance } from "./biomes";
+import { analyzeTeam } from "./type-chart";
 import { checklist } from "./completion";
 import { renderSheet, type SheetRoutes } from "./ui/tab-dex-sheet";
 import { loadRuns, loadSettings, saveRun, saveSettings } from "./bridge-client";
 import { createAssets, type Assets } from "./ui/assets";
 import { mountPanel } from "./ui/panel";
-import { renderBattle, emptyMemory, type RenderMemory } from "./ui/tab-battle";
+import { renderBattle, emptyMemory, nextBiomeSection, teamSection, type NextBiome, type RenderMemory } from "./ui/tab-battle";
 import { renderDex, type DexFilter, type DexRow, type DexSort } from "./ui/tab-dex";
 import { renderRewards } from "./ui/tab-rewards";
 import { bindRunActions, renderRun } from "./ui/tab-run";
@@ -34,6 +34,9 @@ type LoopAdapter = {
   readHeldItems(): string[];
   captureBiomes?(): BiomeTable | null;
   readSpeciesDetail?(rootId: number): SpeciesDetail | null;
+  readCatchContext?(): { balls: number[]; dexCount: number };
+  readBiomeId?(): number | null;
+  readRerollCost?(): number | null;
 };
 
 type LoopPanel = {
@@ -44,6 +47,7 @@ type LoopPanel = {
   currentTab(): Tab;
   body(tab: Tab): HTMLElement;
   setBadge?(tab: Tab, text: string | null): void;
+  updateSettings?(p: Partial<Settings>): void;
 };
 
 export type LoopDeps = {
@@ -56,10 +60,9 @@ export type LoopDeps = {
 };
 
 const DEX_REFRESH_MS = 10_000;
-/** Intervalo entre tentativas de ler a tabela de biomas até conseguir. */
 const BIOME_RETRY_MS = 5_000;
 
-export function createLoop(deps: LoopDeps) {
+function createLoop(deps: LoopDeps) {
   const { adapter, panel, assets } = deps;
   const tracker = createTracker();
   const past = deps.pastRuns;
@@ -90,6 +93,43 @@ export function createLoop(deps: LoopDeps) {
     if (biomeTable) sheetCache.clear();
   };
 
+  // Linha evolutiva de cada starter caçado, para achar a espécie nos pools dos biomas.
+  const lineCache = new Map<number, number[]>();
+  const huntLine = (root: number): number[] => {
+    if (!lineCache.has(root)) lineCache.set(root, adapter.readSpeciesDetail?.(root)?.line.map((l) => l.id) ?? [root]);
+    return lineCache.get(root)!;
+  };
+  const nextBiomes = (hunt: number[]): NextBiome[] | null => {
+    const cur = adapter.readBiomeId?.();
+    const info = biomeTable && cur != null ? biomeTable.get(cur) : undefined;
+    if (!biomeTable || !info) return null;
+    if (!dexRows.length) dexRows = adapter.listDex();
+    const caught = new Map(dexRows.map((r) => [r.speciesId, r.caughtAttr]));
+    const names = new Map(dexRows.map((r) => [r.speciesId, r.name]));
+    return [...transitionsWithoutMap(info)].map(([biome, chanceNoMap]) => {
+      const ids = new Set<number>();
+      for (const tier of Object.values(biomeTable!.get(biome)?.pool ?? {})) for (const list of Object.values(tier)) for (const id of list) ids.add(Number(id));
+      const huntNames = hunt.filter((root) => huntLine(root).some((id) => ids.has(id))).map((root) => names.get(root) ?? `#${root}`);
+      const uncaught = [...ids].filter((id) => caught.has(id) && !caught.get(id)).length;
+      return { biome, chanceNoMap, huntNames, uncaught };
+    }).sort((a, b) => b.huntNames.length - a.huntNames.length || b.chanceNoMap - a.chanceNoMap);
+  };
+  const teamNow = () => {
+    const party = adapter.readParty();
+    return party.length ? analyzeTeam(party, (def, t) => adapter.effectiveness(def.uid, t, -1)) : null;
+  };
+  const beeped = new Set<number>();
+  let audio: AudioContext | null = null;
+  const beep = () => {
+    try {
+      audio ??= new AudioContext();
+      const o = audio.createOscillator(), g = audio.createGain();
+      o.type = "triangle"; o.frequency.setValueAtTime(880, audio.currentTime); o.frequency.setValueAtTime(1320, audio.currentTime + 0.12);
+      g.gain.setValueAtTime(0.08, audio.currentTime); g.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.35);
+      o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + 0.35);
+    } catch { /* sem áudio */ }
+  };
+
   const draw = (tab: Tab, sig: string, html: () => string) => {
     if (lastSig[tab] === sig) return;
     lastSig[tab] = sig;
@@ -103,6 +143,8 @@ export function createLoop(deps: LoopDeps) {
       dexAt = now;
       dexDataSig = dexRows.map((r) => `${r.speciesId}:${r.caughtAttr}:${r.natureAttr}:${r.abilityAttr}:${r.passiveAttr}:${r.candyCount}:${r.ivs.join(".")}`).join("|");
     }
+    const hunt = deps.getSettings().hunt ?? [];
+    for (const r of dexRows) r.hunted = hunt.includes(r.speciesId);
     if (dexState.open !== null) {
       const id = dexState.open;
       if (!detailCache || detailCache.id !== id || detailCache.sig !== dexDataSig) {
@@ -123,17 +165,17 @@ export function createLoop(deps: LoopDeps) {
           if (biomeTable) sheetCache.set(id, cached);
         }
         const items = checklist(detail);
-        const sig = JSON.stringify(["sheet", id, dexDataSig, !!biomeTable]);
-        draw("dex", sig, () => renderSheet(detail, items, cached!.chances, cached!.routes, assets));
+        const hunting = hunt.includes(id);
+        const sig = JSON.stringify(["sheet", id, dexDataSig, !!biomeTable, hunting]);
+        draw("dex", sig, () => renderSheet(detail, items, cached!.chances, cached!.routes, assets, hunting));
         return;
       }
       dexState.open = null;
     }
-    const sig = JSON.stringify([dexState, dexDataSig]);
+    const sig = JSON.stringify([dexState, dexDataSig, hunt]);
     draw("dex", sig, () => renderDex(dexRows, dexState.filter, dexState.query, dexState.page, dexState.sort, assets));
   };
 
-  // Eventos da aba Dex e da aba Run (delegação no corpo de cada aba)
   const dexBody = panel.body("dex");
   const scroller = (): HTMLElement => dexBody.closest<HTMLElement>(".rc") ?? dexBody;
   dexBody.addEventListener("click", (e) => {
@@ -142,6 +184,14 @@ export function createLoop(deps: LoopDeps) {
       dexState.open = null;
       renderDexNow();
       scroller().scrollTop = listScroll;
+      return;
+    }
+    if (t.closest("[data-act='hunt-toggle']") && dexState.open !== null) {
+      const id = dexState.open;
+      const hunt = deps.getSettings().hunt ?? [];
+      panel.updateSettings?.({ hunt: hunt.includes(id) ? hunt.filter((x) => x !== id) : [...hunt, id] });
+      // A configuração chega pelo onSettings no mesmo tick; redesenha já.
+      renderDexNow();
       return;
     }
     const card = t.closest<HTMLElement>("[data-root]");
@@ -204,7 +254,6 @@ export function createLoop(deps: LoopDeps) {
       panel.setHiddenState(state);
       const battle = raw ? redact(raw, allow) : null;
 
-      // Recompensas: entrada e saída da tela de itens
       const inRewards = phase === PHASE.rewards;
       let reward: string | null = null;
       if (inRewards && prevPhase !== PHASE.rewards) {
@@ -230,15 +279,25 @@ export function createLoop(deps: LoopDeps) {
       const runNow = tracker.current();
       panel.setBadge?.("run", runNow ? String(runNow.reachedWave) : null);
       panel.setBadge?.("rewards", inRewards ? "●" : null);
+      panel.setBadge?.("battle", battle?.enemy.some((f) => f.shiny) ? "✦" : null);
+
+      const shinyUids = battle ? battle.enemy.filter((f) => f.shiny).map((f) => f.uid) : [];
+      for (const uid of shinyUids) if (!beeped.has(uid)) { beeped.add(uid); if (s.shinySound) beep(); }
+      const hunt = s.hunt ?? [];
+      const biomeTime = phase === "SelectBiomePhase" || (!!battle && battle.wave % 10 === 0);
+      const next = biomeTime ? nextBiomes(hunt) : null;
 
       const tab = panel.currentTab();
       if (tab === "battle") {
         if (!battle) {
-          draw("battle", "none", () => emptyState(assets, "pb", "Nenhuma batalha agora. O painel atualiza sozinho quando um inimigo aparecer."));
+          const team = teamNow();
+          draw("battle", JSON.stringify(["none", next, team]), () => nextBiomeSection(next) + emptyState(assets, "pb", "Nenhuma batalha agora. O painel atualiza sozinho quando um inimigo aparecer.") + teamSection(team, assets));
         } else {
           const eff = (def: MonSnap, type: number, atk: MonSnap) => adapter.effectiveness(def.uid, type, atk.uid, !allow);
           const dmg = (a: MonSnap, t: MonSnap, m: MonSnap["moves"][number]) => damageFor({ adapter, allowHidden: allow, effectiveness: eff }, a, t, m);
-          const sig = JSON.stringify([battle, state]);
+          const catchCtx = adapter.readCatchContext?.();
+          const team = teamNow();
+          const sig = JSON.stringify([battle, state, catchCtx, team, hunt, next]);
           if (lastSig.battle !== sig) {
             const dex = new Map<number, DexCompare>();
             const dexIvs = new Map<number, number[]>();
@@ -250,6 +309,7 @@ export function createLoop(deps: LoopDeps) {
             const out = renderBattle({
               battle, picks: recommend(battle, dmg, eff), risks: risks(battle, dmg, eff), swap: suggestSwitch(battle, dmg, eff),
               dex, dexIvs, hidden: state, assets, effectiveness: eff, prev: memory,
+              catchCtx, team, hunt, nextBiome: next,
             });
             memory = out.memory;
             draw("battle", sig, () => out.html);
@@ -266,9 +326,12 @@ export function createLoop(deps: LoopDeps) {
       } else if (tab === "dex") {
         renderDexNow();
       } else if (tab === "rewards") {
-        const scored = rewardOptions ? scoreRewards(rewardOptions, adapter.readRewardContext()) : null;
+        const ctx = adapter.readRewardContext();
+        const scored = rewardOptions ? scoreRewards(rewardOptions, ctx) : null;
         const held = scored ? [] : adapter.readHeldItems();
-        draw("rewards", JSON.stringify([scored, held]), () => renderRewards(scored, held, assets));
+        const cost = scored ? adapter.readRerollCost?.() ?? null : null;
+        const reroll = cost != null ? { cost, money: ctx.money } : null;
+        draw("rewards", JSON.stringify([scored, held, reroll]), () => renderRewards(scored, held, assets, reroll));
       }
     } catch (e) {
       for (const k of Object.keys(lastSig)) delete lastSig[k as Tab];
@@ -279,7 +342,6 @@ export function createLoop(deps: LoopDeps) {
 
   return {
     tick,
-    /** Chamado quando o usuário clica numa aba. */
     userPickedTab(tab: Tab) {
       if (prevPhase === PHASE.rewards && tab !== "rewards") pickedDuringRewards = true;
       delete lastSig[tab];
@@ -292,8 +354,7 @@ const CAPTURE_RETRY_MS = 5000;
 const CAPTURE_MAX_ATTEMPTS = 8;
 const CAPTURE_WARN_AFTER = 3;
 
-/** Tenta capturar a cena com espera crescente (5 s, 10 s, 20 s... até 60 s) e desiste depois de maxAttempts. */
-export async function captureWithRetry(
+async function captureWithRetry(
   capture: () => Promise<unknown | null>,
   onFail: () => void,
   sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -338,7 +399,6 @@ export async function start(): Promise<void> {
 
 const LOADING_HTML = `<div class="skel" role="status" aria-label="Procurando o jogo"><i></i><i></i><i class="short"></i><i></i><i class="short"></i></div>`;
 
-declare const __RC_TEST__: boolean | undefined;
-if (typeof __RC_TEST__ === "undefined" && typeof window !== "undefined" && location.hostname === "pokerogue.net") {
+if (location.hostname === "pokerogue.net") {
   void start();
 }

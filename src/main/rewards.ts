@@ -1,23 +1,20 @@
-// Nota de 0 a 100 para cada opção da recompensa e da loja, pensando no time atual.
-import { NATURE_NAMES, TYPE_NAMES } from "./constants";
+import { NATURE_NAMES, TYPE_NAMES, natureEffect } from "./constants";
+import { TYPE_CHART, uncoveredTypes } from "./type-chart";
 import type { MonSnap, PartyMon, RewardContext, RewardOption } from "./types";
-import { TYPE_LABELS } from "./ui/text";
+import { STAT_LABELS, TYPE_LABELS } from "./ui/text";
 
 export type ScoredReward = { name: string; score: number; reason: string; icon?: string; source: RewardOption["source"]; cost: number; tier?: number };
 
 /** Bônus por raridade do item, só para itens que servem ao time (nota base 20 ou mais). */
 const TIER_BONUS = [0, 4, 8, 12, 16, 8];
 
-const STAT = ["HP", "Atk", "Def", "SpA", "SpD", "Spe"];
-/** Ordem da tabela de naturezas: natureza n sobe NAT_ORDER[n/5] e baixa NAT_ORDER[n%5] (índices de STAT). */
-const NAT_ORDER = [1, 2, 5, 3, 4];
 const BERRY_NAMES = ["Sitrus", "Lum", "Enigma", "Liechi", "Ganlon", "Petaya", "Apicot", "Salac", "Lansat", "Starf", "Leppa"];
 const MASTER_BALL = 4;
 
 const clamp = (n: number) => Math.max(0, Math.min(100, Math.round(n)));
 
 /** Quanto o Pokémon usa cada atributo: ataque principal pelo dano dos golpes, depois velocidade e defesas. */
-export function statWeights(m: MonSnap): number[] {
+function statWeights(m: MonSnap): number[] {
   let phys = 0, spec = 0;
   for (const mv of m.moves) {
     if (mv.power <= 0 || mv.category === 2) continue;
@@ -27,11 +24,6 @@ export function statWeights(m: MonSnap): number[] {
   if (phys + spec === 0) { phys = m.baseStats[1] ?? 1; spec = m.baseStats[3] ?? 1; }
   const p = phys / (phys + spec);
   return [0.3, p, 0.3, 1 - p, 0.3, 0.6];
-}
-
-export function natureEffect(n: number): { up: number; down: number } | null {
-  const up = NAT_ORDER[Math.floor(n / 5)], down = NAT_ORDER[n % 5];
-  return up === down ? null : { up, down };
 }
 
 const natureValue = (n: number, w: number[]) => {
@@ -53,7 +45,7 @@ function bestOf<T>(items: T[], value: (t: T) => number): { item: T; value: numbe
 function scoreMint(o: RewardOption, mons: PartyMon[]): [number, string] {
   const mint = o.nature!;
   const e = natureEffect(mint);
-  const effect = e ? `+${STAT[e.up]}, -${STAT[e.down]}` : "neutra";
+  const effect = e ? `+${STAT_LABELS[e.up]}, -${STAT_LABELS[e.down]}` : "neutra";
   const best = bestOf(mons.filter((m) => m.nature !== null), (m) => natureValue(mint, statWeights(m)) - natureValue(m.nature!, statWeights(m)));
   const unlock = mons.find((m) => o.unlocksFor?.includes(m.uid));
   const bonus = unlock ? 20 : 0;
@@ -74,7 +66,7 @@ function scoreBerry(o: RewardOption, mons: PartyMon[]): [number, string] {
     const best = bestOf(mons, (m) => statWeights(m)[s]);
     if (!best) return [20, `${name}: ninguém para segurar.`];
     const base = s === 2 || s === 4 ? 25 : 20;
-    return [clamp(base + best.value * 40), `${name} (+${STAT[s]} com HP baixo) rende mais em ${best.item.name}, ${role(best.item)}.`];
+    return [clamp(base + best.value * 40), `${name} (+${STAT_LABELS[s]} com HP baixo) rende mais em ${best.item.name}, ${role(best.item)}.`];
   }
   const flat: Record<number, [number, string]> = {
     0: [55, "cura 25% do HP quando fica abaixo da metade"],
@@ -99,24 +91,32 @@ function scoreTm(o: RewardOption, mons: PartyMon[]): [number, string] {
     const weakest = m.moves.length < 4 ? 0 : Math.min(...(dmg.length ? dmg.map((x) => value(m, x.power, x.type, x.category)) : [0]));
     return value(m, mv.power, mv.type, mv.category) - weakest;
   })!;
-  if (best.value <= 0) return [15, `Não supera os golpes atuais de quem aprende (${users.map((m) => m.name).join(", ")}).`];
-  return [Math.min(90, clamp(20 + best.value / 2)), `${best.item.name} ganharia um golpe de ${TYPE_LABELS[mv.type] ?? "?"} com ${mv.power} de poder, melhor que o mais fraco dele.`];
+  // Cobertura: tipos que hoje nenhum golpe do time acerta super efetivo e este acertaria.
+  const covers = uncoveredTypes(mons).filter((d) => TYPE_CHART[mv.type]?.[d] >= 2);
+  const coverText = covers.length ? ` Passa a acertar super efetivo: ${covers.map((d) => TYPE_LABELS[d] ?? "?").join(", ")}.` : "";
+  const bonus = covers.length ? 10 : 0;
+  if (best.value <= 0) return [15 + bonus, `Não supera os golpes atuais de quem aprende (${users.map((m) => m.name).join(", ")}).${coverText}`];
+  return [Math.min(90, clamp(20 + best.value / 2) + bonus), `${best.item.name} ganharia um golpe de ${TYPE_LABELS[mv.type] ?? "?"} com ${mv.power} de poder, melhor que o mais fraco dele.${coverText}`];
 }
 
 function scoreHeal(o: RewardOption, ctx: RewardContext, mons: PartyMon[]): [number, string] {
   const id = o.id;
   const users = o.usableBy ? mons.filter((m) => o.usableBy!.includes(m.uid)) : mons;
   const fainted = ctx.party.filter((m) => m.fainted);
-  if (/REVIVE/.test(id)) return fainted.length ? [85, `Revive ${fainted[0].name}.`] : [5, "Ninguém desmaiado."];
+  // Em outros idiomas o id pode faltar: um item que só desmaiados podem usar é um Revive.
+  const reviveLike = !!o.usableBy?.length && users.every((m) => m.fainted);
+  if (/REVIVE/.test(id) || (reviveLike && id !== "SACRED_ASH")) return fainted.length ? [85, `Revive ${fainted[0].name}.`] : [5, "Ninguém desmaiado."];
   if (id === "SACRED_ASH") return fainted.length ? [clamp(60 + 10 * fainted.length), `Revive ${fainted.map((m) => m.name).join(", ")}.`] : [5, "Ninguém desmaiado."];
-  if (/ETHER|ELIXIR/.test(id)) return users.length ? [40, `Recupera PP de ${users[0].name}.`] : [5, "Nenhum golpe sem PP."];
+  if (/ETHER|ELIXIR/.test(id)) return users.length ? [30, `Recupera PP de ${users[0].name}.`] : [5, "Nenhum golpe sem PP."];
   if (id === "FULL_HEAL") return users.length ? [65, `Cura o status de ${users[0].name}.`] : [5, "Ninguém com status."];
   if (!users.length) return [5, "Ninguém precisa de cura."];
   const h = o.heal ?? { points: 0, percent: 100 };
-  const best = bestOf(users.filter((m) => !m.fainted), (m) => Math.min(Math.max(h.points, (h.percent / 100) * m.maxHp), m.maxHp - m.hp) / m.maxHp);
-  if (!best || best.value <= 0) return [5, "Ninguém precisa de cura."];
+  // Vale pelo quanto cura e pela urgência: curar quem está com 73% rende pouco, quem está com 15% rende muito.
+  const healed = (m: PartyMon) => Math.min(Math.max(h.points, (h.percent / 100) * m.maxHp), m.maxHp - m.hp) / m.maxHp;
+  const best = bestOf(users.filter((m) => !m.fainted && healed(m) > 0), (m) => healed(m) * 60 + (1 - m.hpFraction) * 40);
+  if (!best) return [5, "Ninguém precisa de cura."];
   const pct = Math.round(best.item.hpFraction * 100);
-  return [clamp(15 + best.value * 85), `Cura ${best.item.name}, que está com ${pct}% de HP.`];
+  return [clamp(best.value), `Cura ${best.item.name}, que está com ${pct}% de HP.`];
 }
 
 function scoreBall(o: RewardOption, ctx: RewardContext): [number, string] {
@@ -157,7 +157,7 @@ function scoreOne(o: RewardOption, ctx: RewardContext): [number, string] {
   if (id === "BASE_STAT_BOOSTER" && o.stat !== undefined) {
     const s = o.stat;
     const best = bestOf(alive, (m) => statWeights(m)[s]);
-    return best ? [clamp(25 + best.value * 35), `+${STAT[s]} rende mais em ${best.item.name}.`] : [25, `Aumenta ${STAT[s]}.`];
+    return best ? [clamp(25 + best.value * 35), `+${STAT_LABELS[s]} rende mais em ${best.item.name}.`] : [25, `Aumenta ${STAT_LABELS[s]}.`];
   }
   if (/^(LEFTOVERS|SHELL_BELL)$/.test(id)) return [55, "Cura um pouco a cada turno."];
   if (/^(SHINY_CHARM|ABILITY_CHARM|CATCHING_CHARM|IV_SCANNER|OVAL_CHARM|HEALING_CHARM|BERRY_POUCH|CANDY_JAR)$/.test(id)) return [55, "Efeito passivo para o resto da run."];

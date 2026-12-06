@@ -1,4 +1,3 @@
-// Gate e redação da informação escondida.
 import { DAILY_MODE_ID } from "./constants";
 import type { BattleSnap, MonSnap } from "./types";
 
@@ -11,6 +10,8 @@ export type Settings = {
   floatRect: { x: number; y: number; w: number; h: number } | null;
   sideWidth: number | null;
   tab: Tab;
+  shinySound: boolean;
+  hunt: number[];
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -20,6 +21,8 @@ export const DEFAULT_SETTINGS: Settings = {
   floatRect: null,
   sideWidth: null,
   tab: "battle",
+  shinySound: true,
+  hunt: [],
 };
 
 export function canUseHidden(s: Settings, modeId: number | null): boolean {

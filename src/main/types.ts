@@ -1,5 +1,3 @@
-// Snapshots simples do estado do jogo. Só o adaptador conhece os objetos do jogo.
-
 /** type: tipo que o jogo usa de fato (Tera Blast, Weather Ball, Hidden Power, habilidades "-ate"). variable: golpe de dano sem poder fixo (Electro Ball, Low Kick...). */
 export type MoveSnap = { id: number; name: string; type: number; power: number; accuracy: number; category: 0 | 1 | 2; priority: number; variable?: boolean };
 
@@ -13,13 +11,18 @@ export type MonSnap = {
   illusion?: { name: string; speciesId: number; shiny: boolean; types: number[] } | null;
   /** Só inimigos: dá para jogar Poké Ball comum agora (não é treinador, chefe com escudo, nem luta proibida). */
   catchable?: boolean;
+  /** Batalha dupla: dá para capturar só quando sobrar um inimigo (o jogo recusa a bola com dois em campo). */
+  catchLater?: boolean;
+  /** Taxa de captura da espécie (species.catchRate) e status atual (StatusEffect: 0 nenhum, 1 Poison, 2 Toxic, 3 Paralysis, 4 Sleep, 5 Freeze, 6 Burn). */
+  catchRate?: number;
+  statusEffect?: number;
   /** Só inimigos selvagens: faixa de raridade no bioma atual (BiomePoolTier: 0 comum .. 4 ultra raro, 5..8 chefe), ou null. */
   rarity?: number | null;
   /** Chance (%) de essa espécie aparecer num encontro deste bioma agora: chance da faixa / espécies da faixa. */
   rarityPct?: number | null;
 };
 
-export type BattleSnap = { wave: number; modeId: number | null; weather: number | null; player: MonSnap[]; enemy: MonSnap[]; bench: MonSnap[] };
+export type BattleSnap = { wave: number; modeId: number | null; weather: number | null; terrain?: number | null; player: MonSnap[]; enemy: MonSnap[]; bench: MonSnap[] };
 
 export type DexEntry = { ivs: number[]; natureAttr: bigint; caughtAttr: bigint; caughtCount: number; abilityAttr: number; passiveAttr: number; candyCount: number };
 

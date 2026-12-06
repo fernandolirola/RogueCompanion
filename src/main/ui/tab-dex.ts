@@ -1,15 +1,15 @@
-// Aba Dex: cartões por starter com ícone, IVs, naturezas, habilidades e doces até a passiva.
 import { DEX_SHINY_BIT, PASSIVE_CANDY_COST, PASSIVE_UNLOCKED_BIT } from "../constants";
 import type { DexEntry } from "../types";
 import type { Assets } from "./assets";
 import { STAT_LABELS, esc, plural } from "./text";
 
-export type DexRow = { speciesId: number; name: string; cost: number | null; iconKey?: string; iconFrame?: string } & DexEntry;
-export type DexFilter = "all" | "uncaught" | "noShiny" | "passiveLocked" | "canBuy";
+export type DexRow = { speciesId: number; name: string; cost: number | null; iconKey?: string; iconFrame?: string; hunted?: boolean } & DexEntry;
+export type DexFilter = "all" | "hunt" | "uncaught" | "noShiny" | "passiveLocked" | "canBuy";
 export type DexSort = "dex" | "ivs" | "candy";
 
-export const DEX_FILTERS: Array<{ id: DexFilter; label: string }> = [
+const DEX_FILTERS: Array<{ id: DexFilter; label: string }> = [
   { id: "all", label: "Todos" },
+  { id: "hunt", label: "Caçando" },
   { id: "uncaught", label: "Não capturados" },
   { id: "noShiny", label: "Sem shiny" },
   { id: "passiveLocked", label: "Passiva bloqueada" },
@@ -39,8 +39,9 @@ const passiveProgress = (r: DexRow) => {
   return c ? r.candyCount / c : -1;
 };
 
-export function filterDex(rows: DexRow[], f: DexFilter): DexRow[] {
+function filterDex(rows: DexRow[], f: DexFilter): DexRow[] {
   switch (f) {
+    case "hunt": return rows.filter((r) => r.hunted);
     case "uncaught": return rows.filter((r) => !caught(r));
     case "noShiny": return rows.filter((r) => caught(r) && !shiny(r));
     case "passiveLocked": return rows.filter((r) => caught(r) && !passiveUnlocked(r));
@@ -98,7 +99,7 @@ function card(r: DexRow, assets?: Assets): string {
     : "";
 
   return `<li class="dx${caught(r) ? "" : " dx-un"}" data-root="${r.speciesId}" role="button" tabindex="0" aria-label="Abrir ficha de ${esc(r.name)}">${icon ? `<img class="ic" src="${icon}" alt="">` : '<span class="ic"></span>'}`
-    + `<div class="dx-main"><div class="dx-name"><strong>${esc(r.name)}</strong><span class="dx-no">#${no}</span></div>${ivs}${tags}</div>${side}</li>`;
+    + `<div class="dx-main"><div class="dx-name">${r.hunted ? '<span class="hunt-star" title="Na lista de caça">★</span>' : ""}<strong>${esc(r.name)}</strong><span class="dx-no">#${no}</span></div>${ivs}${tags}</div>${side}</li>`;
 }
 
 export function renderDex(rows: DexRow[], filter: DexFilter, query: string, page = 0, sort: DexSort = "dex", assets?: Assets): string {

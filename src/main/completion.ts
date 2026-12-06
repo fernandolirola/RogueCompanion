@@ -1,4 +1,3 @@
-// O que falta para completar um starter na Dex (os seis grupos escolhidos pelo usuário).
 import { NATURE_NAMES, PASSIVE_CANDY_COST, PASSIVE_UNLOCKED_BIT, natureBit } from "./constants";
 import type { SpeciesDetail } from "./types";
 import { STAT_LABELS } from "./ui/text";

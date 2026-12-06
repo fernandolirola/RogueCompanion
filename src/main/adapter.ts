@@ -2,7 +2,7 @@
 import { SIMULATED_DAMAGE_IS_SAFE, PHASE, natureBit } from "./constants";
 import type { BattleSnap, BiomeInfo, BiomeTable, DexEntry, MonSnap, MoveSnap, PartyMon, RewardContext, RewardOption, SpeciesDetail } from "./types";
 
-export class AdapterError extends Error {}
+class AdapterError extends Error {}
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -60,6 +60,8 @@ function monSnap(p: Any): MonSnap {
     statStages: safe(() => [...p.summonData.statStages], []),
     moves: safe(() => p.moveset.filter(Boolean).map((m: Any) => moveSnap(m, p)), []),
     revealedMoveIds: safe(() => [...new Set<number>(p.getLastXMoves(0).map((t: Any) => t.move))], []),
+    catchRate: safe(() => Number(p.species.catchRate) || 0, 0),
+    statusEffect: safe(() => Number(p.status?.effect) || 0, 0),
     iconKey: safe(() => p.getIconAtlasKey(), ""),
     iconFrame: safe(() => String(p.getIconId()), ""),
     illusion: safe(() => {
@@ -79,8 +81,6 @@ const BATTLE_MYSTERY = 3;
 const rarityFields = (r: { tier: number; pct: number } | null) => ({ rarity: r ? r.tier : null, rarityPct: r ? r.pct : null });
 const shielded = (p: Any) => safe(() => !!p.isBoss() && p.bossSegmentIndex >= 1, false);
 
-export type Adapter = ReturnType<typeof createAdapter>;
-
 export function createAdapter(scene: unknown) {
   const S = scene as Any;
   if (!S || typeof S.getEnemyField !== "function" || typeof S.getPlayerParty !== "function") {
@@ -91,6 +91,11 @@ export function createAdapter(scene: unknown) {
     ...safe(() => S.getPlayerField(true), [] as Any[]),
     ...safe(() => S.getEnemyField(true), [] as Any[]),
   ].filter(Boolean);
+
+  const ballCounts = (): number[] => {
+    const counts = safe(() => S.pokeballCounts as Record<number, number>, {} as Record<number, number>);
+    return [0, 1, 2, 3, 4].map((i) => Number(counts?.[i]) || 0);
+  };
 
   const currentPhase = () => safe(() => S.phaseManager.getCurrentPhase(), null as Any);
 
@@ -104,7 +109,8 @@ export function createAdapter(scene: unknown) {
         const pool = S.arena.pokemonPool as Record<string, unknown[]>;
         const ids = [safe(() => p.species.speciesId, -1), safe(() => p.species.getRootSpeciesId(true), -1)];
         const tiers = Object.keys(pool).map(Number).sort((a, b) => a - b);
-        const order = safe(() => !!p.isBoss(), false) ? [...tiers.filter((t) => t >= 5), ...tiers.filter((t) => t < 5)] : tiers;
+        // Onda comum só sorteia das faixas 0-4 e onda de chefe das 5-8; a espécie evoluída aparece pela base (raiz).
+        const order = safe(() => !!p.isBoss(), false) ? tiers.filter((t) => t >= 5) : tiers.filter((t) => t < 5);
         const idOf = (e: unknown) => (typeof e === "number" ? e : Number(Object.keys(e as object)[0]));
         for (const id of ids) for (const t of order) {
           const list = pool[t] ?? [];
@@ -127,13 +133,16 @@ export function createAdapter(scene: unknown) {
         wave: safe(() => S.currentBattle.waveIndex, 0),
         modeId: safe(() => S.gameMode.modeId, null),
         weather: safe(() => S.arena.weather.weatherType, null),
+        terrain: safe(() => S.arena.terrain?.terrainType ?? 0, null),
         player: playerRaw.map(monSnap),
-        enemy: enemyRaw.map((p: Any) => ({ ...monSnap(p), catchable: battleAllowsCatch() && !shielded(p), ...rarityFields(wild ? rarityOf(p) : null) })),
+        enemy: enemyRaw.map((p: Any) => {
+          const ok = battleAllowsCatch() && !shielded(p);
+          return { ...monSnap(p), catchable: ok && enemyRaw.length === 1, catchLater: ok && enemyRaw.length > 1, ...rarityFields(wild ? rarityOf(p) : null) };
+        }),
         bench: benchRaw.map(monSnap),
       };
     },
 
-    /** Time inteiro (vivos), mesmo fora de batalha. */
     readParty(): MonSnap[] {
       return safe(() => S.getPlayerParty() as Any[], [] as Any[]).filter(alive).map(monSnap);
     },
@@ -254,7 +263,8 @@ export function createAdapter(scene: unknown) {
         const t = safe(() => o.type, {} as Any);
         const filter = safe(() => (typeof t.selectFilter === "function" ? t.selectFilter : null), null as Any);
         const r: RewardOption = {
-          id: String(safe(() => t.id, "")),
+          // Itens da loja chegam sem id; o nome em inglês vira o id (Full Heal → FULL_HEAL).
+          id: String(safe(() => t.id, "")) || String(safe(() => t.name, "")).toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_|_$/g, ""),
           name: safe(() => t.name, "?"),
           description: safe(() => t.getDescription(), ""),
           icon: safe(() => String(t.iconImage), ""),
@@ -288,18 +298,16 @@ export function createAdapter(scene: unknown) {
       return [...opts.map((o: Any) => read(o, "reward")), ...shop.map((o: Any) => read(o, "shop"))];
     },
 
-    /** Dinheiro, bolas e o time inteiro (com desmaiados) para dar nota às recompensas. */
     readRewardContext(): RewardContext {
       const party = safe(() => S.getPlayerParty() as Any[], [] as Any[]).map((p: Any): PartyMon => ({
         ...monSnap(p),
         fainted: safe(() => p.hp, 0) <= 0,
         status: safe(() => !!p.status && p.status.effect > 0, false),
       }));
-      const counts = safe(() => S.pokeballCounts as Record<number, number>, {} as Record<number, number>);
-      return { money: safe(() => S.money, 0), balls: [0, 1, 2, 3, 4].map((i) => safe(() => counts[i] ?? 0, 0)), party };
+      return { money: safe(() => S.money, 0), balls: ballCounts(), party };
     },
 
-    /** Itens segurados pelo time: "Nome ×N (Pokémon)". Não verificado ao vivo. */
+    /** Itens segurados pelo time: "Nome ×N (Pokémon)". */
     readHeldItems(): string[] {
       const party = safe(() => S.getPlayerParty() as Any[], [] as Any[]);
       const byId = new Map(party.map((p: Any) => [safe(() => p.id, -1), safe(() => p.name, "?")]));
@@ -342,6 +350,23 @@ export function createAdapter(scene: unknown) {
         if (info) out.set(Number(id), info);
       }
       return out.size ? out : null;
+    },
+
+    readCatchContext(): { balls: number[]; dexCount: number } {
+      const dex = safe(() => Object.values(S.gameData.dexData as Record<string, Any>), [] as Any[]);
+      return {
+        balls: ballCounts(),
+        dexCount: dex.filter((d: Any) => safe(() => toBig(d.caughtAttr) !== 0n, false)).length,
+      };
+    },
+
+    readBiomeId(): number | null { return safe(() => Number(S.arena.biomeId), null); },
+
+    /** Custo do reroll pela própria função do jogo (só calcula), ou null fora da tela de recompensa. */
+    readRerollCost(): number | null {
+      const ph = currentPhase();
+      if (!ph || safe(() => ph.phaseName, "") !== PHASE.rewards) return null;
+      return safe(() => Number(ph.getRerollCost(!!S.lockModifierTiers)), null);
     },
 
     windowType(): number { return safe(() => S.windowType, 0); },

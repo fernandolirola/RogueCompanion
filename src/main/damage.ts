@@ -1,4 +1,3 @@
-// Dano real (função do jogo, via adaptador) e estimado (fórmula do jogo com valores médios).
 // Fórmulas de src/field/pokemon.ts: calculateStats (linha 1579) e getBaseDamage (linha 3600).
 import { SIMULATED_ROLL } from "./constants";
 import type { MonSnap, MoveSnap } from "./types";
@@ -6,7 +5,7 @@ import type { MonSnap, MoveSnap } from "./types";
 const AVG_IV = 15;
 const ROLL = SIMULATED_ROLL === "max" ? 1 : 0.85;
 /** Poder usado na estimativa para golpes sem poder fixo: a fórmula real depende de valores escondidos (velocidade, peso). */
-export const VARIABLE_POWER_GUESS = 60;
+const VARIABLE_POWER_GUESS = 60;
 
 export function averagedStats(baseStats: number[], level: number): number[] {
   return baseStats.map((b, i) => {
@@ -26,7 +25,7 @@ export function effectiveStat(m: MonSnap, stat: number): number {
   return Math.max(1, Math.floor(base * stageMultiplier(m.statStages[stat - 1] ?? 0)));
 }
 
-export function estimateDamage(attacker: MonSnap, target: MonSnap, move: MoveSnap, typeEffectiveness: number): number {
+function estimateDamage(attacker: MonSnap, target: MonSnap, move: MoveSnap, typeEffectiveness: number): number {
   if (move.category === 2 || typeEffectiveness <= 0) return 0;
   const power = move.power > 0 ? move.power : VARIABLE_POWER_GUESS;
   const physical = move.category === 0;

@@ -1,11 +1,10 @@
-// Shadow DOM do painel: cabeçalho, abas, modos Lateral/Flutuante, interruptor e aviso de trapaça.
 import type { Settings, Tab } from "../redact";
 import { CSS } from "./styles";
 import { HIDDEN_STATE_TEXT, esc } from "./text";
 import { applyLayout } from "./layout";
 
-export const CHEAT_TITLE = "Mostrar informação escondida?";
-export const CHEAT_TEXT = "Isso mostra IVs, natureza e golpes do inimigo que o jogo esconde. É uma vantagem que o jogo normal não dá e equivale a trapaça. Continua bloqueado no Daily Run.";
+const CHEAT_TITLE = "Mostrar informação escondida?";
+const CHEAT_TEXT = "Isso mostra IVs, natureza e golpes do inimigo que o jogo esconde. É uma vantagem que o jogo normal não dá e equivale a trapaça. Continua bloqueado no Daily Run.";
 
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: "battle", label: "Batalha" },
@@ -24,7 +23,6 @@ export type PanelOpts = {
   theme?: { windowImage: string; colors: { edge: string; inner: string; center: string } };
 };
 
-export type Panel = ReturnType<typeof mountPanel>;
 
 export function mountPanel(opts: PanelOpts) {
   const settings: Settings = { ...opts.settings };
@@ -52,6 +50,7 @@ export function mountPanel(opts: PanelOpts) {
     </header>
     <div class="opts" id="rc-opts" hidden>
       <label class="switch"><input type="checkbox" role="switch" id="rc-hidden"> Mostrar informação escondida</label>
+      <label class="switch"><input type="checkbox" role="switch" id="rc-sound"> Som quando aparecer shiny</label>
       <span class="chip hidden-state off">${HIDDEN_STATE_TEXT.off}</span>
     </div>
     <nav role="tablist">${TABS.map((t) => `<button type="button" role="tab" data-tab="${t.id}" id="rc-tab-${t.id}" aria-controls="rc-body-${t.id}">${t.label}<span class="badge" hidden></span></button>`).join("")}</nav>
@@ -85,6 +84,9 @@ export function mountPanel(opts: PanelOpts) {
     opts.save(p);
     opts.onSettings?.({ ...settings });
   };
+  const sound = $<HTMLInputElement>("#rc-sound");
+  sound.checked = settings.shinySound !== false;
+  sound.addEventListener("change", () => update({ shinySound: sound.checked }));
 
   const relayout = () => {
     if (opts.app) applyLayout(settings.mode, opts.app, rc, opts.game, settings.sideWidth);
@@ -114,7 +116,6 @@ export function mountPanel(opts: PanelOpts) {
     sw.focus();
   };
 
-  // Abas
   root.querySelectorAll<HTMLElement>("[data-tab]").forEach((b) =>
     b.addEventListener("click", () => {
       const tab = b.dataset.tab as Tab;
@@ -124,7 +125,6 @@ export function mountPanel(opts: PanelOpts) {
     }),
   );
 
-  // Modo
   root.querySelectorAll<HTMLElement>("[data-mode]").forEach((b) =>
     b.addEventListener("click", () => {
       const mode = b.dataset.mode as "side" | "float";
@@ -135,7 +135,6 @@ export function mountPanel(opts: PanelOpts) {
     }),
   );
 
-  // Interruptor e aviso de trapaça
   sw.addEventListener("click", (e) => {
     if (sw.checked && !settings.cheatWarningAccepted) {
       e.preventDefault();
@@ -156,7 +155,6 @@ export function mountPanel(opts: PanelOpts) {
     if (e.key === "Escape") { e.preventDefault(); closeDialog(); }
   });
 
-  // Arrastar (Flutuante) e alargar (Lateral)
   let drag: { dx: number; dy: number } | null = null;
   let grip: { x: number; w: number } | null = null;
   $<HTMLElement>("header").addEventListener("pointerdown", (e) => {
@@ -219,7 +217,6 @@ export function mountPanel(opts: PanelOpts) {
       b.hidden = !text;
       b.textContent = text ?? "";
     },
-    /** Liga o painel ao jogo depois da captura: moldura, cores e layout. */
     setContext(ctx: { game: unknown; theme?: PanelOpts["theme"] }) {
       opts.game = ctx.game;
       if (ctx.theme) host.style.cssText = `--win-img:url(${ctx.theme.windowImage});--win-e:${ctx.theme.colors.edge};--win-i:${ctx.theme.colors.inner};--win-c:${ctx.theme.colors.center}`;
@@ -227,6 +224,7 @@ export function mountPanel(opts: PanelOpts) {
     },
     showMessage(text: string) { $<HTMLElement>(`#rc-body-${current}`).innerHTML = `<div class="msg" role="status">${esc(text)}</div>`; },
     settings: () => ({ ...settings }),
+    updateSettings: (p: Partial<Settings>) => update(p),
     destroy() {
       removeEventListener("pointermove", onMove);
       removeEventListener("pointerup", onUp);

@@ -1,4 +1,3 @@
-// Ficha de um starter na Dex: o que falta para 100% e onde encontrar, com rotas.
 import { BIOME_NAMES } from "../constants";
 import type { BiomeChance, Route } from "../biomes";
 import { TOD_NAMES } from "../biomes";
@@ -10,7 +9,7 @@ import { RARITY_LABELS, esc } from "./text";
 
 export type SheetRoutes = { biome: number; withMap: Route | null; withoutMap: Route | null; reachWithoutMap: number };
 
-export function fmtPct(p: number): string {
+function fmtPct(p: number): string {
   const v = p * 100;
   if (v > 0 && v < 0.1) return "<0,1%";
   return `${v >= 10 ? Math.round(v) : v.toFixed(1).replace(".", ",")}%`;
@@ -41,12 +40,13 @@ function sightingHtml(c: BiomeChance): string {
 }
 
 export function renderSheet(
-  d: SpeciesDetail, items: ChecklistItem[], chances: BiomeChance[] | null, routes: SheetRoutes[], assets?: Assets,
+  d: SpeciesDetail, items: ChecklistItem[], chances: BiomeChance[] | null, routes: SheetRoutes[], assets?: Assets, hunting = false,
 ): string {
   const icon = assets ? assets.icon(d.iconKey, d.iconFrame) : "";
   const caught = d.caughtAttr !== 0n;
   const pct = completionPct(items);
-  let h = `<div class="sheet"><button type="button" class="btn back" data-act="dex-back">‹ Voltar</button>`
+  let h = `<div class="sheet"><div class="sh-bar"><button type="button" class="btn back" data-act="dex-back">‹ Voltar</button>`
+    + `<button type="button" class="btn hunt-btn" data-act="hunt-toggle" aria-pressed="${hunting}">${hunting ? "★ Caçando" : "☆ Caçar"}</button></div>`
     + `<div class="sh-head">${icon ? `<img class="ic" src="${icon}" alt="">` : ""}<div class="grow"><div class="name">${esc(d.name)}<span class="dx-no">#${String(d.rootId).padStart(4, "0")}</span></div>`
     + `<div class="sh-pct"><div class="dx-prog${pct === 100 ? " ready" : ""}" role="img" aria-label="${pct}% completo"><i style="width:${pct}%"></i></div><span>${pct}% completo</span></div></div></div>`;
 

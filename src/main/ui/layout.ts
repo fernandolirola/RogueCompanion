@@ -1,7 +1,7 @@
 // Modo Lateral: jogo encostado à esquerda, painel na faixa da direita, nunca por cima do jogo.
 
-export const MIN_SIDE_WIDTH = 340;
-export const MIN_GAME_WIDTH = 320;
+const MIN_SIDE_WIDTH = 340;
+const MIN_GAME_WIDTH = 320;
 
 export function sideWidth(innerWidth: number, innerHeight: number): number {
   return Math.max(MIN_SIDE_WIDTH, innerWidth - Math.round((innerHeight * 16) / 9));

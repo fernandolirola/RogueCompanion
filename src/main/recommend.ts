@@ -1,4 +1,3 @@
-// Jogada sugerida, risco do time e sugestão de troca (design, "Recomendação").
 import { averagedStats, effectiveStat } from "./damage";
 import type { BattleSnap, MonSnap, MoveSnap } from "./types";
 
@@ -12,7 +11,9 @@ export type MovePick =
 export type Risk = { uid: number; byType: { type: number; mult: number } | null; byMove: { name: string; mult: number; pct: number } | null };
 
 /** Troca sugerida quando o melhor do banco leva pelo menos isso a menos, em pontos percentuais. */
-export const SWITCH_MARGIN_PCT = 25;
+const SWITCH_MARGIN_PCT = 25;
+
+const MIN_ROLL = 0.85;
 
 const damaging = (m: MoveSnap) => m.category !== 2;
 
@@ -40,8 +41,14 @@ export function recommend(b: BattleSnap, dmg: DmgFn, eff: EffFn): MovePick[] {
     }
     if (!opts.length) return { attackerUid: me.uid, none: true };
     const kos = opts.filter((o) => o.kos);
+    // "kos" usa a rolagem máxima: entre eles vale a chance real de nocautear (rolagem 85-100%) vezes a precisão.
+    const koValue = (o: Opt) => {
+      const hp = currentHpOf(o.target);
+      const p = o.d * MIN_ROLL >= hp ? 1 : (o.d - hp) / (o.d * (1 - MIN_ROLL));
+      return (Math.min(100, accFor(o.move)) / 100) * Math.max(0, Math.min(1, p));
+    };
     const best = kos.length
-      ? kos.sort((x, y) => accFor(y.move) - accFor(x.move) || y.move.priority - x.move.priority || y.d - x.d)[0]
+      ? kos.sort((x, y) => koValue(y) - koValue(x) || y.move.priority - x.move.priority || y.d - x.d)[0]
       : opts.sort((x, y) => y.expected - x.expected)[0];
     const actsFirst = best.move.priority !== 0 ? best.move.priority > 0 : effectiveStat(me, 5) > effectiveStat(best.target, 5);
     return {

@@ -12,7 +12,6 @@ export function abilityBit(abilityIndex: number, hasAbility2 = true): number {
 }
 
 export const PASSIVE_UNLOCKED_BIT = 1;
-export const PASSIVE_ENABLED_BIT = 2;
 
 /** Doces para liberar a passiva, por custo de starter (1..10). */
 export const PASSIVE_CANDY_COST: readonly number[] = [40, 40, 35, 30, 25, 20, 15, 10, 10, 10];
@@ -28,8 +27,13 @@ export const NATURE_NAMES: readonly string[] = [
   "Bashful", "Rash", "Calm", "Gentle", "Sassy", "Careful", "Quirky",
 ];
 
-export const NEUTRAL_NATURE = 0;
-export const STAT_LABELS_SHORT = "HP/Atk/Def/SpA/SpD/Spe";
+/** Natureza n sobe NAT_ORDER[n/5] e baixa NAT_ORDER[n%5] (índices HP, Atk, Def, SpA, SpD, Spe); as cinco da diagonal são neutras. */
+const NAT_ORDER = [1, 2, 5, 3, 4];
+
+export function natureEffect(n: number): { up: number; down: number } | null {
+  const up = NAT_ORDER[Math.floor(n / 5)], down = NAT_ORDER[n % 5];
+  return up === down ? null : { up, down };
+}
 
 /** DexAttr (src/enums/dex-attr.ts): SHINY = 2n em caughtAttr. */
 export const DEX_SHINY_BIT = 2n;

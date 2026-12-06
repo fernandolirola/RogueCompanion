@@ -1,10 +1,11 @@
-// Aba Batalha (design, "Interface" e "Recomendação").
-import { NATURE_NAMES } from "../constants";
+import { BIOME_NAMES, NATURE_NAMES, natureEffect } from "../constants";
+import { BALL_FRAMES, BALL_MULTIPLIERS, BALL_NAMES, catchChance } from "../catch";
+import type { TeamAnalysis } from "../type-chart";
 import type { DexCompare } from "../dex-compare";
 import type { MovePick, Risk } from "../recommend";
 import type { BattleSnap, MonSnap } from "../types";
 import type { Assets } from "./assets";
-import { HIDDEN_STATE_TEXT, MODE_NAMES, RARITY_LABELS, STAT_LABELS, TYPE_COLORS, TYPE_LABELS, esc, multLabel, plural } from "./text";
+import { HIDDEN_STATE_TEXT, MODE_NAMES, RARITY_LABELS, STAGE_LABELS, STAT_LABELS, TERRAIN, TYPE_COLORS, TYPE_LABELS, WEATHER, esc, multLabel, plural } from "./text";
 
 export type RenderMemory = { picks: Record<number, string>; seen: number[]; hp: Record<number, number>; open: number[] };
 export const emptyMemory = (): RenderMemory => ({ picks: {}, seen: [], hp: {}, open: [] });
@@ -20,9 +21,40 @@ export type BattleInput = {
   assets: Assets;
   effectiveness: (def: MonSnap, type: number, atk: MonSnap) => number;
   prev: RenderMemory;
+  catchCtx?: { balls: number[]; dexCount: number };
+  team?: TeamAnalysis | null;
+  hunt?: number[];
+  nextBiome?: NextBiome[] | null;
 };
 
-/** Fração mínima da rolagem de dano do jogo (85% a 100%). */
+export type NextBiome = { biome: number; chanceNoMap: number; huntNames: string[]; uncaught: number };
+
+export function teamSection(t: TeamAnalysis | null | undefined, assets: Assets, wrap = true): string {
+  if (!t) return "";
+  const chip = (x: number) => {
+    const u = assets.typeBadge(x);
+    return u ? `<img class="tbadge" src="${u}" alt="${TYPE_LABELS[x] ?? "?"}">` : `<span class="type" style="background:${TYPE_COLORS[x] ?? "#888"}">${TYPE_LABELS[x] ?? "?"}</span>`;
+  };
+  const shared = t.shared.length
+    ? t.shared.map((w) => `<div class="tm-row">${chip(w.type)}<span>${w.weak.length} fracos e ninguém resiste: ${w.weak.map(esc).join(", ")}</span></div>`).join("")
+    : `<div class="meta">Nenhuma fraqueza que metade do time divida sem alguém resistir.</div>`;
+  const cover = t.uncovered.length
+    ? `<div class="tm-types">${t.uncovered.map(chip).join("")}</div>`
+      + (t.suggest.length ? `<div class="meta">${t.suggest.map((x) => `Golpes de ${TYPE_LABELS[x.type] ?? "?"} acertariam super efetivo ${x.covers.length} desses`).join(". ")}.</div>` : "")
+    : `<div class="meta">Os golpes do time acertam super efetivo todos os tipos.</div>`;
+  const card = `<div class="card"><h3 class="tm-h">Fraquezas em comum</h3>${shared}<h3 class="tm-h">Tipos sem golpe super efetivo</h3>${cover}</div>`;
+  return wrap ? `<section><h2>Seu time</h2>${card}</section>` : card;
+}
+
+export function nextBiomeSection(list: NextBiome[] | null | undefined): string {
+  if (!list || !list.length) return "";
+  const pct = (p: number) => `${p >= 0.1 ? Math.round(p * 100) : (p * 100).toFixed(1).replace(".", ",")}%`;
+  return `<section><h2>Próximo bioma</h2><div class="grid">${list.map((n) => `<div class="card nb${n.huntNames.length ? " hunt" : ""}"><div class="name">${esc(BIOME_NAMES[n.biome] ?? `Bioma ${n.biome}`)}<span class="lv">${pct(n.chanceNoMap)} sem Mapa</span></div>`
+    + (n.huntNames.length ? `<ul class="reasons"><li>Caça: ${n.huntNames.map(esc).join(", ")}</li></ul>` : "")
+    + `<div class="meta">${n.uncaught} ${n.uncaught === 1 ? "espécie que falta" : "espécies que faltam"} na sua Dex</div></div>`).join("")}</div>`
+    + `<p class="meta">Com Mapa você escolhe entre os que aparecerem.</p></section>`;
+}
+
 const MIN_ROLL = 0.85;
 
 /** Raridade no bioma: pontos acesos de 1 a 5 (chefes usam a cor de alerta). */
@@ -32,7 +64,7 @@ function rarity(t: number | null | undefined, pct: number | null | undefined): s
   const pips = Array.from({ length: 5 }, (_, i) => `<i${i < Math.min(5, lit) ? ' class="on"' : ""}></i>`).join("");
   const p = pct == null ? "" : pct >= 10 ? `${Math.round(pct)}%` : `${pct.toFixed(1).replace(".", ",")}%`;
   const title = p ? `Chance de aparecer num encontro deste bioma agora: ${p}, sem contar a sorte` : "Raridade no bioma atual";
-  return `<span class="rar r${t}" title="${title}">${pips}${RARITY_LABELS[t]}${p ? `<b>${p}</b>` : ""}</span>`;
+  return `<span class="rar r${t}" title="${RARITY_LABELS[t]}. ${title}">${pips}<em>${RARITY_LABELS[t]}</em>${p ? `<b>${p}</b>` : ""}</span>`;
 }
 
 export function renderBattle(input: BattleInput): { html: string; memory: RenderMemory } {
@@ -58,13 +90,47 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
     return `<div class="hp" role="img" aria-label="${to}% de HP"><i data-to="${to}" style="width:${from}%;background:${color}"></i></div>`;
   };
 
-  let h = `<div class="status"><span class="chip">Onda ${b.wave}</span><span class="chip">${esc(MODE_NAMES[b.modeId ?? -1] ?? "Outro modo")}</span><span class="chip ${input.hidden}">${HIDDEN_STATE_TEXT[input.hidden]}</span></div>`;
+  const shinies = b.enemy.filter((f) => f.shiny);
+  const hunted = b.enemy.filter((f) => input.hunt?.includes(f.rootSpeciesId));
+  let banners = shinies.length ? `<div class="alert shiny" role="alert">✦ Shiny: ${shinies.map((f) => esc(f.name)).join(", ")}</div>` : "";
+  if (hunted.length) banners += `<div class="alert hunt" role="alert">Da sua lista de caça: ${hunted.map((f) => esc(f.name)).join(", ")}</div>`;
+  let h = banners;
+  const status = `<div class="status end"><span class="chip">Onda ${b.wave}</span><span class="chip">${esc(MODE_NAMES[b.modeId ?? -1] ?? "Outro modo")}</span><span class="chip ${input.hidden}">${HIDDEN_STATE_TEXT[input.hidden]}</span></div>`;
+  // Seções de consulta ficam recolhidas; o estado aberto sobrevive ao redesenho (uids negativos).
+  const fold = (id: number, title: string, body: string) => body
+    ? `<details class="more fold" data-uid="${id}"${prev.open.includes(id) ? " open" : ""}><summary>${title}</summary>${body}</details>` : "";
 
-  // Jogada sugerida, com a faixa de dano sobre o HP atual do alvo
-  h += `<section><h2>Jogada sugerida</h2><div class="grid">`;
+  const wx = WEATHER[b.weather ?? 0], tr = TERRAIN[b.terrain ?? 0];
+  const env = [wx, tr].filter(Boolean).map((x) => `<span class="env" title="${x![1]}">${x![0]} ${x![1]}</span>`).join("");
+  h += `<section><h2 class="h-env">Jogada sugerida${env ? `<span class="envs">${env}</span>` : ""}</h2><div class="grid picks${input.picks.length > 1 ? " duo" : ""}">`;
+  // Troca como jogada: o ativo pode cair neste turno, o ataque não resolve antes, e alguém do banco aguenta bem mais.
+  const riskPct = (uid: number) => input.risks.find((r) => r.uid === uid)?.byMove?.pct ?? null;
+  const usedBench = new Set<number>();
+  const switchFor = (me: MonSnap | undefined, attackWins: boolean): { to: MonSnap; pct: number; mine: number } | null => {
+    if (!me || attackWins) return null;
+    const mine = riskPct(me.uid);
+    if (mine === null || mine < me.hpFraction * 100) return null;
+    let best: { to: MonSnap; pct: number; mine: number } | null = null;
+    for (const bm of b.bench) {
+      const pct = riskPct(bm.uid);
+      if (pct === null || usedBench.has(bm.uid) || pct >= bm.hpFraction * 100 || mine - pct < 25) continue;
+      if (!best || pct < best.pct) best = { to: bm, pct, mine };
+    }
+    if (best) usedBench.add(best.to.uid);
+    return best;
+  };
+  const switchCard = (me: MonSnap, sw: { to: MonSnap; pct: number; mine: number }, alt: string) =>
+    `<div class="frame pick swapc"><div class="pk">${icon(sw.to, "ic bob")}<div class="who">${esc(me.name)} pode cair neste turno</div>`
+    + `<div class="move">Trocar: ${esc(sw.to.name)}</div><span class="mult swp" aria-hidden="true">⇄</span></div>`
+    + `<div class="hp2" role="img" aria-label="${esc(sw.to.name)} leva até ${sw.pct}%"><i class="keep" style="width:${Math.max(0, Math.round(sw.to.hpFraction * 100) - sw.pct)}%"></i><i class="hit" style="width:${Math.min(sw.pct, Math.round(sw.to.hpFraction * 100))}%"></i></div>`
+    + `<div class="why">${esc(sw.to.name)} leva até ${sw.pct}%; ${esc(me.name)} levaria ${sw.mine}%.</div>${alt ? `<div class="alt">${alt}</div>` : ""}</div>`;
+  let switched = false;
+
   for (const p of input.picks) {
     const me = byUid.get(p.attackerUid);
     if ("none" in p) {
+      const sw = switchFor(me, false);
+      if (sw && me) { switched = true; h += switchCard(me, sw, ""); continue; }
       h += `<div class="card"><div class="who">${esc(me?.name ?? "?")}</div><div class="why">Sem golpe de dano disponível.</div></div>`;
       continue;
     }
@@ -82,15 +148,31 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
     const range = Math.max(0, Math.min(cur, hi) - Math.min(cur, lo));
     const sure = Math.min(cur, lo);
     const verdict = koAlways ? `<b class="ko">nocauteia</b>` : koMaybe ? `<b class="ko maybe">pode nocautear</b>` : "";
-    h += `<div class="frame pick${changed ? " flash" : ""}"><div class="row">${icon(me, "ic bob")}<div class="grow"><div class="who">${esc(me?.name ?? "?")} em ${esc(p.targetName)}</div>`
-      + `<div class="move">${esc(p.moveName)}</div></div><span class="mult ${m.cls}">${m.text}</span></div>`
+    // Golpes para nocautear, dos dois lados (pela rolagem máxima e mínima).
+    const hitsMin = hi > 0 ? Math.ceil(cur / hi) : 0, hitsMax = lo > 0 ? Math.ceil(cur / lo) : 0;
+    const mine = hitsMin ? (hitsMin === hitsMax ? `${hitsMin}` : `${hitsMin} a ${hitsMax}`) : "?";
+    const risk = input.risks.find((r) => r.uid === p.attackerUid)?.byMove;
+    const myCur = Math.round((me?.hpFraction ?? 1) * 100);
+    const theirs = risk && risk.pct > 0 ? Math.ceil(myCur / risk.pct) : null;
+    const duo = input.picks.length > 1;
+    const hits = duo
+      ? `<div class="hits">Golpes: você <b>${mine.replace(" a ", "–")}</b>, ele <b>${theirs ?? "?"}</b></div>`
+      : `<div class="hits"><span>Você: <b>${mine}</b> ${hitsMax === 1 ? "golpe" : "golpes"}</span><span>Ele: <b>${theirs ?? "?"}</b> ${theirs === 1 ? "golpe" : "golpes"}${theirs === null ? " (nenhum golpe visto)" : ""}</span></div>`;
+    // Se nocauteia antes de apanhar, atacar resolve; senão avalia a troca.
+    const sw = switchFor(me, koAlways && p.actsFirst && b.enemy.length === 1);
+    if (sw && me) {
+      switched = true;
+      h += switchCard(me, sw, `Ou atacar: <b>${esc(p.moveName)}</b> ${lo === hi ? `${hi}%` : `${lo}–${hi}%`}${verdict ? `, ${verdict}` : ""}`);
+      continue;
+    }
+    h += `<div class="frame pick${changed ? " flash" : ""}"><div class="pk">${icon(me, "ic bob")}<div class="who">${esc(me?.name ?? "?")} em ${esc(p.targetName)}</div>`
+      + `<div class="move">${esc(p.moveName)}</div><span class="mult ${m.cls}">${m.text}</span></div>`
       + `<div class="dmg" role="img" aria-label="Tira de ${lo} a ${hi}% do HP; o alvo tem ${cur}%"><i class="left" style="width:${left}%"></i><i class="range" style="width:${range}%"></i><i class="sure" style="width:${sure}%"></i></div>`
-      + `<div class="why">${lo === hi ? `${hi}%` : `${lo}–${hi}%`} do HP${verdict ? `, ${verdict}` : ""}, ${p.actsFirst ? "ataca primeiro" : "ataca depois"}${p.variable && !showHidden ? ". Poder variável, valor estimado" : ""}</div></div>`;
+      + `<div class="why">${p.actsFirst ? '<span class="spd" title="Ataca primeiro" aria-label="ataca primeiro">⚡</span>' : '<span class="spd" title="Ataca depois" aria-label="ataca depois">🐢</span>'}${lo === hi ? `${hi}%` : `${lo}–${hi}%`}${duo ? "" : " do HP"}${verdict ? `, ${verdict}` : ""}${p.variable && !showHidden ? ". Poder variável, valor estimado" : ""}</div>${hits}</div>`;
   }
   h += `</div></section>`;
 
-  // Inimigos (IVs e comparação com a Dex recolhíveis)
-  h += `<section><h2>Inimigos</h2><div class="grid">`;
+  h += `<section><h2>Inimigos</h2><div class="grid foes${b.enemy.length > 1 ? " duo" : ""}">`;
   for (const f of b.enemy) {
     const isNew = !prev.seen.includes(f.uid);
     if (isNew) memory.seen.push(f.uid);
@@ -101,30 +183,38 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
       f.abilityName && f.abilityName !== "?" ? esc(f.abilityName) : null,
       f.teraType !== null ? `Tera ${TYPE_LABELS[f.teraType] ?? "?"}` : null,
     ].filter(Boolean) as string[];
-    const verdict = cmp && f.catchable !== false ? `<span class="verdict ${cmp.worth ? "yes" : "no"}">${cmp.worth ? "Vale capturar" : "Nada novo"}</span>` : "";
+    const canCatch = f.catchable !== false || !!f.catchLater;
+    const reasons = cmp ? [...(input.hunt?.includes(f.rootSpeciesId) ? ["Na sua lista de caça"] : []), ...cmp.reasons] : [];
+    const worth = reasons.length > 0;
+    const verdict = cmp && canCatch
+      ? `<span class="verdict ${worth ? "yes" : "no"}">${!worth ? "Nada novo" : f.catchLater ? "Capturar depois" : "Vale capturar"}</span>` : "";
     const hpText = showHidden && Number.isFinite(f.hp) ? `${f.hp}/${f.maxHp}` : `${Math.round(f.hpFraction * 100)}%`;
     h += `<div class="card foe${isNew ? " enter" : ""}"><div class="row">${icon(f)}<div class="grow">`
       + `<div class="foe-top"><span class="nm">${esc(f.name)}</span><span class="lv">Nv${f.level}</span>${verdict}</div>`
       + `<div class="types">${f.types.map(typeChip).join("")}${rarity(f.rarity, f.rarityPct)}</div></div></div>`
-      + (cmp && cmp.worth && f.catchable !== false ? `<ul class="reasons">${cmp.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : "")
-      + (facts.length ? `<div class="facts">${facts.map((x) => `<span>${x}</span>`).join("")}</div>` : "")
-      + `<div class="hprow">${hpBar(f)}<span class="hpn">${hpText}</span></div>`;
-    if (f.moves.length) h += `<div class="mvchips"${showHidden ? "" : ' title="Golpes que ele já usou"'}>${f.moves.map((mv) => `<span>${esc(mv.name)}</span>`).join("")}</div>`;
+      + `<div class="hprow">${hpBar(f)}<span class="hpn">${hpText}</span></div>`
+      + (facts.length || f.moves.length || stages(f) ? `<div class="facts">${stages(f)}${facts.map((x) => `<span>${x}</span>`).join("")}${f.moves.map((mv) => moveChip(f, mv)).join("")}</div>` : "");
+    // Bloco de captura só quando vale: motivos, aviso de dupla e chance por bola juntos.
+    if (worth && canCatch) {
+      h += `<div class="catch"><ul class="reasons">${reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`
+        + (f.catchLater ? `<div class="meta">Só dá para usar bola quando sobrar um inimigo.</div>` : "")
+        + (input.catchCtx && (f.catchRate ?? 0) > 0 ? ballRow(f, input.catchCtx) : "") + `</div>`;
+    }
     const ivs = showHidden && f.ivs
       ? `<div class="ivs">${f.ivs.map((v, i) => `<div class="iv"><div class="bar"><i class="${v >= 28 ? "hi" : v <= 6 ? "lo" : ""}" style="height:${Math.round((v / 31) * 100)}%"></i>`
-        + `<em style="bottom:${Math.round(((yours[i] ?? 0) / 31) * 100)}%"></em></div><b class="${v > (yours[i] ?? 0) ? "up" : ""}">${v}</b><span>${STAT_LABELS[i]}</span></div>`).join("")}</div>`
+        + `<em style="bottom:${Math.round(((yours[i] ?? 0) / 31) * 100)}%"></em></div><b class="${v === 31 && (yours[i] ?? 0) < 31 ? "perf" : v > (yours[i] ?? 0) ? "up" : ""}"${v === 31 && (yours[i] ?? 0) < 31 ? ' title="31 que você não tem"' : ""}>${v}</b><span>${STAT_LABELS[i]}</span></div>`).join("")}</div>`
       : "";
     if (ivs || cmp) {
-      h += `<details class="more" data-uid="${f.uid}"${prev.open.includes(f.uid) ? " open" : ""}><summary>${showHidden ? "IVs e comparação com a sua Dex" : "Comparação com a sua Dex"}</summary>${ivs}${cmp ? dexBlock(cmp, showHidden) : ""}</details>`;
+      h += `<details class="more" data-uid="${f.uid}"${prev.open.includes(f.uid) ? " open" : ""}><summary>${showHidden ? "IVs e sua Dex" : "Sua Dex"}</summary>${ivs}${cmp ? dexBlock(cmp, showHidden) : ""}</details>`;
     }
     h += `</div>`;
   }
   h += `</div></section>`;
 
-  // Seus golpes: etiquetas de efetividade por inimigo
   const mine = b.player.filter((m) => m.moves.some((mv) => mv.category !== 2));
+  let movesHtml = "";
   if (mine.length) {
-    h += `<section><h2>Seus golpes</h2><div class="grid">`;
+    let h = `<div class="grid">`;
     for (const me of mine) {
       h += `<div class="card"><div class="who">${esc(me.name)}</div><ul class="mvlist">`;
       for (const mv of me.moves.filter((x) => x.category !== 2)) {
@@ -135,44 +225,75 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
       }
       h += `</ul></div>`;
     }
-    h += `</div></section>`;
+    movesHtml = h + `</div>`;
   }
 
-  // Dano que o time pode levar, do mais ameaçado ao menos
   const sorted = [...input.risks].sort((x, y) => (y.byMove?.pct ?? y.byType?.mult ?? 0) - (x.byMove?.pct ?? x.byType?.mult ?? 0));
   h += `<section><h2>Dano que seu time pode levar</h2><div class="risks">`;
   for (const r of sorted) {
     const p = byUid.get(r.uid);
     if (!p) continue;
     const pct = r.byMove?.pct ?? null;
-    const typeTxt = r.byType && r.byType.mult >= 2 ? `fraco a ${TYPE_LABELS[r.byType.type] ?? "?"} ${multLabel(r.byType.mult).text}` : "nenhum tipo acerta ×2";
-    const lvl = pct === null ? "" : pct >= 75 ? "bad" : pct >= 40 ? "meh" : "ok";
-    h += `<div class="risk"><div class="row">${icon(p, "ic sm")}<div class="grow"><div class="rname"><strong>${esc(p.name)}</strong><span class="meta">${p.hp}/${p.maxHp} HP</span></div>`
-      + (pct !== null
-        ? `<div class="take ${lvl}" role="img" aria-label="pode levar ${pct}% do HP"><i style="width:${pct}%"></i></div><div class="meta">leva até ${pct}% com ${esc(r.byMove!.name)} ${multLabel(r.byMove!.mult).text}</div>`
-        : `<div class="meta">nenhum golpe visto</div>`)
-      + `<div class="meta${r.byType && r.byType.mult >= 2 ? " bad" : ""}">${typeTxt}</div></div></div></div>`;
+    // Barra de HP com o pior golpe visto em vermelho no fim; o nome do golpe fica na dica.
+    const hpNow = Math.round(p.hpFraction * 100);
+    const hit = pct === null ? 0 : Math.min(hpNow, pct);
+    const ko = pct !== null && pct >= hpNow;
+    const tip = pct === null ? "Nenhum golpe dele visto ainda" : `Pior golpe visto: ${r.byMove!.name} ${multLabel(r.byMove!.mult).text}, até ${pct}% do HP`;
+    const weak = r.byType && r.byType.mult >= 2 ? `<span class="weak" title="Fraco a ${TYPE_LABELS[r.byType.type] ?? "?"}">${typeChip(r.byType.type)}${multLabel(r.byType.mult).text}</span>` : "";
+    h += `<div class="risk" title="${esc(tip)}"><div class="row">${icon(p, "ic sm")}<div class="grow"><div class="rname"><strong>${esc(p.name)}</strong>${stages(p)}${weak}<span class="dmgn${ko ? " ko" : ""}">${pct === null ? "?" : ko ? "KO" : `−${pct}%`}</span></div>`
+      + `<div class="hp2" role="img" aria-label="${hpNow}% de HP, pode perder até ${pct ?? 0}%"><i class="keep" style="width:${hpNow - hit}%"></i><i class="hit" style="width:${hit}%"></i></div>`
+      + `</div></div></div>`;
   }
-  h += `</div><div class="swap">${input.swap
+  h += `</div><div class="swap">${switched ? "Troca sugerida na jogada acima." : input.swap
     ? `Troca possível: ${icon(byUid.get(input.swap.uid), "ic sm")}${esc(input.swap.name)} leva no máximo ${input.swap.worstPct}% do HP.`
     : "Nenhum Pokémon do banco resiste melhor. Fique com o time atual."}</div></section>`;
 
+  h += fold(-1, "Efetividade dos seus golpes", movesHtml);
+  h += nextBiomeSection(input.nextBiome);
+  h += fold(-2, "Análise do seu time", teamSection(input.team, assets, false));
+  h += status;
   return { html: h, memory };
+
+  function ballRow(f: MonSnap, c: { balls: number[]; dexCount: number }): string {
+    // Só as bolas que você tem; a mais barata que chega a 70% (ou a melhor que você tem) fica marcada.
+    const owned = BALL_MULTIPLIERS.map((mult, i) => ({ i, p: catchChance(f, mult, c.dexCount) })).filter((x) => c.balls[x.i] > 0);
+    if (c.balls[4] > 0) owned.push({ i: 4, p: 1 });
+    if (!owned.length) return `<div class="balls"><span class="meta">Sem bolas no inventário.</span></div>`;
+    const best = owned.find((x) => x.p >= 0.7) ?? owned.reduce((a, x) => (x.p > a.p ? x : a));
+    const cells = owned.map(({ i, p }) => {
+      const u = assets.item(BALL_FRAMES[i]);
+      const txt = p >= 0.995 ? "100%" : `${Math.round(p * 100)}%`;
+      return `<span class="ball${i === best.i ? " best" : ""}" title="${BALL_NAMES[i]} Ball: ${txt}, você tem ${c.balls[i]}${i === best.i ? ". Sugerida" : ""}">${u ? `<img src="${u}" alt="${BALL_NAMES[i]}">` : `${BALL_NAMES[i]} `}${txt}<small>×${c.balls[i]}</small></span>`;
+    }).join("");
+    return `<div class="balls" aria-label="Chance de captura por bola">${cells}</div>`;
+  }
+
+  function stages(m: MonSnap): string {
+    return (m.statStages ?? []).map((v, i) => v ? `<span class="stg ${v > 0 ? "sup" : "sdn"}" title="${STAGE_LABELS[i]} ${v > 0 ? "+" : ""}${v}">${v > 0 ? "+" : ""}${v} ${STAGE_LABELS[i]}</span>` : "").join("");
+  }
+
+  function moveChip(f: MonSnap, mv: MonSnap["moves"][number]): string {
+    const hits = mv.category !== 2 ? b.player.filter((p) => input.effectiveness(p, mv.type, f) >= 2) : [];
+    const title = [showHidden ? "" : "Golpe que ele já usou", TYPE_LABELS[mv.type] ?? "", hits.length ? `super efetivo em ${hits.map((p) => p.name).join(", ")}` : ""].filter(Boolean).join(". ");
+    return `<span class="mv${hits.length ? " danger" : ""}" style="--tc:${TYPE_COLORS[mv.type] ?? "#888"}" title="${esc(title)}">${hits.length ? "⚠ " : ""}${esc(mv.name)}</span>`;
+  }
 }
 
+/** Painel compacto, estilo tela de status: rótulo, valor e selo NOVO ou ✓. */
 function dexBlock(c: DexCompare, showHidden: boolean): string {
-  const q = (label: string, value: string, isNew: boolean | "info") => `<div class="q ${isNew === "info" ? "info" : isNew ? "new" : "same"}"><small>${label}</small><span>${value}</span></div>`;
-  const cells: string[] = [];
-  if (showHidden && c.betterIvs) {
-    cells.push(q("IVs perfeitos", c.perfectIvs.length ? c.perfectIvs.map((s) => STAT_LABELS[s]).join(", ") : c.betterIvs.length ? `nenhum 31 novo (melhores: ${c.betterIvs.map((x) => `${STAT_LABELS[x.stat]} ${x.theirs}`).join(", ")})` : "nenhum melhor", c.perfectIvs.length > 0));
-  }
+  const tag = (isNew: boolean) => isNew ? `<span class="tag new">NOVO</span>` : `<span class="tag have" title="Você já tem">✓</span>`;
+  const row = (label: string, value: string, end = "") => `<div class="dr"><small>${label}</small><span class="dv">${value}</span>${end}</div>`;
+  const rows: string[] = [];
   if (showHidden && c.nature) {
-    const n = NATURE_NAMES[c.nature.id] ?? "?";
-    const r = c.nature.rank;
-    cells.push(q("Natureza", `${n}, ${c.nature.isNew ? "nova" : "já tem"}. ${r.verdict === "boa" ? "Boa" : r.verdict === "neutra" ? "Neutra" : "Ruim"} para ele, posição ${r.rank} de 25`, c.nature.isNew && r.verdict === "boa"));
+    const n = c.nature.id, r = c.nature.rank;
+    const e = natureEffect(n);
+    const mods = e ? `<i class="nup">▲${STAT_LABELS[e.up]}</i><i class="ndn">▼${STAT_LABELS[e.down]}</i>` : "";
+    const lit = r.rank <= 3 ? 5 : r.rank <= 8 ? 4 : r.rank <= 15 ? 3 : r.rank <= 20 ? 2 : 1;
+    const pips = `<span class="grade ${r.verdict === "boa" ? "g" : r.verdict === "ruim" ? "b" : ""}" title="Posição ${r.rank} de 25 para esta espécie">${Array.from({ length: 5 }, (_, k) => `<i${k < lit ? ' class="on"' : ""}></i>`).join("")}</span>`;
+    rows.push(row("Natureza", `${NATURE_NAMES[n] ?? "?"}${mods}`, pips + tag(c.nature.isNew)));
   }
-  cells.push(q("Habilidade", c.ability.isNew ? `${esc(c.ability.name)}, nova` : `${esc(c.ability.name)}, já tem`, c.ability.isNew));
-  cells.push(q("Passiva", c.passive.unlocked ? "liberada" : `bloqueada, ${c.passive.candies} ${plural(c.passive.candies, "doce", "doces")}`, "info"));
-  const extra = [c.newSpecies ? "espécie nova" : "", c.newShiny ? "shiny novo" : ""].filter(Boolean).join(", ");
-  return `<div class="dexcmp">${extra ? `<div class="head"><span>Comparado com a sua Dex: ${extra}</span></div>` : ""}<div class="quad">${cells.join("")}</div></div>`;
+  rows.push(row("Habilidade", esc(c.ability.name), tag(c.ability.isNew)));
+  rows.push(row("Passiva", c.passive.unlocked ? "Liberada" : `<span title="Doces do starter">🔒 ${c.passive.candies} ${plural(c.passive.candies, "doce", "doces")}</span>`));
+  const extra = [c.newSpecies ? "ESPÉCIE NOVA" : "", c.newShiny ? "SHINY NOVO" : ""].filter(Boolean).map((x) => `<span class="tag new">${x}</span>`).join("");
+  return `<div class="dexcmp">${extra ? `<div class="head">${extra}</div>` : ""}${rows.join("")}</div>`;
 }

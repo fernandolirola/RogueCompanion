@@ -1,4 +1,3 @@
-// Aba Run: run atual com linha do tempo, resumo da última run, histórico e CSV.
 import { toCsv } from "../run-tracker";
 import type { RunRecord } from "../types";
 import type { Assets } from "./assets";
@@ -11,7 +10,6 @@ const fmtDate = (iso: string) => {
 
 const avg = (xs: number[]) => (xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : 0);
 
-/** Barras do HP médio do time ao fim de cada onda (últimas 30). */
 function timeline(r: RunRecord): string {
   const waves = r.waves.slice(-30);
   if (!waves.length) return "";
@@ -20,6 +18,21 @@ function timeline(r: RunRecord): string {
     const cls = hp > 50 ? "ok" : hp > 20 ? "meh" : "bad";
     return `<span class="${cls}${w.captured.length ? " cap" : ""}" style="height:${Math.max(6, hp)}%" title="Onda ${w.wave}: ${hp}% de HP${w.captured.length ? `, capturou ${esc(w.captured.join(", "))}` : ""}"></span>`;
   }).join("")}</div><div class="tl-axis"><span>Onda ${waves[0].wave}</span><span>Onda ${waves[waves.length - 1].wave}</span></div>`;
+}
+
+/** Uma peça por onda (últimas 40): cor pelo HP do time, bola se capturou, losango se pegou item, borda dourada na onda de chefe. */
+function strip(r: RunRecord, assets?: Assets): string {
+  const waves = r.waves.slice(-40);
+  if (!waves.length) return "";
+  const ball = assets?.item("pb") ?? "";
+  return `<div class="wstrip" aria-label="Ondas da run">${waves.map((w) => {
+    const hp = avg(w.teamHpPct);
+    const cls = hp > 50 ? "ok" : hp > 20 ? "meh" : "bad";
+    const tip = [`Onda ${w.wave}`, w.enemies.join(", "), w.captured.length ? `capturou ${w.captured.join(", ")}` : "", w.reward ? `pegou ${w.reward}` : "", `${hp}% de HP no fim`].filter(Boolean).join(". ");
+    return `<span class="wt ${cls}${w.wave % 10 === 0 ? " boss" : ""}" title="${esc(tip)}"><b>${w.wave}</b>`
+      + (w.captured.length ? (ball ? `<img src="${ball}" alt="captura">` : `<i class="cap">●</i>`) : "")
+      + (w.reward ? `<i class="gift">◆</i>` : "") + `</span>`;
+  }).join("")}</div><div class="meta wlegend">Cor: HP do time no fim da onda. Bola: captura. ◆: item. Borda dourada: chefe.</div>`;
 }
 
 function summary(r: RunRecord, title: string): string {
@@ -37,9 +50,7 @@ export function renderRun(current: RunRecord | null, past: RunRecord[], assets?:
   let h = "";
   if (current) {
     h += `<section><h2>Run atual</h2>${summary(current, "Onda atual")}`
-      + `<table class="waves"><thead><tr><th>Onda</th><th>Inimigos</th><th>Recompensa</th></tr></thead><tbody>`
-      + current.waves.slice(-8).reverse().map((w) => `<tr><td>${w.wave}</td><td>${w.enemies.map(esc).join(", ")}</td><td>${esc(w.reward ?? "")}</td></tr>`).join("")
-      + `</tbody></table><button type="button" class="btn" data-act="export-current">Exportar esta run</button></section>`;
+      + strip(current, assets) + `<button type="button" class="btn" data-act="export-current">Exportar esta run</button></section>`;
   }
   if (past.length) {
     const last = past[past.length - 1];
@@ -52,7 +63,7 @@ export function renderRun(current: RunRecord | null, past: RunRecord[], assets?:
   return h;
 }
 
-export function downloadCsv(filename: string, runs: RunRecord[]): void {
+function downloadCsv(filename: string, runs: RunRecord[]): void {
   const url = URL.createObjectURL(new Blob([toCsv(runs)], { type: "text/csv;charset=utf-8" }));
   const a = document.createElement("a");
   a.href = url;
@@ -61,7 +72,6 @@ export function downloadCsv(filename: string, runs: RunRecord[]): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** Liga os botões de exportar dentro do corpo da aba. */
 export function bindRunActions(container: HTMLElement, getCurrent: () => RunRecord | null, getPast: () => RunRecord[]): void {
   container.addEventListener("click", (e) => {
     const act = (e.target as HTMLElement).closest<HTMLElement>("[data-act]")?.dataset.act;

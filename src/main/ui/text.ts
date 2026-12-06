@@ -1,5 +1,3 @@
-// Textos da interface (português do Brasil) e helpers de formatação.
-
 export function plural(n: number, one: string, many: string): string {
   return n === 1 ? one : many;
 }
@@ -25,7 +23,6 @@ export const HIDDEN_STATE_TEXT = {
   daily: "Bloqueada no Daily Run",
 } as const;
 
-/** Estado vazio com um ícone de item do jogo. */
 export function emptyState(assets: { item(name: string): string } | undefined, itemName: string, text: string): string {
   const u = assets?.item(itemName) ?? "";
   return `<div class="empty">${u ? `<img class="empty-ic" src="${u}" alt="">` : ""}<p>${esc(text)}</p></div>`;
@@ -42,9 +39,16 @@ export function multLabel(x: number): { cls: string; text: string } {
   return { cls: "xq", text: "×¼" };
 }
 
-/** Faixas de raridade do bioma (BiomePoolTier), na mesma ordem do jogo. */
 /** Raridade do item na recompensa (ModifierTier) e a bola que o jogo mostra embaixo dele. */
 export const TIER_LABELS = ["Comum", "Ótimo", "Ultra", "Rogue", "Master", "Luxo"];
 export const TIER_BALLS = ["pb", "gb", "ub", "rb", "mb", "pb"];
 
+/** Faixas de raridade do bioma (BiomePoolTier), na mesma ordem do jogo. */
 export const RARITY_LABELS = ["Comum", "Incomum", "Raro", "Super raro", "Ultra raro", "Chefe", "Chefe raro", "Chefe super raro", "Chefe ultra raro"];
+
+/** Clima do jogo (WeatherType): ícone e nome. 0 = nenhum. */
+export const WEATHER = [null, ["☀️", "Sol"], ["🌧️", "Chuva"], ["🌪️", "Tempestade de areia"], ["🧊", "Granizo"], ["❄️", "Neve"], ["🌫️", "Névoa"], ["🌧️", "Chuva forte"], ["☀️", "Sol intenso"], ["💨", "Ventos fortes"]] as const;
+/** Campo do jogo (TerrainType): ícone e nome. 0 = nenhum. */
+export const TERRAIN = [null, ["🌸", "Campo nebuloso"], ["⚡", "Campo elétrico"], ["🌿", "Campo de grama"], ["🔮", "Campo psíquico"]] as const;
+/** Ordem de summonData.statStages: Atk, Def, SpA, SpD, Spe, precisão, evasão. */
+export const STAGE_LABELS = ["Atk", "Def", "SpA", "SpD", "Spe", "Prec", "Esq"];
