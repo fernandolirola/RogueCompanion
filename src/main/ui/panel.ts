@@ -39,16 +39,22 @@ export function mountPanel(opts: PanelOpts) {
   root.innerHTML = `<style>${CSS}</style>
 <aside class="rc" aria-label="RogueCompanion">
   <div class="grip" aria-hidden="true"></div>
-  <header>
-    <div class="logo">Rogue<span>Companion</span></div>
-    <div class="seg" role="group" aria-label="Posição do painel">
-      <button type="button" data-mode="side">Lateral</button><button type="button" data-mode="float">Flutuante</button>
+  <div class="top">
+    <header>
+      <div class="logo">Rogue<span>Companion</span></div>
+      <span class="dot off" aria-hidden="true"></span>
+      <div class="tools">
+        <div class="seg" role="group" aria-label="Posição do painel">
+          <button type="button" data-mode="side" title="Lateral" aria-label="Lateral">▮</button><button type="button" data-mode="float" title="Flutuante" aria-label="Flutuante">❐</button>
+        </div>
+        <button type="button" class="gear" aria-label="Opções" aria-expanded="false" aria-controls="rc-opts">⚙</button>
+      </div>
+    </header>
+    <div class="opts" id="rc-opts" hidden>
+      <label class="switch"><input type="checkbox" role="switch" id="rc-hidden"> Mostrar informação escondida</label>
+      <span class="chip hidden-state off">${HIDDEN_STATE_TEXT.off}</span>
     </div>
-  </header>
-  <nav role="tablist">${TABS.map((t) => `<button type="button" role="tab" data-tab="${t.id}" id="rc-tab-${t.id}" aria-controls="rc-body-${t.id}">${t.label}</button>`).join("")}</nav>
-  <div class="opts">
-    <label class="switch"><input type="checkbox" role="switch" id="rc-hidden"> Mostrar informação escondida</label>
-    <span class="chip hidden-state off">${HIDDEN_STATE_TEXT.off}</span>
+    <nav role="tablist">${TABS.map((t) => `<button type="button" role="tab" data-tab="${t.id}" id="rc-tab-${t.id}" aria-controls="rc-body-${t.id}">${t.label}<span class="badge" hidden></span></button>`).join("")}</nav>
   </div>
   ${TABS.map((t) => `<div role="tabpanel" id="rc-body-${t.id}" aria-labelledby="rc-tab-${t.id}" hidden></div>`).join("")}
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="rc-dlg-title" hidden tabindex="-1">
@@ -65,6 +71,13 @@ export function mountPanel(opts: PanelOpts) {
   const sw = $<HTMLInputElement>("#rc-hidden");
   const dlg = $<HTMLElement>("[role=dialog]");
   const chip = $<HTMLElement>(".hidden-state");
+  const dot = $<HTMLElement>(".dot");
+  const gear = $<HTMLElement>(".gear");
+  const optsBox = $<HTMLElement>("#rc-opts");
+  gear.addEventListener("click", () => {
+    optsBox.hidden = !optsBox.hidden;
+    gear.setAttribute("aria-expanded", String(!optsBox.hidden));
+  });
   let current: Tab = settings.tab;
 
   const update = (p: Partial<Settings>) => {
@@ -198,6 +211,19 @@ export function mountPanel(opts: PanelOpts) {
     setHiddenState(state: "on" | "off" | "daily") {
       chip.className = `chip hidden-state ${state}`;
       chip.textContent = HIDDEN_STATE_TEXT[state];
+      dot.className = `dot ${state}`;
+      dot.title = HIDDEN_STATE_TEXT[state];
+    },
+    setBadge(tab: Tab, text: string | null) {
+      const b = $<HTMLElement>(`[data-tab=${tab}] .badge`);
+      b.hidden = !text;
+      b.textContent = text ?? "";
+    },
+    /** Liga o painel ao jogo depois da captura: moldura, cores e layout. */
+    setContext(ctx: { game: unknown; theme?: PanelOpts["theme"] }) {
+      opts.game = ctx.game;
+      if (ctx.theme) host.style.cssText = `--win-img:url(${ctx.theme.windowImage});--win-e:${ctx.theme.colors.edge};--win-i:${ctx.theme.colors.inner};--win-c:${ctx.theme.colors.center}`;
+      relayout();
     },
     showMessage(text: string) { $<HTMLElement>(`#rc-body-${current}`).innerHTML = `<div class="msg" role="status">${esc(text)}</div>`; },
     settings: () => ({ ...settings }),

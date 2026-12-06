@@ -25,6 +25,12 @@ export const HIDDEN_STATE_TEXT = {
   daily: "Bloqueada no Daily Run",
 } as const;
 
+/** Estado vazio com um ícone de item do jogo. */
+export function emptyState(assets: { item(name: string): string } | undefined, itemName: string, text: string): string {
+  const u = assets?.item(itemName) ?? "";
+  return `<div class="empty">${u ? `<img class="empty-ic" src="${u}" alt="">` : ""}<p>${esc(text)}</p></div>`;
+}
+
 export const READ_ERROR = "Não consegui ler o jogo. Pode ter saído uma atualização do PokeRogue.";
 
 export function multLabel(x: number): { cls: string; text: string } {
@@ -35,3 +41,10 @@ export function multLabel(x: number): { cls: string; text: string } {
   if (x >= 0.5) return { cls: "xq", text: "×½" };
   return { cls: "xq", text: "×¼" };
 }
+
+/** Faixas de raridade do bioma (BiomePoolTier), na mesma ordem do jogo. */
+/** Raridade do item na recompensa (ModifierTier) e a bola que o jogo mostra embaixo dele. */
+export const TIER_LABELS = ["Comum", "Ótimo", "Ultra", "Rogue", "Master", "Luxo"];
+export const TIER_BALLS = ["pb", "gb", "ub", "rb", "mb", "pb"];
+
+export const RARITY_LABELS = ["Comum", "Incomum", "Raro", "Super raro", "Ultra raro", "Chefe", "Chefe raro", "Chefe super raro", "Chefe ultra raro"];

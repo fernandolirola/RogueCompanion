@@ -6,7 +6,7 @@ export type DmgFn = (attacker: MonSnap, target: MonSnap, move: MoveSnap) => numb
 export type EffFn = (def: MonSnap, type: number, atk: MonSnap) => number;
 
 export type MovePick =
-  | { attackerUid: number; moveName: string; targetUid: number; targetName: string; effectiveness: number; damagePct: number; kos: boolean; actsFirst: boolean }
+  | { attackerUid: number; moveName: string; targetUid: number; targetName: string; effectiveness: number; damagePct: number; kos: boolean; actsFirst: boolean; variable: boolean }
   | { attackerUid: number; none: true };
 
 export type Risk = { uid: number; byType: { type: number; mult: number } | null; byMove: { name: string; mult: number; pct: number } | null };
@@ -14,7 +14,7 @@ export type Risk = { uid: number; byType: { type: number; mult: number } | null;
 /** Troca sugerida quando o melhor do banco leva pelo menos isso a menos, em pontos percentuais. */
 export const SWITCH_MARGIN_PCT = 25;
 
-const damaging = (m: MoveSnap) => m.category !== 2 && m.power > 0;
+const damaging = (m: MoveSnap) => m.category !== 2;
 
 function maxHpOf(m: MonSnap): number {
   return Number.isFinite(m.maxHp) && m.maxHp > 0 ? m.maxHp : averagedStats(m.baseStats, m.level)[0] ?? 1;
@@ -46,7 +46,7 @@ export function recommend(b: BattleSnap, dmg: DmgFn, eff: EffFn): MovePick[] {
     const actsFirst = best.move.priority !== 0 ? best.move.priority > 0 : effectiveStat(me, 5) > effectiveStat(best.target, 5);
     return {
       attackerUid: me.uid, moveName: best.move.name, targetUid: best.target.uid, targetName: best.target.name,
-      effectiveness: eff(best.target, best.move.type, me), damagePct: pct(best.d, best.target), kos: best.kos, actsFirst,
+      effectiveness: eff(best.target, best.move.type, me), damagePct: pct(best.d, best.target), kos: best.kos, actsFirst, variable: !!best.move.variable,
     };
   });
 }

@@ -35,7 +35,7 @@ function redactMon(m: MonSnap): MonSnap {
   const revealed = new Set(m.revealedMoveIds);
   const il = m.illusion;
   const disguise = il
-    ? { name: il.name, speciesId: il.speciesId, rootSpeciesId: il.speciesId, shiny: il.shiny, types: il.types, abilityName: "?", iconKey: "", iconFrame: "", illusion: null }
+    ? { name: il.name, speciesId: il.speciesId, rootSpeciesId: il.speciesId, shiny: il.shiny, types: il.types, abilityName: "?", iconKey: "", iconFrame: "", illusion: null, rarity: null, rarityPct: null }
     : {};
   return {
     ...m,

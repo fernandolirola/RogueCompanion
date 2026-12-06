@@ -3,6 +3,9 @@ import { PHASE } from "./constants";
 import type { BattleSnap, RunRecord, WaveRecord } from "./types";
 import { MODE_NAMES } from "./ui/text";
 
+/** Fases fora de uma run: o campo ainda pode ter o inimigo da última batalha, então não abrem run nova. */
+const OUTSIDE_RUN = new Set(["TitlePhase", "LoginPhase", "SelectGenderPhase", "SelectStarterPhase", "UnavailablePhase", "EndCardPhase", "PostGameOverPhase"]);
+
 export function createTracker() {
   let run: RunRecord | null = null;
   let pendingCapture: string[] | null = null;
@@ -24,10 +27,13 @@ export function createTracker() {
   return {
     observe(phase: string | null, battle: BattleSnap | null, reward: string | null): RunRecord | null {
       // Durante o GameOverPhase os inimigos ainda estão em campo: não abrir outra run.
+      // Depois da derrota, só volta a observar quando o jogo passa pela tela de título ou de escolha de starters.
+      const outside = phase !== null && OUTSIDE_RUN.has(phase);
       if (afterGameOver) {
-        if (phase === PHASE.gameOver) return null;
+        if (!outside) return null;
         afterGameOver = false;
       }
+      if (outside && !run) return null;
       if (battle && !run && resumable && resumable.modeId === battle.modeId && battle.wave >= resumable.reachedWave) {
         run = { ...resumable, waves: resumable.waves.map((w) => ({ ...w })) };
       }

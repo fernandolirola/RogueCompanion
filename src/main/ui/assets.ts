@@ -51,6 +51,7 @@ export function createAssets(textures: unknown, windowType: number) {
 
   return {
     icon(key: string, frameName: string): string { return key ? frame(key, frameName) : ""; },
+    item(name: string): string { return frame("items", name); },
     typeBadge(type: number): string { return TYPE_NAMES[type] ? frame("types", TYPE_NAMES[type]) : ""; },
     windowImage(): string { return whole(`window_${wt}`); },
     windowColors(): { edge: string; inner: string; center: string } {
@@ -61,9 +62,11 @@ export function createAssets(textures: unknown, windowType: number) {
         if (img) {
           const c = document.createElement("canvas");
           c.width = img.width; c.height = img.height;
-          const g = c.getContext("2d")!;
+          const g = c.getContext("2d", { willReadFrequently: true })!;
           g.drawImage(img, 0, 0);
-          const px = (x: number, y: number) => `rgb(${Array.from(g.getImageData(x, y, 1, 1).data).slice(0, 3).join(",")})`;
+          // Uma leitura só: várias chamadas a getImageData geram aviso do Chrome.
+          const data = g.getImageData(0, 0, img.width, img.height).data;
+          const px = (x: number, y: number) => { const i = (y * img.width + x) * 4; return `rgb(${data[i]},${data[i + 1]},${data[i + 2]})`; };
           colors = { edge: px(12, 1), inner: px(12, 3), center: px(12, 12) };
         }
       } catch { /* mantém as cores padrão */ }

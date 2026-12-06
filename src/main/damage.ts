@@ -5,6 +5,8 @@ import type { MonSnap, MoveSnap } from "./types";
 
 const AVG_IV = 15;
 const ROLL = SIMULATED_ROLL === "max" ? 1 : 0.85;
+/** Poder usado na estimativa para golpes sem poder fixo: a fórmula real depende de valores escondidos (velocidade, peso). */
+export const VARIABLE_POWER_GUESS = 60;
 
 export function averagedStats(baseStats: number[], level: number): number[] {
   return baseStats.map((b, i) => {
@@ -25,11 +27,12 @@ export function effectiveStat(m: MonSnap, stat: number): number {
 }
 
 export function estimateDamage(attacker: MonSnap, target: MonSnap, move: MoveSnap, typeEffectiveness: number): number {
-  if (move.category === 2 || move.power <= 0 || typeEffectiveness <= 0) return 0;
+  if (move.category === 2 || typeEffectiveness <= 0) return 0;
+  const power = move.power > 0 ? move.power : VARIABLE_POWER_GUESS;
   const physical = move.category === 0;
   const atk = effectiveStat(attacker, physical ? 1 : 3);
   const def = effectiveStat(target, physical ? 2 : 4);
-  const base = ((2 * attacker.level) / 5 + 2) * move.power * atk / def / 50 + 2;
+  const base = ((2 * attacker.level) / 5 + 2) * power * atk / def / 50 + 2;
   const stabTypes = attacker.terastallized && attacker.teraType !== null ? [...attacker.types, attacker.teraType] : attacker.types;
   const stab = stabTypes.includes(move.type) ? 1.5 : 1;
   return Math.max(1, Math.floor(base * ROLL * stab * typeEffectiveness));
