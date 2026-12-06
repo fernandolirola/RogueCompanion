@@ -1,10 +1,10 @@
 import { DEX_SHINY_BIT, PASSIVE_CANDY_COST, PASSIVE_UNLOCKED_BIT } from "../constants";
-import type { DexEntry } from "../types";
+import type { DexEntry, EggInfo } from "../types";
 import type { Assets } from "./assets";
 import { STAT_LABELS, esc, plural } from "./text";
 
 export type DexRow = { speciesId: number; name: string; cost: number | null; iconKey?: string; iconFrame?: string; hunted?: boolean } & DexEntry;
-export type DexFilter = "all" | "hunt" | "uncaught" | "noShiny" | "passiveLocked" | "canBuy";
+export type DexFilter = "all" | "hunt" | "uncaught" | "noShiny" | "passiveLocked" | "nearPassive" | "canBuy";
 export type DexSort = "dex" | "ivs" | "candy";
 
 const DEX_FILTERS: Array<{ id: DexFilter; label: string }> = [
@@ -13,6 +13,7 @@ const DEX_FILTERS: Array<{ id: DexFilter; label: string }> = [
   { id: "uncaught", label: "Não capturados" },
   { id: "noShiny", label: "Sem shiny" },
   { id: "passiveLocked", label: "Passiva bloqueada" },
+  { id: "nearPassive", label: "Quase passiva" },
   { id: "canBuy", label: "Doces suficientes" },
 ];
 
@@ -45,6 +46,7 @@ function filterDex(rows: DexRow[], f: DexFilter): DexRow[] {
     case "uncaught": return rows.filter((r) => !caught(r));
     case "noShiny": return rows.filter((r) => caught(r) && !shiny(r));
     case "passiveLocked": return rows.filter((r) => caught(r) && !passiveUnlocked(r));
+    case "nearPassive": return rows.filter((r) => { const p = passiveProgress(r); return p >= 0.8 && p < 1; });
     case "canBuy": return rows.filter((r) => { const c = passiveCost(r); return caught(r) && !passiveUnlocked(r) && c !== null && r.candyCount >= c; });
     default: return rows;
   }
@@ -102,11 +104,24 @@ function card(r: DexRow, assets?: Assets): string {
     + `<div class="dx-main"><div class="dx-name">${r.hunted ? '<span class="hunt-star" title="Na lista de caça">★</span>' : ""}<strong>${esc(r.name)}</strong><span class="dx-no">#${no}</span></div>${ivs}${tags}</div>${side}</li>`;
 }
 
-export function renderDex(rows: DexRow[], filter: DexFilter, query: string, page = 0, sort: DexSort = "dex", assets?: Assets): string {
+const EGG_TIERS = ["Comum", "Raro", "Épico", "Lendário", "Manaphy"];
+
+function eggSection(eggs: EggInfo[], rows: DexRow[], open: boolean): string {
+  if (!eggs.length) return "";
+  const names = new Map(rows.map((r) => [r.speciesId, r.name]));
+  const list = [...eggs].sort((a, b) => a.hatchWaves - b.hatchWaves).map((e) => {
+    const name = e.speciesId !== null ? names.get(e.speciesId) : undefined;
+    return `<span class="egg t${e.tier}" title="Ovo ${EGG_TIERS[e.tier] ?? ""}">🥚 ${name ? `${esc(name)}, ` : ""}<b>${e.hatchWaves}</b> ${e.hatchWaves === 1 ? "onda" : "ondas"}</span>`;
+  }).join("");
+  return `<details class="more fold eggs" data-eggs${open ? " open" : ""}><summary>Ovos (${eggs.length})</summary><div class="egglist">${list}</div></details>`;
+}
+
+export function renderDex(rows: DexRow[], filter: DexFilter, query: string, page = 0, sort: DexSort = "dex", assets?: Assets, eggs: EggInfo[] = [], eggsOpen = false): string {
   const head = `<div class="dx-bar">`
-    + `<div class="dx-chips" role="group" aria-label="Filtro da Dex">${DEX_FILTERS.map((f) => `<button type="button" class="chipbtn" data-filter="${f.id}" aria-pressed="${f.id === filter}">${f.label}</button>`).join("")}</div>`
-    + `<div class="dx-row2"><input type="search" class="dex-search" placeholder="Buscar por nome" aria-label="Buscar por nome" value="${esc(query)}">`
-    + `<div class="dx-sort" role="group" aria-label="Ordenar">${SORTS.map((s) => `<button type="button" class="chipbtn sm" data-sort="${s.id}" aria-pressed="${s.id === sort}">${s.label}</button>`).join("")}</div></div></div>`;
+    + `<div class="dx-row2"><select class="dex-filter" aria-label="Filtro da Dex">${DEX_FILTERS.map((f) => `<option value="${f.id}"${f.id === filter ? " selected" : ""}>${f.label}</option>`).join("")}</select>`
+    + `<input type="search" class="dex-search" placeholder="Buscar por nome" aria-label="Buscar por nome" value="${esc(query)}">`
+    + `<div class="dx-sort" role="group" aria-label="Ordenar">${SORTS.map((s) => `<button type="button" class="chipbtn sm" data-sort="${s.id}" aria-pressed="${s.id === sort}">${s.label}</button>`).join("")}</div></div></div>`
+    + eggSection(eggs, rows, eggsOpen);
   if (!rows.length) {
     return head + `<div class="empty">Não encontrei a lista de Pokémon do jogo. Abra a tela de seleção de Pokémon uma vez e volte aqui.</div>`;
   }

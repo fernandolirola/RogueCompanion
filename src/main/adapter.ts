@@ -1,6 +1,6 @@
 // Único arquivo que toca objetos do jogo. Converte a cena em snapshots simples.
 import { SIMULATED_DAMAGE_IS_SAFE, PHASE, natureBit } from "./constants";
-import type { BattleSnap, BiomeInfo, BiomeTable, DexEntry, MonSnap, MoveSnap, PartyMon, RewardContext, RewardOption, SpeciesDetail } from "./types";
+import type { EggInfo, EvoInfo, BattleSnap, BiomeInfo, BiomeTable, DexEntry, MonSnap, MoveSnap, PartyMon, RewardContext, RewardOption, SpeciesDetail } from "./types";
 
 class AdapterError extends Error {}
 
@@ -33,7 +33,40 @@ function moveSnap(m: Any, owner?: Any): MoveSnap {
     category,
     priority: safe(() => mv.priority, 0),
     variable: category !== 2 && !(power > 0),
+    ppLeft: safe(() => Number(m.getMovePp()) - Number(m.ppUsed), undefined),
+    ...moveTraits(mv, owner),
   };
+}
+
+const attrs = (mv: Any, name: string): Any[] => safe(() => mv.getAttrs(name) as Any[], []);
+
+/** Efeitos que mudam o valor real do golpe. Só lê atributos; calculateExpectedHitCount é conta pura. */
+function moveTraits(mv: Any, owner?: Any): Partial<MoveSnap> {
+  const t: Partial<MoveSnap> = {};
+  const multi = attrs(mv, "MultiHitAttr")[0];
+  if (multi) {
+    const max = owner ? safe(() => !!owner.hasAbilityWithAttr("MaxMultiHitAbAttr"), false) : false;
+    t.hits = safe(() => Number(multi.calculateExpectedHitCount(mv, { ignoreAcc: true, maxMultiHit: max })), 0) || undefined;
+  }
+  const has = (n: string) => attrs(mv, n).length > 0;
+  const selfDrop = attrs(mv, "StatStageChangeAttr").some((a: Any) => a.selfTarget && Number(a.stages) < 0);
+  if (has("SacrificialAttr") || has("SacrificialAttrOnHit")) t.drawback = "selfKo";
+  else if (has("RechargeAttr")) t.drawback = "recharge";
+  else if (safe(() => !!mv.isChargingMove(), false)) t.drawback = "charge";
+  else if (selfDrop) t.drawback = "selfDrop";
+  else if (has("RecoilAttr") || has("HalfSacrificialAttr")) t.drawback = "recoil";
+  const target = safe(() => Number(mv.moveTarget), -1);
+  if (target === 4) t.spread = "all";
+  else if (target === 6 || target === 8) t.spread = "both";
+  if (safe(() => mv.category, 0) === 2) {
+    const boost = attrs(mv, "StatStageChangeAttr").find((a: Any) => a.selfTarget && Number(a.stages) > 0);
+    if (boost) t.boost = { stats: safe(() => [...boost.stats].map(Number), []), stages: Number(boost.stages) };
+    const st = attrs(mv, "StatusEffectAttr").find((a: Any) => !a.selfTarget);
+    if (st) t.inflict = Number(st.effect);
+    const heal = attrs(mv, "HealAttr")[0];
+    if (heal && heal.selfTarget) t.heal = safe(() => Number(heal.healRatio), 0.5);
+  }
+  return t;
 }
 
 function monSnap(p: Any): MonSnap {
@@ -61,6 +94,7 @@ function monSnap(p: Any): MonSnap {
     moves: safe(() => p.moveset.filter(Boolean).map((m: Any) => moveSnap(m, p)), []),
     revealedMoveIds: safe(() => [...new Set<number>(p.getLastXMoves(0).map((t: Any) => t.move))], []),
     catchRate: safe(() => Number(p.species.catchRate) || 0, 0),
+    boss: safe(() => (p.isBoss() ? { segments: Number(p.bossSegments) || 1, index: Number(p.bossSegmentIndex) || 0 } : null), null),
     statusEffect: safe(() => Number(p.status?.effect) || 0, 0),
     iconKey: safe(() => p.getIconAtlasKey(), ""),
     iconFrame: safe(() => String(p.getIconId()), ""),
@@ -137,9 +171,15 @@ export function createAdapter(scene: unknown) {
         player: playerRaw.map(monSnap),
         enemy: enemyRaw.map((p: Any) => {
           const ok = battleAllowsCatch() && !shielded(p);
-          return { ...monSnap(p), catchable: ok && enemyRaw.length === 1, catchLater: ok && enemyRaw.length > 1, ...rarityFields(wild ? rarityOf(p) : null) };
+          return { ...monSnap(p), catchable: ok && enemyRaw.length === 1, catchLater: ok && enemyRaw.length > 1, ...rarityFields(wild ? rarityOf(p) : null),
+            dexAttr: safe(() => String(p.getDexAttr()), undefined as string | undefined),
+            formName: safe(() => String(p.species.forms[p.formIndex].formName || ""), "") || undefined };
         }),
         bench: benchRaw.map(monSnap),
+        trainerLeft: wild ? null : safe(() => {
+          const party = S.getEnemyParty() as Any[];
+          return { alive: party.filter(alive).length, total: party.length };
+        }, null),
       };
     },
 
@@ -367,6 +407,58 @@ export function createAdapter(scene: unknown) {
       const ph = currentPhase();
       if (!ph || safe(() => ph.phaseName, "") !== PHASE.rewards) return null;
       return safe(() => Number(ph.getRerollCost(!!S.lockModifierTiers)), null);
+    },
+
+    /**
+     * Evoluções por nível: getEvolutionLevels percorre Object.keys(pokemonEvolutions). Durante essa chamada,
+     * Object.keys guarda o objeto cujos valores são listas com speciesId e level; o original volta no finally. Copia só números.
+     */
+    readEvolutions(): Map<number, EvoInfo[]> | null {
+      const sp = safe(() => (S.getPlayerParty() as Any[])[0]?.species, null as Any);
+      if (!sp) return null;
+      let table: Record<string, Any[]> | null = null;
+      const origKeys = Object.keys;
+      try {
+        Object.keys = function (o: object) {
+          if (!table && o && typeof o === "object") {
+            const v = Object.values(o)[0] as Any;
+            if (Array.isArray(v) && v[0] && "speciesId" in v[0] && "level" in v[0]) table = o as Record<string, Any[]>;
+          }
+          return origKeys(o);
+        } as typeof Object.keys;
+        safe(() => sp.getEvolutionLevels(), []);
+      } finally {
+        Object.keys = origKeys;
+      }
+      if (!table) return null;
+      const out = new Map<number, EvoInfo[]>();
+      for (const [from, list] of Object.entries(table as Record<string, Any[]>)) {
+        const evos = safe(() => list.filter((e: Any) => !e.item && Number(e.level) > 1)
+          .map((e: Any) => ({ to: Number(e.speciesId), level: Number(e.level), conditional: !!e.condition })), [] as EvoInfo[]);
+        if (evos.length) out.set(Number(from), evos);
+      }
+      return out.size ? out : null;
+    },
+
+    readEggs(): EggInfo[] {
+      return safe(() => (S.gameData.eggs as Any[]).map((e: Any) => ({
+        hatchWaves: Number(e.hatchWaves) || 0,
+        speciesId: Number(e.species) || null,
+        tier: Number(e.tier) || 0,
+      })), [] as EggInfo[]);
+    },
+
+    /** Tela de aprender golpe: quem aprende e o golpe novo, criado pelo construtor do PokemonMove (não entra no moveset). */
+    readLearnMove(): { uid: number; move: MoveSnap } | null {
+      const ph = currentPhase();
+      if (!ph || safe(() => ph.phaseName, "") !== "LearnMovePhase") return null;
+      const party = safe(() => S.getPlayerParty() as Any[], [] as Any[]);
+      const p = safe(() => party[ph.partyMemberIndex], null as Any);
+      const moveId = safe(() => Number(ph.moveId), NaN);
+      if (!p || !Number.isFinite(moveId)) return null;
+      const Ctor = safe(() => p.moveset.find(Boolean).constructor, null as Any);
+      const move = Ctor ? safe(() => moveSnap(new Ctor(moveId), p), null as MoveSnap | null) : null;
+      return move ? { uid: safe(() => p.id, -1), move } : null;
     },
 
     windowType(): number { return safe(() => S.windowType, 0); },

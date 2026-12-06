@@ -7,7 +7,8 @@ import { canUseHidden, hiddenState, redact, type Settings, type Tab } from "./re
 import { recommend, risks, suggestSwitch } from "./recommend";
 import { scoreRewards } from "./rewards";
 import { createTracker } from "./run-tracker";
-import type { BattleSnap, BiomeTable, DexEntry, MonSnap, RewardContext, RewardOption, RunRecord, SpeciesDetail } from "./types";
+import type { BattleSnap, BiomeTable, DexEntry, EggInfo, EvoInfo, MonSnap, MoveSnap, RewardContext, RewardOption, RunRecord, SpeciesDetail } from "./types";
+import { adviseLearn } from "./learn";
 import { encounterChances, reachChanceWithoutMap, routeWithMap, routeWithoutMap, transitionsWithoutMap, type BiomeChance } from "./biomes";
 import { analyzeTeam } from "./type-chart";
 import { checklist } from "./completion";
@@ -15,7 +16,7 @@ import { renderSheet, type SheetRoutes } from "./ui/tab-dex-sheet";
 import { loadRuns, loadSettings, saveRun, saveSettings } from "./bridge-client";
 import { createAssets, type Assets } from "./ui/assets";
 import { mountPanel } from "./ui/panel";
-import { renderBattle, emptyMemory, nextBiomeSection, teamSection, type NextBiome, type RenderMemory } from "./ui/tab-battle";
+import { learnSection, renderBattle, emptyMemory, nextBiomeSection, teamSection, type NextBiome, type RenderMemory, type UpcomingEvo } from "./ui/tab-battle";
 import { renderDex, type DexFilter, type DexRow, type DexSort } from "./ui/tab-dex";
 import { renderRewards } from "./ui/tab-rewards";
 import { bindRunActions, renderRun } from "./ui/tab-run";
@@ -37,6 +38,9 @@ type LoopAdapter = {
   readCatchContext?(): { balls: number[]; dexCount: number };
   readBiomeId?(): number | null;
   readRerollCost?(): number | null;
+  readLearnMove?(): { uid: number; move: MoveSnap } | null;
+  readEvolutions?(): Map<number, EvoInfo[]> | null;
+  readEggs?(): EggInfo[];
 };
 
 type LoopPanel = {
@@ -114,6 +118,30 @@ function createLoop(deps: LoopDeps) {
       return { biome, chanceNoMap, huntNames, uncaught };
     }).sort((a, b) => b.huntNames.length - a.huntNames.length || b.chanceNoMap - a.chanceNoMap);
   };
+  let evoTable: Map<number, EvoInfo[]> | null = null;
+  let evoTriedAt = 0;
+  const EVO_WINDOW = 10;
+  const evosNow = (party: MonSnap[]): UpcomingEvo[] => {
+    if (!evoTable && Date.now() - evoTriedAt > BIOME_RETRY_MS) { evoTriedAt = Date.now(); evoTable = adapter.readEvolutions?.() ?? null; }
+    if (!evoTable) return [];
+    const names = new Map(dexRows.map((r) => [r.speciesId, r.name]));
+    const out: UpcomingEvo[] = [];
+    for (const m of party) {
+      const next = (evoTable.get(m.speciesId) ?? []).filter((e) => e.level > m.level && e.level - m.level <= EVO_WINDOW).sort((a, b) => a.level - b.level)[0];
+      if (next) out.push({ name: m.name, into: names.get(next.to) ?? null, level: next.level, left: next.level - m.level, conditional: next.conditional });
+    }
+    return out.sort((a, b) => a.left - b.left);
+  };
+  let hadLearn = false;
+  const learnNow = () => {
+    const l = adapter.readLearnMove?.();
+    if (!l) return null;
+    const party = adapter.readParty();
+    const mon = party.find((p) => p.uid === l.uid);
+    return mon ? adviseLearn(mon, l.move, party) : null;
+  };
+  let eggs: EggInfo[] = [];
+  let eggsOpen = false;
   const teamNow = () => {
     const party = adapter.readParty();
     return party.length ? analyzeTeam(party, (def, t) => adapter.effectiveness(def.uid, t, -1)) : null;
@@ -141,6 +169,7 @@ function createLoop(deps: LoopDeps) {
     if (force || now - dexAt > DEX_REFRESH_MS) {
       dexRows = adapter.listDex();
       dexAt = now;
+      eggs = adapter.readEggs?.() ?? [];
       dexDataSig = dexRows.map((r) => `${r.speciesId}:${r.caughtAttr}:${r.natureAttr}:${r.abilityAttr}:${r.passiveAttr}:${r.candyCount}:${r.ivs.join(".")}`).join("|");
     }
     const hunt = deps.getSettings().hunt ?? [];
@@ -172,8 +201,8 @@ function createLoop(deps: LoopDeps) {
       }
       dexState.open = null;
     }
-    const sig = JSON.stringify([dexState, dexDataSig, hunt]);
-    draw("dex", sig, () => renderDex(dexRows, dexState.filter, dexState.query, dexState.page, dexState.sort, assets));
+    const sig = JSON.stringify([dexState, dexDataSig, hunt, eggs, eggsOpen]);
+    draw("dex", sig, () => renderDex(dexRows, dexState.filter, dexState.query, dexState.page, dexState.sort, assets, eggs, eggsOpen));
   };
 
   const dexBody = panel.body("dex");
@@ -203,13 +232,16 @@ function createLoop(deps: LoopDeps) {
       scroller().scrollTop = 0;
       return;
     }
-    const el = t.closest<HTMLElement>("[data-filter],[data-page],[data-sort]");
+    const el = t.closest<HTMLElement>("[data-page],[data-sort]");
     if (!el) return;
-    if (el.dataset.filter) { dexState.filter = el.dataset.filter as DexFilter; dexState.page = 0; }
     if (el.dataset.page) dexState.page = Number(el.dataset.page);
     if (el.dataset.sort) { dexState.sort = el.dataset.sort as DexSort; dexState.page = 0; }
     renderDexNow();
   });
+  dexBody.addEventListener("toggle", (e) => {
+    const d = e.target as HTMLDetailsElement;
+    if (d.matches?.("details[data-eggs]")) eggsOpen = d.open;
+  }, true);
   dexBody.addEventListener("keydown", (e) => {
     const card = (e.target as HTMLElement).closest<HTMLElement>("[data-root]");
     if (card && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); card.click(); }
@@ -224,6 +256,18 @@ function createLoop(deps: LoopDeps) {
     if (next) { next.focus(); next.setSelectionRange(next.value.length, next.value.length); }
   });
   bindRunActions(panel.body("run"), () => tracker.current(), () => past);
+  let runsOpen = false;
+  panel.body("run").addEventListener("toggle", (e) => {
+    const d = e.target as HTMLDetailsElement;
+    if (d.matches?.("details[data-runs]")) runsOpen = d.open;
+  }, true);
+  dexBody.addEventListener("change", (e) => {
+    const sel = e.target as HTMLSelectElement;
+    if (!sel.classList?.contains("dex-filter")) return;
+    dexState.filter = sel.value as DexFilter;
+    dexState.page = 0;
+    renderDexNow();
+  });
   // Lembra quais detalhes de inimigo o usuário abriu, para o redesenho não fechar.
   panel.body("battle").addEventListener("toggle", (e) => {
     const d = e.target as HTMLDetailsElement;
@@ -267,7 +311,9 @@ function createLoop(deps: LoopDeps) {
         pickedDuringRewards = false;
       }
 
-      if (battle && !hadBattle) panel.setTab("battle");
+      const learn = learnNow();
+      if ((battle && !hadBattle) || (learn && !hadLearn)) panel.setTab("battle");
+      hadLearn = !!learn;
       hadBattle = !!battle;
       prevPhase = phase;
 
@@ -290,14 +336,13 @@ function createLoop(deps: LoopDeps) {
       const tab = panel.currentTab();
       if (tab === "battle") {
         if (!battle) {
-          const team = teamNow();
-          draw("battle", JSON.stringify(["none", next, team]), () => nextBiomeSection(next) + emptyState(assets, "pb", "Nenhuma batalha agora. O painel atualiza sozinho quando um inimigo aparecer.") + teamSection(team, assets));
+          draw("battle", JSON.stringify(["none", next, learn]), () => learnSection(learn) + nextBiomeSection(next)
+            + (learn ? "" : emptyState(assets, "pb", "Nenhuma batalha agora. O painel atualiza sozinho quando um inimigo aparecer.")));
         } else {
           const eff = (def: MonSnap, type: number, atk: MonSnap) => adapter.effectiveness(def.uid, type, atk.uid, !allow);
           const dmg = (a: MonSnap, t: MonSnap, m: MonSnap["moves"][number]) => damageFor({ adapter, allowHidden: allow, effectiveness: eff }, a, t, m);
           const catchCtx = adapter.readCatchContext?.();
-          const team = teamNow();
-          const sig = JSON.stringify([battle, state, catchCtx, team, hunt, next]);
+          const sig = JSON.stringify([battle, state, catchCtx, hunt, next, learn]);
           if (lastSig.battle !== sig) {
             const dex = new Map<number, DexCompare>();
             const dexIvs = new Map<number, number[]>();
@@ -309,10 +354,10 @@ function createLoop(deps: LoopDeps) {
             const out = renderBattle({
               battle, picks: recommend(battle, dmg, eff), risks: risks(battle, dmg, eff), swap: suggestSwitch(battle, dmg, eff),
               dex, dexIvs, hidden: state, assets, effectiveness: eff, prev: memory,
-              catchCtx, team, hunt, nextBiome: next,
+              catchCtx, hunt, nextBiome: next,
             });
             memory = out.memory;
-            draw("battle", sig, () => out.html);
+            draw("battle", sig, () => learnSection(learn) + out.html);
             // A barra nasce no HP anterior e desliza até o atual no próximo quadro.
             const body = panel.body("battle");
             requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -322,7 +367,10 @@ function createLoop(deps: LoopDeps) {
         }
       } else if (tab === "run") {
         const cur = tracker.current();
-        draw("run", JSON.stringify([cur, past.length]), () => renderRun(cur, past, assets));
+        const party = adapter.readParty();
+        const team = teamNow();
+        const evos = evosNow(party);
+        draw("run", JSON.stringify([cur, past.length, team, evos, runsOpen]), () => renderRun(cur, past, assets, teamSection(team, assets, true, evos), runsOpen));
       } else if (tab === "dex") {
         renderDexNow();
       } else if (tab === "rewards") {

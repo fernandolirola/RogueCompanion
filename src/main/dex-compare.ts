@@ -1,4 +1,4 @@
-import { abilityBit, natureBit, natureEffect, DEX_SHINY_BIT, NATURE_NAMES, PASSIVE_UNLOCKED_BIT } from "./constants";
+import { abilityBit, natureBit, natureEffect, DEX_FORM_FIRST_BIT, DEX_GENDER_BITS, DEX_SHINY_BIT, DEX_VARIANT_BITS, NATURE_NAMES, PASSIVE_UNLOCKED_BIT } from "./constants";
 import type { DexEntry, MonSnap } from "./types";
 import { STAT_LABELS } from "./ui/text";
 
@@ -52,10 +52,19 @@ export function compareWithDex(enemy: MonSnap, dex: DexEntry | null): DexCompare
     ? { unlocked: (dex.passiveAttr & PASSIVE_UNLOCKED_BIT) !== 0, candies: dex.candyCount }
     : { unlocked: false, candies: 0 };
 
+  // Mesma conta do jogo para escurecer a bola: bits do inimigo que faltam no caughtAttr.
+  let missing = 0n;
+  try { missing = dex && enemy.dexAttr ? BigInt(enemy.dexAttr) & ~dex.caughtAttr : 0n; } catch { /* sem dado */ }
+  const newGender = !newSpecies && (missing & DEX_GENDER_BITS) !== 0n;
+  const newForm = !newSpecies && missing >= DEX_FORM_FIRST_BIT;
+  const newVariant = !newSpecies && !newShiny && enemy.shiny && (missing & DEX_VARIANT_BITS) !== 0n;
   const goodNewNature = !!nature && nature.isNew && nature.rank.verdict === "boa";
   const reasons = [
     newSpecies ? "Espécie nova" : "",
     newShiny ? "Shiny novo" : "",
+    newForm ? (enemy.formName ? `Forma nova: ${enemy.formName}` : "Forma nova") : "",
+    newGender ? ((missing & 8n) ? "Fêmea nova" : "Macho novo") : "",
+    newVariant ? "Variante shiny nova" : "",
     !newSpecies && ability.isNew ? `Habilidade ${ability.name}` : "",
     perfectIvs.length ? `IV 31 em ${perfectIvs.map((s) => STAT_LABELS[s]).join(", ")}` : "",
     goodNewNature ? `Natureza ${NATURE_NAMES[nature!.id]}` : "",

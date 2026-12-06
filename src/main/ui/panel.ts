@@ -24,6 +24,24 @@ export type PanelOpts = {
 };
 
 
+const isNum = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
+
+/** Aceita só chaves conhecidas com o tipo certo; o resto do arquivo é ignorado. */
+export function parseBackup(raw: unknown): Partial<Settings> | null {
+  const s = (raw as { roguecompanion?: unknown; settings?: Record<string, unknown> } | null);
+  if (!s || s.roguecompanion !== 1 || typeof s.settings !== "object" || !s.settings) return null;
+  const v = s.settings, out: Partial<Settings> = {};
+  if (v.mode === "side" || v.mode === "float") out.mode = v.mode;
+  if (TABS.some((t) => t.id === v.tab)) out.tab = v.tab as Tab;
+  if (typeof v.shinySound === "boolean") out.shinySound = v.shinySound;
+  if (v.sideWidth === null || isNum(v.sideWidth)) out.sideWidth = v.sideWidth as number | null;
+  const r = v.floatRect as Record<string, unknown> | null | undefined;
+  if (r === null) out.floatRect = null;
+  else if (r && isNum(r.x) && isNum(r.y) && isNum(r.w) && isNum(r.h)) out.floatRect = { x: r.x, y: r.y, w: r.w, h: r.h };
+  if (Array.isArray(v.hunt) && v.hunt.every((x) => Number.isInteger(x) && x > 0)) out.hunt = [...new Set(v.hunt as number[])];
+  return Object.keys(out).length ? out : null;
+}
+
 export function mountPanel(opts: PanelOpts) {
   const settings: Settings = { ...opts.settings };
   const host = document.createElement("div");
@@ -52,6 +70,9 @@ export function mountPanel(opts: PanelOpts) {
       <label class="switch"><input type="checkbox" role="switch" id="rc-hidden"> Mostrar informação escondida</label>
       <label class="switch"><input type="checkbox" role="switch" id="rc-sound"> Som quando aparecer shiny</label>
       <span class="chip hidden-state off">${HIDDEN_STATE_TEXT.off}</span>
+      <div class="bk"><button type="button" class="btn" data-act="export-settings">Exportar configurações</button><button type="button" class="btn" data-act="import-settings">Importar</button><input type="file" accept="application/json,.json" id="rc-import" hidden></div>
+      <span class="meta bk-msg" role="status"></span>
+      <span class="meta">Alt+R mostra ou esconde o painel.</span>
     </div>
     <nav role="tablist">${TABS.map((t) => `<button type="button" role="tab" data-tab="${t.id}" id="rc-tab-${t.id}" aria-controls="rc-body-${t.id}">${t.label}<span class="badge" hidden></span></button>`).join("")}</nav>
   </div>
@@ -88,9 +109,55 @@ export function mountPanel(opts: PanelOpts) {
   sound.checked = settings.shinySound !== false;
   sound.addEventListener("change", () => update({ shinySound: sound.checked }));
 
+  let hiddenPanel = false;
   const relayout = () => {
-    if (opts.app) applyLayout(settings.mode, opts.app, rc, opts.game, settings.sideWidth);
+    if (!opts.app) return;
+    // Escondido, o jogo volta ao layout do modo flutuante, que não reserva espaço.
+    applyLayout(hiddenPanel ? "float" : settings.mode, opts.app, rc, opts.game, settings.sideWidth);
   };
+  const onKey = (e: KeyboardEvent) => {
+    if (!e.altKey || e.ctrlKey || e.metaKey || e.key.toLowerCase() !== "r") return;
+    const t = e.composedPath()[0] as HTMLElement | undefined;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+    e.preventDefault();
+    hiddenPanel = !hiddenPanel;
+    rc.hidden = hiddenPanel;
+    relayout();
+  };
+  addEventListener("keydown", onKey, true);
+
+  // Backup: tudo menos a info escondida, que sempre passa pelo aviso.
+  const bkMsg = $<HTMLElement>(".bk-msg");
+  const fileIn = $<HTMLInputElement>("#rc-import");
+  $<HTMLElement>("[data-act=export-settings]").addEventListener("click", () => {
+    const { showHidden: _s, cheatWarningAccepted: _c, ...rest } = settings;
+    const url = URL.createObjectURL(new Blob([JSON.stringify({ roguecompanion: 1, settings: rest }, null, 2)], { type: "application/json" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "roguecompanion-configuracoes.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    bkMsg.textContent = "Configurações exportadas.";
+  });
+  $<HTMLElement>("[data-act=import-settings]").addEventListener("click", () => fileIn.click());
+  fileIn.addEventListener("change", async () => {
+    const f = fileIn.files?.[0];
+    fileIn.value = "";
+    if (!f) return;
+    try {
+      const p = parseBackup(JSON.parse(await f.text()));
+      if (!p) { bkMsg.textContent = "Arquivo não é um backup do RogueCompanion."; return; }
+      update(p);
+      sound.checked = settings.shinySound !== false;
+      setMode(settings.mode);
+      setTab(settings.tab);
+      opts.onTab?.(settings.tab);
+      relayout();
+      bkMsg.textContent = `Importado. Lista de caça: ${settings.hunt.length} Pokémon.`;
+    } catch {
+      bkMsg.textContent = "Não consegui ler o arquivo.";
+    }
+  });
 
   const setMode = (mode: "side" | "float") => {
     rc.classList.toggle("float", mode === "float");
@@ -229,6 +296,7 @@ export function mountPanel(opts: PanelOpts) {
       removeEventListener("pointermove", onMove);
       removeEventListener("pointerup", onUp);
       removeEventListener("resize", relayout);
+      removeEventListener("keydown", onKey, true);
       ro?.disconnect();
       clearTimeout(resizeTimer);
       host.remove();

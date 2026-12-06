@@ -14,7 +14,7 @@ const MASTER_BALL = 4;
 const clamp = (n: number) => Math.max(0, Math.min(100, Math.round(n)));
 
 /** Quanto o Pokémon usa cada atributo: ataque principal pelo dano dos golpes, depois velocidade e defesas. */
-function statWeights(m: MonSnap): number[] {
+export function statWeights(m: MonSnap): number[] {
   let phys = 0, spec = 0;
   for (const mv of m.moves) {
     if (mv.power <= 0 || mv.category === 2) continue;

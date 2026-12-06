@@ -35,30 +35,50 @@ function strip(r: RunRecord, assets?: Assets): string {
   }).join("")}</div><div class="meta wlegend">Cor: HP do time no fim da onda. Bola: captura. ◆: item. Borda dourada: chefe.</div>`;
 }
 
-function summary(r: RunRecord, title: string): string {
+/** Onda alcançada nas últimas 20 runs; a melhor fica dourada e a atual, se houver, entra no fim. */
+function history(past: RunRecord[], current: RunRecord | null): string {
+  const runs = [...past.slice(-20), ...(current ? [current] : [])];
+  if (runs.length < 2) return "";
+  const top = Math.max(...runs.map((r) => r.reachedWave), 1);
+  const best = Math.max(...past.map((r) => r.reachedWave), 0);
+  return `<div class="rh" role="img" aria-label="Onda alcançada nas últimas runs">${runs.map((r) => {
+    const cls = r === current ? "cur" : r.reachedWave === best ? "best" : "";
+    return `<span class="${cls}" style="height:${Math.max(4, Math.round((r.reachedWave / top) * 100))}%" title="${esc(fmtDate(r.startedAt))}: onda ${r.reachedWave}${r === current ? " (atual)" : ""}"></span>`;
+  }).join("")}</div><div class="meta">Dourado: recorde.${current ? " Azul: run atual." : ""}</div>`;
+}
+
+function record(r: RunRecord, past: RunRecord[]): string {
+  const best = Math.max(0, ...past.filter((p) => p.modeId === r.modeId).map((p) => p.reachedWave));
+  if (!best) return "";
+  const diff = r.reachedWave - best;
+  return `<div class="meta rec${diff > 0 ? " up" : ""}">${diff > 0 ? `Novo recorde: ${diff} ${plural(diff, "onda", "ondas")} além da onda ${best}` : diff === 0 ? `Empatado com o recorde, onda ${best}` : `Recorde neste modo: onda ${best}, faltam ${-diff}`}</div>`;
+}
+
+function summary(r: RunRecord, title: string, past: RunRecord[] = []): string {
   const captured = r.waves.flatMap((w) => w.captured);
-  return `<div class="card run-sum"><div class="row"><div class="big">${r.reachedWave}</div><div class="grow"><div class="name">${title}</div>`
+  return `<div class="card run-sum"><div class="row"><div class="big">${r.reachedWave}</div><div class="grow"><div class="name">${title}</div>${record(r, past)}`
     + `<div class="meta">${esc(MODE_NAMES[r.modeId ?? -1] ?? "")}, ${captured.length} ${plural(captured.length, "captura", "capturas")}</div>`
     + (r.defeat ? `<div class="meta bad">Derrota para ${esc(r.defeat.enemy)}${r.defeat.move ? `, ${esc(r.defeat.move)}` : ""}</div>` : "")
     + `</div></div>${timeline(r)}${captured.length ? `<div class="caps">${captured.map((c) => `<span>${esc(c)}</span>`).join("")}</div>` : ""}</div>`;
 }
 
-export function renderRun(current: RunRecord | null, past: RunRecord[], assets?: Assets): string {
+export function renderRun(current: RunRecord | null, past: RunRecord[], assets?: Assets, team = "", tableOpen = false): string {
   if (!current && !past.length) {
-    return emptyState(assets, "pb", "Nenhuma run registrada ainda. Ela aparece aqui quando você começar uma.");
+    return team || emptyState(assets, "pb", "Nenhuma run registrada ainda. Ela aparece aqui quando você começar uma.");
   }
   let h = "";
   if (current) {
-    h += `<section><h2>Run atual</h2>${summary(current, "Onda atual")}`
+    h += `<section><h2>Run atual</h2>${summary(current, "Onda atual", past)}`
       + strip(current, assets) + `<button type="button" class="btn" data-act="export-current">Exportar esta run</button></section>`;
   }
+  h += team;
   if (past.length) {
     const last = past[past.length - 1];
-    if (!current) h += `<section><h2>Última run</h2>${summary(last, `Onda alcançada, ${esc(fmtDate(last.startedAt))}`)}</section>`;
-    h += `<section><h2>Runs anteriores</h2><table><thead><tr><th>Início</th><th>Modo</th><th>Onda</th><th>Derrota</th></tr></thead><tbody>`
+    if (!current) h += `<section><h2>Última run</h2>${summary(last, `Onda alcançada, ${esc(fmtDate(last.startedAt))}`, past.slice(0, -1))}</section>`;
+    h += `<section><h2>Runs anteriores</h2>${history(past, current)}<details class="more fold" data-runs${tableOpen ? " open" : ""}><summary>Tabela (${past.length})</summary><table><thead><tr><th>Início</th><th>Modo</th><th>Onda</th><th>Derrota</th></tr></thead><tbody>`
       + [...past].reverse().map((r) => `<tr><td>${esc(fmtDate(r.startedAt))}</td><td>${esc(MODE_NAMES[r.modeId ?? -1] ?? "")}</td><td>${r.reachedWave}</td>`
         + `<td>${r.defeat ? `${esc(r.defeat.enemy)}${r.defeat.move ? `, ${esc(r.defeat.move)}` : ""}` : ""}</td></tr>`).join("")
-      + `</tbody></table><button type="button" class="btn" data-act="export-all">Exportar todas</button></section>`;
+      + `</tbody></table></details><button type="button" class="btn" data-act="export-all">Exportar todas</button></section>`;
   }
   return h;
 }

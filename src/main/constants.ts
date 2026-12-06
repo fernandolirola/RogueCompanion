@@ -37,6 +37,10 @@ export function natureEffect(n: number): { up: number; down: number } | null {
 
 /** DexAttr (src/enums/dex-attr.ts): SHINY = 2n em caughtAttr. */
 export const DEX_SHINY_BIT = 2n;
+/** Outros bits de DexAttr: gênero (MALE 4, FEMALE 8), variantes 2 e 3 (32, 64) e formas (128 << índice). */
+export const DEX_GENDER_BITS = 4n | 8n;
+export const DEX_VARIANT_BITS = 32n | 64n;
+export const DEX_FORM_FIRST_BIT = 128n;
 
 export const SIMULATED_DAMAGE_IS_SAFE = true;
 export const SIMULATED_ROLL: "min" | "max" | "fixed-other" = "max";
