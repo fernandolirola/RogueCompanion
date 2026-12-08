@@ -1,3 +1,4 @@
+import { moveTier, tierTip, type MoveTier } from "./movesets";
 import { statWeights } from "./rewards";
 import { TYPE_CHART, uncoveredTypes } from "./type-chart";
 import type { MonSnap, MoveSnap } from "./types";
@@ -5,37 +6,87 @@ import { TYPE_LABELS } from "./ui/text";
 
 export type LearnAdvice = {
   mon: string;
-  rows: { name: string; value: number; isNew: boolean }[];
+  rows: { name: string; value: number; isNew: boolean; tier: MoveTier["tier"]; tierTip: string }[];
   replace: string | null;
   reason: string;
 };
 
-/** Golpe novo vale a troca quando rende pelo menos 15% a mais que o pior golpe atual. */
-const MARGIN = 1.15;
+/** Golpe novo vale a troca quando o conjunto de 4 rende pelo menos 10% a mais. */
+const MARGIN = 1.1;
 const STATUS_VALUE = 30;
+/** Segundo golpe do mesmo tipo e papel quase não soma: só serve de reserva (PP, precisão). */
+const DUP = 0.15;
 
-export function adviseLearn(mon: MonSnap, move: MoveSnap, party: MonSnap[]): LearnAdvice {
+/** Papel do golpe de dano: prioridade e área ocupam vaga própria mesmo com o tipo repetido. */
+const role = (mv: MoveSnap) => `${mv.type}|${mv.priority > 0 ? "p" : mv.spread ? "s" : ""}`;
+
+/** Valor de um golpe sozinho para este Pokémon (poder, STAB, atributo de ataque, precisão, sets competitivos). */
+function moveValue(mon: MonSnap, mv: MoveSnap): number {
+  const comp = moveTier(mon.speciesId, mv.id).value;
+  // Golpe de status vale o que os sets competitivos da espécie dizem; os de dano ganham até 40%.
+  if (mv.category === 2) return STATUS_VALUE + 90 * comp;
+  const w = statWeights(mon);
+  const power = mv.power > 0 ? mv.power : 60;
+  const acc = mv.accuracy < 0 ? 1 : mv.accuracy / 100;
+  return power * (mon.types.includes(mv.type) ? 1.5 : 1) * (w[mv.category === 0 ? 1 : 3] + 0.25) * acc * (1 + 0.4 * comp);
+}
+
+/** Valor do conjunto de golpes: o melhor de cada tipo e papel conta inteiro, repetidos quase nada; cobertura nova soma. */
+export function setValue(mon: MonSnap, moves: MoveSnap[], others: MonSnap[]): number {
+  const best = new Map<string, number[]>();
+  let status: number[] = [];
+  for (const mv of moves) {
+    const v = moveValue(mon, mv);
+    if (mv.category === 2) { status.push(v); continue; }
+    best.set(role(mv), [...(best.get(role(mv)) ?? []), v]);
+  }
+  let total = 0;
+  for (const vs of best.values()) { vs.sort((a, b) => b - a); total += vs[0] + DUP * vs.slice(1).reduce((a, b) => a + b, 0); }
+  status = status.sort((a, b) => b - a);
+  total += status.reduce((a, v, i) => a + v * (i < 2 ? 1 : 0.5), 0);
+  // Cada tipo que o time não acerta super efetivo e este conjunto passa a acertar.
+  const holes = uncoveredTypes(others);
+  const hit = holes.filter((d) => moves.some((mv) => mv.category !== 2 && TYPE_CHART[mv.type]?.[d] >= 2)).length;
+  return total + 12 * hit;
+}
+
+/** Melhor troca para aprender o golpe: qual sai e quanto o conjunto ganha (0 se não vale). */
+export function bestSwap(mon: MonSnap, move: MoveSnap, others: MonSnap[]): { drop: MoveSnap | null; gain: number; ratio: number } {
+  const now = setValue(mon, mon.moves, others);
+  if (mon.moves.some((m) => m.id === move.id)) return { drop: null, gain: 0, ratio: 1 };
+  if (mon.moves.length < 4) {
+    const v = setValue(mon, [...mon.moves, move], others);
+    return { drop: null, gain: v - now, ratio: now > 0 ? v / now : 2 };
+  }
+  let out: { drop: MoveSnap | null; gain: number; ratio: number } = { drop: null, gain: 0, ratio: 1 };
+  for (const d of mon.moves) {
+    const v = setValue(mon, [...mon.moves.filter((m) => m !== d), move], others);
+    if (v - now > out.gain) out = { drop: d, gain: v - now, ratio: now > 0 ? v / now : 2 };
+  }
+  return out;
+}
+
+export function adviseLearn(mon: MonSnap, move: MoveSnap, party: MonSnap[]): LearnAdvice | null {
+  // Com vaga livre o jogo aprende direto, sem perguntar.
+  if (mon.moves.length < 4) return null;
   const w = statWeights(mon);
   const others = party.filter((p) => p.uid !== mon.uid);
-  const value = (mv: MoveSnap, set: MoveSnap[]): number => {
-    if (mv.category === 2) return STATUS_VALUE;
-    const power = mv.power > 0 ? mv.power : 60;
-    const acc = mv.accuracy < 0 ? 1 : mv.accuracy / 100;
-    let v = power * (mon.types.includes(mv.type) ? 1.5 : 1) * (w[mv.category === 0 ? 1 : 3] + 0.25) * acc;
-    // Tipo repetido rende menos; cobrir um tipo que o time não acerta super efetivo rende mais.
-    if (set.some((o) => o !== mv && o.category !== 2 && o.type === mv.type && o.power >= mv.power)) v *= 0.6;
-    const uncovered = uncoveredTypes([...others, { ...mon, moves: set.filter((o) => o !== mv) }]);
-    if (uncovered.some((d) => TYPE_CHART[mv.type]?.[d] >= 2)) v *= 1.2;
-    return Math.round(v);
-  };
   const set = [...mon.moves, move];
-  const rows = set.map((mv) => ({ name: mv.name, value: value(mv, set), isNew: mv === move }));
-  const current = rows.filter((r) => !r.isNew);
-  const worst = current.reduce((a, r) => (r.value < a.value ? r : a), current[0]);
-  const fresh = rows.find((r) => r.isNew)!;
-  if (!worst || fresh.value < worst.value * MARGIN) {
-    return { mon: mon.name, rows, replace: null, reason: `${move.name} não supera os golpes atuais de ${mon.name}.` };
+  // Barra: quanto o conjunto perde sem o golpe. Dois golpes iguais no mesmo papel ficam ambos baixos.
+  const all = setValue(mon, set, others);
+  const value = (mv: MoveSnap) => Math.max(0, Math.round(all - setValue(mon, set.filter((o) => o !== mv), others)));
+  // O tier vem dos sets competitivos; a barra usa os atributos deste Pokémon, então avisa quando os dois discordam.
+  const special = w[3] > w[1] * 1.3, physical = w[1] > w[3] * 1.3;
+  const tierOf = (mv: MoveSnap) => {
+    const t = moveTier(mon.speciesId, mv.id);
+    const off = (mv.category === 0 && special) || (mv.category === 1 && physical);
+    return { tier: t.tier, tierTip: tierTip(t, mon.name) + (off ? `. Seu ${mon.name} bate mais forte com golpes ${special ? "especiais" : "físicos"}, por isso a barra é menor` : "") };
+  };
+  const rows = set.map((mv) => ({ name: mv.name, value: value(mv), isNew: mv === move, ...tierOf(mv) }));
+  const swap = bestSwap(mon, move, others);
+  if (!swap.drop || swap.ratio < MARGIN) {
+    return { mon: mon.name, rows, replace: null, reason: `${move.name} não melhora os golpes de ${mon.name}.` };
   }
   const type = move.category === 2 ? "" : ` de ${TYPE_LABELS[move.type] ?? "?"}`;
-  return { mon: mon.name, rows, replace: worst.name, reason: `Troque ${worst.name} por ${move.name}${type}.` };
+  return { mon: mon.name, rows, replace: swap.drop.name, reason: `Troque ${swap.drop.name} por ${move.name}${type}.` };
 }

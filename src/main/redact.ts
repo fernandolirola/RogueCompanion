@@ -11,7 +11,14 @@ export type Settings = {
   sideWidth: number | null;
   tab: Tab;
   shinySound: boolean;
+  /** Som quando aparece inimigo bom pro time ou da lista de caça. */
+  catchSound: boolean;
   hunt: number[];
+  /** Starters que a sugestão sempre inclui / nunca sugere. */
+  starterPins: number[];
+  starterBans: number[];
+  /** Mostrar artes de cartas do TCG na Dex (baixadas da pokemontcg.io). */
+  cardArt: boolean;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -22,7 +29,11 @@ export const DEFAULT_SETTINGS: Settings = {
   sideWidth: null,
   tab: "battle",
   shinySound: true,
+  catchSound: true,
   hunt: [],
+  starterPins: [],
+  starterBans: [],
+  cardArt: false,
 };
 
 export function canUseHidden(s: Settings, modeId: number | null): boolean {
@@ -34,7 +45,7 @@ export function hiddenState(s: Settings, modeId: number | null): "on" | "off" | 
   return canUseHidden(s, modeId) ? "on" : "off";
 }
 
-function redactMon(m: MonSnap): MonSnap {
+export function redactMon(m: MonSnap): MonSnap {
   const revealed = new Set(m.revealedMoveIds);
   const il = m.illusion;
   const disguise = il
@@ -49,11 +60,17 @@ function redactMon(m: MonSnap): MonSnap {
     hp: NaN,
     maxHp: NaN,
     moves: m.moves.filter((mv) => revealed.has(mv.id)),
+    // Com 4 golpes vistos o conjunto está completo; antes disso pode haver golpe mais forte escondido.
+    movesComplete: revealed.size >= 4,
     teraType: m.terastallized ? m.teraType : null,
   };
 }
 
 export function redact(b: BattleSnap, allowHidden: boolean): BattleSnap {
   if (allowHidden) return b;
-  return { ...b, enemy: b.enemy.map(redactMon) };
+  // O contador de sono não aparece no jogo, nem para os seus Pokémon.
+  const noSleep = (m: MonSnap): MonSnap => ({ ...m, sleepTurns: undefined });
+  // Contra selvagem o jogo mostra a natureza na tela de informações.
+  const wild = !b.trainerLeft;
+  return { ...b, player: b.player.map(noSleep), bench: b.bench.map(noSleep), enemy: b.enemy.map((m) => noSleep({ ...redactMon(m), nature: wild ? m.nature : null })) };
 }

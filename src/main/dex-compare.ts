@@ -46,7 +46,8 @@ export function compareWithDex(enemy: MonSnap, dex: DexEntry | null): DexCompare
   // IV só conta quando é 31 e o seu ainda não é.
   const perfectIvs = enemy.ivs ? enemy.ivs.flatMap((v, stat) => (v === 31 && (dex?.ivs[stat] ?? 0) < 31 ? [stat] : [])) : [];
 
-  const ability = { name: enemy.abilityName, isNew: !dex || (dex.abilityAttr & abilityBit(enemy.abilityIndex)) === 0 };
+  // "?" = habilidade escondida (Ilusão sem informação liberada): não dá para comparar.
+  const ability = { name: enemy.abilityName, isNew: enemy.abilityName !== "?" && (!dex || (dex.abilityAttr & abilityBit(enemy.abilityIndex)) === 0) };
 
   const passive = dex
     ? { unlocked: (dex.passiveAttr & PASSIVE_UNLOCKED_BIT) !== 0, candies: dex.candyCount }

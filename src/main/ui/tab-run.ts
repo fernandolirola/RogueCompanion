@@ -1,5 +1,5 @@
 import { toCsv } from "../run-tracker";
-import type { RunRecord } from "../types";
+import type { HeldItem, MonSnap, RunRecord } from "../types";
 import type { Assets } from "./assets";
 import { MODE_NAMES, emptyState, esc, plural } from "./text";
 
@@ -25,14 +25,14 @@ function strip(r: RunRecord, assets?: Assets): string {
   const waves = r.waves.slice(-40);
   if (!waves.length) return "";
   const ball = assets?.item("pb") ?? "";
-  return `<div class="wstrip" aria-label="Ondas da run">${waves.map((w) => {
+  return `<div class="wstrip" aria-label="Ondas da run" title="Cor: HP do time no fim da onda. Bola: captura. ◆: item. Borda dourada: chefe.">${waves.map((w) => {
     const hp = avg(w.teamHpPct);
     const cls = hp > 50 ? "ok" : hp > 20 ? "meh" : "bad";
     const tip = [`Onda ${w.wave}`, w.enemies.join(", "), w.captured.length ? `capturou ${w.captured.join(", ")}` : "", w.reward ? `pegou ${w.reward}` : "", `${hp}% de HP no fim`].filter(Boolean).join(". ");
     return `<span class="wt ${cls}${w.wave % 10 === 0 ? " boss" : ""}" title="${esc(tip)}"><b>${w.wave}</b>`
       + (w.captured.length ? (ball ? `<img src="${ball}" alt="captura">` : `<i class="cap">●</i>`) : "")
       + (w.reward ? `<i class="gift">◆</i>` : "") + `</span>`;
-  }).join("")}</div><div class="meta wlegend">Cor: HP do time no fim da onda. Bola: captura. ◆: item. Borda dourada: chefe.</div>`;
+  }).join("")}</div>`;
 }
 
 /** Onda alcançada nas últimas 20 runs; a melhor fica dourada e a atual, se houver, entra no fim. */
@@ -41,10 +41,10 @@ function history(past: RunRecord[], current: RunRecord | null): string {
   if (runs.length < 2) return "";
   const top = Math.max(...runs.map((r) => r.reachedWave), 1);
   const best = Math.max(...past.map((r) => r.reachedWave), 0);
-  return `<div class="rh" role="img" aria-label="Onda alcançada nas últimas runs">${runs.map((r) => {
+  return `<div class="rh" role="img" aria-label="Onda alcançada nas últimas runs" title="Dourado: recorde.${current ? " Azul: run atual." : ""}">${runs.map((r) => {
     const cls = r === current ? "cur" : r.reachedWave === best ? "best" : "";
     return `<span class="${cls}" style="height:${Math.max(4, Math.round((r.reachedWave / top) * 100))}%" title="${esc(fmtDate(r.startedAt))}: onda ${r.reachedWave}${r === current ? " (atual)" : ""}"></span>`;
-  }).join("")}</div><div class="meta">Dourado: recorde.${current ? " Azul: run atual." : ""}</div>`;
+  }).join("")}</div>`;
 }
 
 function record(r: RunRecord, past: RunRecord[]): string {
@@ -54,12 +54,32 @@ function record(r: RunRecord, past: RunRecord[]): string {
   return `<div class="meta rec${diff > 0 ? " up" : ""}">${diff > 0 ? `Novo recorde: ${diff} ${plural(diff, "onda", "ondas")} além da onda ${best}` : diff === 0 ? `Empatado com o recorde, onda ${best}` : `Recorde neste modo: onda ${best}, faltam ${-diff}`}</div>`;
 }
 
-function summary(r: RunRecord, title: string, past: RunRecord[] = []): string {
+/** Nocautes por Pokémon, do que mais derrubou; o primeiro ganha ★. Desmaios ficam na dica. */
+function carry(r: RunRecord): string {
+  const kos = Object.entries(r.kos ?? {}).sort((a, b) => b[1] - a[1]);
+  if (!kos.length) return "";
+  return `<div class="carry">${kos.map(([n, k], i) => {
+    const f = r.faints?.[n] ?? 0;
+    return `<span title="${esc(n)}: ${k} ${plural(k, "nocaute", "nocautes")}, desmaiou ${f} ${plural(f, "vez", "vezes")}">${i === 0 ? "★ " : ""}${esc(n)} <b>${k}</b></span>`;
+  }).join("")}</div>`;
+}
+
+/** Sorte nas bolas: capturas esperadas pela chance mostrada contra as que saíram. */
+export function luck(r: RunRecord): string {
+  const t = r.throws ?? [];
+  if (t.length < 3) return "";
+  const exp = t.reduce((a, x) => a + x.chance, 0), got = t.filter((x) => x.caught).length;
+  const diff = got - exp, cls = diff >= 1 ? "good" : diff <= -1 ? "bad" : "";
+  return `<div class="meta luck ${cls}" tabindex="0" title="${t.length} bolas. Pela chance mostrada, o esperado era ${exp.toFixed(1)} capturas; saíram ${got}.">🎲 ${got}/${exp.toFixed(1)}</div>`;
+}
+
+function summary(r: RunRecord, title: string, past: RunRecord[] = [], chart = true): string {
   const captured = r.waves.flatMap((w) => w.captured);
   return `<div class="card run-sum"><div class="row"><div class="big">${r.reachedWave}</div><div class="grow"><div class="name">${title}</div>${record(r, past)}`
     + `<div class="meta">${esc(MODE_NAMES[r.modeId ?? -1] ?? "")}, ${captured.length} ${plural(captured.length, "captura", "capturas")}</div>`
+    + luck(r)
     + (r.defeat ? `<div class="meta bad">Derrota para ${esc(r.defeat.enemy)}${r.defeat.move ? `, ${esc(r.defeat.move)}` : ""}</div>` : "")
-    + `</div></div>${timeline(r)}${captured.length ? `<div class="caps">${captured.map((c) => `<span>${esc(c)}</span>`).join("")}</div>` : ""}</div>`;
+    + `</div></div>${carry(r)}${chart ? timeline(r) : ""}${captured.length ? `<div class="caps">${captured.map((c) => `<span>${esc(c)}</span>`).join("")}</div>` : ""}</div>`;
 }
 
 export function renderRun(current: RunRecord | null, past: RunRecord[], assets?: Assets, team = "", tableOpen = false): string {
@@ -68,17 +88,18 @@ export function renderRun(current: RunRecord | null, past: RunRecord[], assets?:
   }
   let h = "";
   if (current) {
-    h += `<section><h2>Run atual</h2>${summary(current, "Onda atual", past)}`
+    h += `<section><h2>Run atual</h2>${summary(current, "Onda atual", past, false)}`
       + strip(current, assets) + `<button type="button" class="btn" data-act="export-current">Exportar esta run</button></section>`;
   }
   h += team;
   if (past.length) {
     const last = past[past.length - 1];
     if (!current) h += `<section><h2>Última run</h2>${summary(last, `Onda alcançada, ${esc(fmtDate(last.startedAt))}`, past.slice(0, -1))}</section>`;
-    h += `<section><h2>Runs anteriores</h2>${history(past, current)}<details class="more fold" data-runs${tableOpen ? " open" : ""}><summary>Tabela (${past.length})</summary><table><thead><tr><th>Início</th><th>Modo</th><th>Onda</th><th>Derrota</th></tr></thead><tbody>`
-      + [...past].reverse().map((r) => `<tr><td>${esc(fmtDate(r.startedAt))}</td><td>${esc(MODE_NAMES[r.modeId ?? -1] ?? "")}</td><td>${r.reachedWave}</td>`
-        + `<td>${r.defeat ? `${esc(r.defeat.enemy)}${r.defeat.move ? `, ${esc(r.defeat.move)}` : ""}` : ""}</td></tr>`).join("")
-      + `</tbody></table></details><button type="button" class="btn" data-act="export-all">Exportar todas</button></section>`;
+    h += `<section><h2>Runs anteriores</h2>${history(past, current)}<details class="more fold" data-runs${tableOpen ? " open" : ""}><summary>Runs (${past.length})</summary><ul class="runl">`
+      + [...past].reverse().map((r) => { const caps = r.waves.reduce((n, w) => n + w.captured.length, 0);
+        return `<li title="${esc([fmtDate(r.startedAt), MODE_NAMES[r.modeId ?? -1] ?? "", `${caps} ${plural(caps, "captura", "capturas")}`, r.defeat ? `Derrota para ${r.defeat.enemy}${r.defeat.move ? `, ${r.defeat.move}` : ""}` : ""].filter(Boolean).join(". "))}">`
+          + `<b>${r.reachedWave}</b><span>${esc(MODE_NAMES[r.modeId ?? -1] ?? "")}</span><small>${esc(fmtDate(r.startedAt).split(" ")[0].replace(",", ""))}</small>${r.defeat ? `<em>✕ ${esc(r.defeat.enemy)}</em>` : ""}</li>`; }).join("")
+      + `</ul></details><button type="button" class="btn" data-act="export-all">Exportar todas</button></section>`;
   }
   return h;
 }
@@ -102,4 +123,18 @@ export function bindRunActions(container: HTMLElement, getCurrent: () => RunReco
       downloadCsv("roguecompanion-runs.csv", getPast());
     }
   });
+}
+
+/** Itens de cada Pokémon do time; item que não serve fica com borda de alerta e o motivo na dica. */
+export function heldSection(rows: { mon: MonSnap; items: (HeldItem & { warn: string | null })[] }[], assets: Assets): string {
+  const withItems = rows.filter((r) => r.items.length);
+  if (!withItems.length) return "";
+  return `<section><h2>Itens do time</h2><div class="card held">${withItems.map((r) => {
+    const ic = assets.icon(r.mon.iconKey, r.mon.iconFrame);
+    return `<div class="held-row">${ic ? `<img class="ic sm" src="${ic}" alt="${esc(r.mon.name)}" title="${esc(r.mon.name)}">` : `<b>${esc(r.mon.name)}</b>`}${r.items.map((it) => {
+      const u = it.icon ? assets.item(it.icon) : "";
+      const tip = `${it.name}${it.count > 1 ? ` ×${it.count}` : ""}${it.warn ? `. ${it.warn}` : ""}`;
+      return `<span class="hi${it.warn ? " warn" : ""}" title="${esc(tip)}">${u ? `<img src="${u}" alt="${esc(it.name)}">` : esc(it.name)}${it.count > 1 ? `<small>${it.count}</small>` : ""}</span>`;
+    }).join("")}</div>`;
+  }).join("")}</div></section>`;
 }

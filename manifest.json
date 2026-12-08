@@ -32,5 +32,13 @@
     "32": "icons/icon32.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
-  }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "host_permissions": [
+    "https://images.pokemontcg.io/*",
+    "https://images.scrydex.com/*",
+    "https://raw.githubusercontent.com/*"
+  ]
 }

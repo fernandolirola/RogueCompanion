@@ -1,5 +1,6 @@
 import { PHASE } from "./constants";
-import type { BattleSnap, RunRecord, WaveRecord } from "./types";
+import type { CaptureLog } from "./catch";
+import type { BattleSnap, FaintEvent, RunRecord, WaveRecord } from "./types";
 import { MODE_NAMES } from "./ui/text";
 
 /** Fases fora de uma run: o campo ainda pode ter o inimigo da última batalha, então não abrem run nova. */
@@ -12,6 +13,8 @@ export function createTracker() {
   let teamAlive = true;
   let afterGameOver = false;
   let resumable: RunRecord | null = null;
+  const faintsSeen = new Set<string>();
+  const throwsSeen = new WeakSet<CaptureLog>();
 
   const wave = (n: number): WaveRecord => {
     let w = run!.waves.find((x) => x.wave === n);
@@ -24,7 +27,7 @@ export function createTracker() {
   const lastWave = () => (run && run.waves.length ? run.waves[run.waves.length - 1] : null);
 
   return {
-    observe(phase: string | null, battle: BattleSnap | null, reward: string | null): RunRecord | null {
+    observe(phase: string | null, battle: BattleSnap | null, reward: string | null, faint: FaintEvent | null = null): RunRecord | null {
       // Durante o GameOverPhase os inimigos ainda estão em campo: não abrir outra run.
       // Depois da derrota, só volta a observar quando o jogo passa pela tela de título ou de escolha de starters.
       const outside = phase !== null && OUTSIDE_RUN.has(phase);
@@ -63,6 +66,14 @@ export function createTracker() {
         if (phase === PHASE.capture) pendingCapture = battle.enemy.map((e) => e.name);
       }
 
+      // shortcut: o tick de 500 ms pode perder um FaintPhase muito curto; a contagem é aproximada.
+      if (faint && !faintsSeen.has(faint.key)) {
+        faintsSeen.add(faint.key);
+        const bump = (k: "kos" | "faints", name: string) => { run![k] = { ...run![k], [name]: (run![k]?.[name] ?? 0) + 1 }; };
+        if (faint.enemy && faint.by) bump("kos", faint.by);
+        if (!faint.enemy) bump("faints", faint.name);
+      }
+
       if (reward) {
         const w = lastWave();
         if (w) w.reward = reward;
@@ -78,6 +89,13 @@ export function createTracker() {
         return done;
       }
       return null;
+    },
+    /** Anota a bola quando o resultado sai; devolve true se mudou a run. */
+    noteCapture(log: CaptureLog | null): boolean {
+      if (!run || !log || log.result === null || throwsSeen.has(log)) return false;
+      throwsSeen.add(log);
+      run.throws = [...(run.throws ?? []), { chance: log.chance, caught: log.result === "caught" }];
+      return true;
     },
     current(): RunRecord | null {
       return run;

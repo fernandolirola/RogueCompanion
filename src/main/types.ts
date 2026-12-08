@@ -16,11 +16,17 @@ export type MonSnap = {
   hp: number; maxHp: number; hpFraction: number; types: number[]; teraType: number | null; terastallized: boolean;
   abilityName: string; abilityIndex: number; shiny: boolean;
   nature: number | null; ivs: number[] | null; stats: number[] | null; baseStats: number[]; statStages: number[];
-  moves: MoveSnap[]; revealedMoveIds: number[]; iconKey: string; iconFrame: string;
+  moves: MoveSnap[]; revealedMoveIds: number[];
+  /** false: moves tem só os golpes vistos e ainda podem faltar golpes (informação escondida desligada). */
+  movesComplete?: boolean;
+  /** Itens segurados visíveis (id do modificador e pilhas), lidos do jogo. */
+  items?: { id: string; count: number; moveType?: number; berry?: number }[]; iconKey: string; iconFrame: string;
   /** Disfarce da habilidade Ilusão (o que o jogo mostra), ou null. */
   illusion?: { name: string; speciesId: number; shiny: boolean; types: number[] } | null;
   /** Só inimigos: dá para jogar Poké Ball comum agora (não é treinador, chefe com escudo, nem luta proibida). */
   catchable?: boolean;
+  /** Só inimigos: chefe que dá para capturar depois de quebrar todos os escudos. */
+  shieldUp?: boolean;
   /** Batalha dupla: dá para capturar só quando sobrar um inimigo (o jogo recusa a bola com dois em campo). */
   catchLater?: boolean;
   /** getDexAttr() em decimal (bigint não passa por JSON): gênero, shiny, variante e forma. */
@@ -29,6 +35,8 @@ export type MonSnap = {
   /** Taxa de captura da espécie (species.catchRate) e status atual (StatusEffect: 0 nenhum, 1 Poison, 2 Toxic, 3 Paralysis, 4 Sleep, 5 Freeze, 6 Burn). */
   catchRate?: number;
   statusEffect?: number;
+  /** Turnos de sono que faltam (contador do jogo, informação escondida). */
+  sleepTurns?: number;
   /** Chefe: total de segmentos de HP e índice atual (quantos escudos ainda restam). */
   boss?: { segments: number; index: number } | null;
   /** Só inimigos selvagens: faixa de raridade no bioma atual (BiomePoolTier: 0 comum .. 4 ultra raro, 5..8 chefe), ou null. */
@@ -37,9 +45,12 @@ export type MonSnap = {
   rarityPct?: number | null;
 };
 
-export type BattleSnap = { wave: number; modeId: number | null; weather: number | null; terrain?: number | null; trainerLeft?: { alive: number; total: number } | null; player: MonSnap[]; enemy: MonSnap[]; bench: MonSnap[] };
+export type BattleSnap = { wave: number; modeId: number | null; weather: number | null; trickRoom?: boolean; tailwind?: { player: boolean; enemy: boolean }; terrain?: number | null;
+  /** ArenaTag ativos em cada lado (REFLECT, LIGHT_SCREEN, AURORA_VEIL, SAFEGUARD...). */
+  sideTags?: { player: string[]; enemy: string[] };
+  trainerLeft?: { alive: number; total: number } | null; player: MonSnap[]; enemy: MonSnap[]; bench: MonSnap[] };
 
-export type DexEntry = { ivs: number[]; natureAttr: bigint; caughtAttr: bigint; caughtCount: number; abilityAttr: number; passiveAttr: number; candyCount: number };
+export type DexEntry = { ivs: number[]; natureAttr: bigint; caughtAttr: bigint; caughtCount: number; abilityAttr: number; passiveAttr: number; candyCount: number; valueReduction?: number };
 
 /** Opção da tela de recompensa ou da loja, lida do ModifierType do jogo (campo id, ex.: "MINT", "BERRY", "TM_GREAT"). */
 export type RewardOption = {
@@ -49,7 +60,7 @@ export type RewardOption = {
   usableBy: number[] | null;
   nature?: number; berry?: number; ballType?: number; count?: number;
   move?: MoveSnap; heal?: { points: number; percent: number };
-  boostType?: number; stat?: number;
+  boostType?: number; stat?: number; teraType?: number;
   /** ModifierTier: 0 comum, 1 ótimo, 2 ultra, 3 rogue, 4 master, 5 luxo. */
   tier?: number;
   /** Mentas: uids cujo starter ganharia essa natureza na Dex. */
@@ -58,14 +69,24 @@ export type RewardOption = {
 
 export type PartyMon = MonSnap & { fainted: boolean; status: boolean };
 
-export type RewardContext = { money: number; balls: number[]; party: PartyMon[] };
+export type RewardContext = { money: number; balls: number[]; party: PartyMon[]; lines?: StarterInfo[] | null; teras?: Map<number, number> };
 
 export type WaveRecord = { wave: number; enemies: string[]; captured: string[]; reward: string | null; teamHpPct: number[] };
 
 export type RunRecord = {
   id: string; startedAt: string; modeId: number | null; waves: WaveRecord[]; endedAt: string | null;
   reachedWave: number; defeat: { enemy: string; move: string | null } | null;
+  /** Nocautes feitos por cada Pokémon do time e quantas vezes cada um desmaiou, pelo nome. */
+  kos?: Record<string, number>; faints?: Record<string, number>;
+  /** Cada bola jogada: a chance mostrada e se pegou. */
+  throws?: { chance: number; caught: boolean }[];
 };
+
+/** Item segurado: id do tipo de modificador, pilhas, ícone e o tipo de golpe dos boosters. */
+export type HeldItem = { id: string; name: string; count: number; icon: string; moveType?: number };
+
+/** Desmaio visto no FaintPhase: quem caiu e quem deu o golpe (só quando foi golpe). */
+export type FaintEvent = { key: string; name: string; enemy: boolean; by: string | null };
 
 /** Cópia simples da tabela de biomas do jogo (allBiomes). pool[tier][hora]: hora -1 = qualquer, 0..3 = Dawn, Day, Dusk, Night. */
 export type BiomeInfo = { links: (number | [number, number])[]; pool: Record<number, Record<number, number[]>>; trainerChance: number };
@@ -73,7 +94,7 @@ export type BiomeTable = Map<number, BiomeInfo>;
 
 /** Dados de uma espécie (starter) para a ficha da Dex. */
 export type SpeciesDetail = {
-  rootId: number; name: string; iconKey: string; iconFrame: string;
+  rootId: number; name: string; iconKey: string; iconFrame: string; types: number[];
   line: { id: number; name: string }[];
   forms: string[]; malePercent: number | null; hasAbility2: boolean; hasHidden: boolean;
   variants: [boolean, boolean, boolean];
@@ -84,4 +105,35 @@ export type SpeciesDetail = {
 /** Evolução por nível lida da tabela do jogo: espécie alvo, nível e se tem condição extra (amizade, hora, item segurado...). */
 export type EvoInfo = { to: number; level: number; conditional: boolean };
 
+/** Starter da tela de seleção com a linha evolutiva (tipos e total de atributos de cada estágio). */
+export type StarterInfo = {
+  id: number; name: string; iconKey: string; iconFrame: string; cost: number;
+  types: number[]; bst: number; eggMoves: number;
+  /** Atributos base na ordem do jogo: HP, Atk, Def, SpA, SpD, Spe. */
+  stats?: number[];
+  evos: { id: number; name: string; types: number[]; bst: number; stats?: number[] }[];
+};
+
+/** Tela de seleção: pontos da run e desafios ativos (Challenges: 0 geração, 1 tipo, 2 custo máximo menor). */
+export type StarterScreen = { modeId: number | null; budget: number; party: number[]; challenges: { id: number; value: number }[]; starters: StarterInfo[] };
+
 export type EggInfo = { hatchWaves: number; speciesId: number | null; tier: number };
+
+/** Starter escolhido: habilidades da forma final por bit de abilityAttr (1, 2, 4 oculta), passiva e naturezas liberadas. */
+export type StarterBuild = {
+  rootId: number; finalId: number; name: string; finalName: string; iconKey: string; iconFrame: string;
+  /** Atributos base da forma final: HP, Atk, Def, SpA, SpD, Spe. */
+  stats: number[];
+  slots: { bit: number; id: number; unlocked: boolean }[];
+  passive: { id: number | null; unlocked: boolean; enabled: boolean };
+  natureAttr: bigint; candy: number; cost: number;
+};
+
+/** Encontro GTS: um membro do seu time e as 3 ofertas por ele. */
+export type GtsGroup = { mine: MonSnap; offers: MonSnap[] };
+
+/** Encontro misterioso aberto: tipo (MysteryEncounterType), opções liberadas e dados extras que o jogo guarda em misc. */
+export type EncounterSnap = {
+  type: number; options: { ok: boolean; cost: number | null }[];
+  itemName?: string; enemySpeed?: number; numBerries?: number;
+};

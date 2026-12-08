@@ -1,8 +1,9 @@
+import cardArtTable from "./data/cardart.json";
 import { DEFAULT_SETTINGS, type Settings } from "./redact";
 import type { RunRecord } from "./types";
 
 export const SOURCE = "roguecompanion";
-export type BridgeOp = "getSettings" | "mergeSettings" | "getRuns" | "upsertRun";
+export type BridgeOp = "getSettings" | "mergeSettings" | "getRuns" | "upsertRun" | "cardArt" | "clearArt";
 export type BridgeRequest = { source: typeof SOURCE; dir: "req"; id: string; op: BridgeOp; value?: unknown };
 export type BridgeResponse = { source: typeof SOURCE; dir: "res"; id: string; value?: unknown; error?: string };
 
@@ -30,6 +31,35 @@ export async function loadSettings(timeoutMs = 1000): Promise<Settings> {
   const r = await request("getSettings", undefined, timeoutMs);
   if (!r || r.error || !r.value || typeof r.value !== "object") return { ...DEFAULT_SETTINGS };
   return { ...DEFAULT_SETTINGS, ...(r.value as Partial<Settings>) };
+}
+
+/** Carta mais rara de cada espécie (tools/make_cardart.py): [url da imagem, 1 se a arte cobre a carta inteira]. */
+const CARD_ART = cardArtTable as unknown as Record<string, [string, number]>;
+/** kind "card": ilustração recortada de uma carta full art; "official": arte oficial (fundo transparente) da PokéAPI. */
+export type CardArt = { src: string; kind: "card" | "official" };
+const OFFICIAL = "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/";
+
+/**
+ * Arte da espécie: a carta quando ela é full art (a ilustração cobre a carta e fica nítida no recorte),
+ * senão a arte oficial. null quando a imagem falhou.
+ */
+export async function loadCardArt(id: number, big = false): Promise<CardArt | null> {
+  const e = CARD_ART[String(id)];
+  if (e && e[1] === 1) {
+    // Versão grande da mesma carta (pokemontcg: _hires.png; scrydex: /large).
+    const url = big ? e[0].replace(/\.png$/, "_hires.png").replace(/\/small$/, "/large") : e[0];
+    const r = await request("cardArt", { url, crop: "full", width: big ? 640 : 0 }, 45000);
+    if (r && !r.error && typeof r.value === "string") return { src: r.value, kind: "card" };
+  }
+  // Formas regionais do PokeRogue usam id + 2000/4000/6000/8000: usa a arte da espécie base.
+  const r = await request("cardArt", { url: `${OFFICIAL}${id % 2000}.png`, crop: "none", width: big ? 475 : 240 }, 45000);
+  return !r || r.error || typeof r.value !== "string" ? null : { src: r.value, kind: "official" };
+}
+
+/** Apaga o cache de artes do service worker. */
+export async function clearArtCache(): Promise<boolean> {
+  const r = await request("clearArt", undefined, 10000);
+  return !!r && !r.error;
 }
 
 export function saveSettings(p: Partial<Settings>): void {

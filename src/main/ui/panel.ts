@@ -1,3 +1,4 @@
+import { clearArtCache } from "../bridge-client";
 import type { Settings, Tab } from "../redact";
 import { CSS } from "./styles";
 import { HIDDEN_STATE_TEXT, esc } from "./text";
@@ -34,12 +35,23 @@ export function parseBackup(raw: unknown): Partial<Settings> | null {
   if (v.mode === "side" || v.mode === "float") out.mode = v.mode;
   if (TABS.some((t) => t.id === v.tab)) out.tab = v.tab as Tab;
   if (typeof v.shinySound === "boolean") out.shinySound = v.shinySound;
+  if (typeof v.catchSound === "boolean") out.catchSound = v.catchSound;
+  if (typeof v.cardArt === "boolean") out.cardArt = v.cardArt;
   if (v.sideWidth === null || isNum(v.sideWidth)) out.sideWidth = v.sideWidth as number | null;
   const r = v.floatRect as Record<string, unknown> | null | undefined;
   if (r === null) out.floatRect = null;
   else if (r && isNum(r.x) && isNum(r.y) && isNum(r.w) && isNum(r.h)) out.floatRect = { x: r.x, y: r.y, w: r.w, h: r.h };
-  if (Array.isArray(v.hunt) && v.hunt.every((x) => Number.isInteger(x) && x > 0)) out.hunt = [...new Set(v.hunt as number[])];
+  const ids = (x: unknown): x is number[] => Array.isArray(x) && x.every((n) => Number.isInteger(n) && n > 0);
+  if (ids(v.hunt)) out.hunt = [...new Set(v.hunt)];
+  if (ids(v.starterPins)) out.starterPins = [...new Set(v.starterPins)];
+  if (ids(v.starterBans)) out.starterBans = [...new Set(v.starterBans)];
   return Object.keys(out).length ? out : null;
+}
+
+/** Dicas que só existem no title viram alcançáveis pelo teclado: o selo ganha foco e a dica aparece num balão. */
+const TIP_SEL = "span[title],b[title],small[title],em[title],i[title],div.pick[title],div.risk[title],div.threat[title]";
+function focusableTips(scope: HTMLElement): void {
+  scope.querySelectorAll<HTMLElement>(TIP_SEL).forEach((el) => { if (!el.hasAttribute("tabindex")) el.tabIndex = 0; });
 }
 
 export function mountPanel(opts: PanelOpts) {
@@ -58,7 +70,7 @@ export function mountPanel(opts: PanelOpts) {
   <div class="top">
     <header>
       <div class="logo">Rogue<span>Companion</span></div>
-      <span class="dot off" aria-hidden="true"></span>
+      <span class="dot off" aria-hidden="true"></span><span class="health" tabindex="0" hidden>⚠</span>
       <div class="tools">
         <div class="seg" role="group" aria-label="Posição do painel">
           <button type="button" data-mode="side" title="Lateral" aria-label="Lateral">▮</button><button type="button" data-mode="float" title="Flutuante" aria-label="Flutuante">❐</button>
@@ -69,10 +81,12 @@ export function mountPanel(opts: PanelOpts) {
     <div class="opts" id="rc-opts" hidden>
       <label class="switch"><input type="checkbox" role="switch" id="rc-hidden"> Mostrar informação escondida</label>
       <label class="switch"><input type="checkbox" role="switch" id="rc-sound"> Som quando aparecer shiny</label>
+      <label class="switch"><input type="checkbox" role="switch" id="rc-csound"> Som para captura boa</label>
+      <label class="switch" title="Baixa da pokemontcg.io a arte de uma carta de cada Pokémon que aparece na Dex"><input type="checkbox" role="switch" id="rc-cards"> Artes de cartas na Dex</label>
       <span class="chip hidden-state off">${HIDDEN_STATE_TEXT.off}</span>
-      <div class="bk"><button type="button" class="btn" data-act="export-settings">Exportar configurações</button><button type="button" class="btn" data-act="import-settings">Importar</button><input type="file" accept="application/json,.json" id="rc-import" hidden></div>
+      <div class="bk"><button type="button" class="btn" data-act="export-settings">Exportar configurações</button><button type="button" class="btn" data-act="import-settings">Importar</button><button type="button" class="btn" data-act="clear-art" title="Apaga as artes guardadas; elas são baixadas de novo quando aparecerem">Limpar artes</button><input type="file" accept="application/json,.json" id="rc-import" hidden></div>
       <span class="meta bk-msg" role="status"></span>
-      <span class="meta">Alt+R mostra ou esconde o painel.</span>
+      <span class="meta">Alt+R mostra ou esconde o painel. Alt+1 a Alt+4 trocam a aba.</span>
     </div>
     <nav role="tablist">${TABS.map((t) => `<button type="button" role="tab" data-tab="${t.id}" id="rc-tab-${t.id}" aria-controls="rc-body-${t.id}">${t.label}<span class="badge" hidden></span></button>`).join("")}</nav>
   </div>
@@ -85,6 +99,21 @@ export function mountPanel(opts: PanelOpts) {
     </div>
   </div>
 </aside>`;
+  const tipBox = document.createElement("div");
+  tipBox.className = "ftip";
+  tipBox.setAttribute("role", "tooltip");
+  tipBox.hidden = true;
+  root.appendChild(tipBox);
+  root.addEventListener("focusin", (e) => {
+    const el = (e.target as HTMLElement).closest?.<HTMLElement>("[title]");
+    if (!el || !el.title || el.matches("button,input,select")) { tipBox.hidden = true; return; }
+    tipBox.textContent = el.title;
+    tipBox.hidden = false;
+    const r = el.getBoundingClientRect();
+    tipBox.style.left = `${Math.max(4, Math.min(window.innerWidth - 284, r.left))}px`;
+    tipBox.style.top = `${r.bottom + 4}px`;
+  });
+  root.addEventListener("focusout", () => { tipBox.hidden = true; });
 
   const $ = <T extends HTMLElement>(sel: string) => root.querySelector(sel) as T;
   const rc = $<HTMLElement>(".rc");
@@ -108,6 +137,12 @@ export function mountPanel(opts: PanelOpts) {
   const sound = $<HTMLInputElement>("#rc-sound");
   sound.checked = settings.shinySound !== false;
   sound.addEventListener("change", () => update({ shinySound: sound.checked }));
+  const csound = $<HTMLInputElement>("#rc-csound");
+  csound.checked = settings.catchSound !== false;
+  csound.addEventListener("change", () => update({ catchSound: csound.checked }));
+  const cards = $<HTMLInputElement>("#rc-cards");
+  cards.checked = !!settings.cardArt;
+  cards.addEventListener("change", () => update({ cardArt: cards.checked }));
 
   let hiddenPanel = false;
   const relayout = () => {
@@ -116,9 +151,21 @@ export function mountPanel(opts: PanelOpts) {
     applyLayout(hiddenPanel ? "float" : settings.mode, opts.app, rc, opts.game, settings.sideWidth);
   };
   const onKey = (e: KeyboardEvent) => {
-    if (!e.altKey || e.ctrlKey || e.metaKey || e.key.toLowerCase() !== "r") return;
+    if (!e.altKey || e.ctrlKey || e.metaKey) return;
     const t = e.composedPath()[0] as HTMLElement | undefined;
     if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+    // e.code: Alt+número muda de tecla em alguns layouts.
+    const n = /^Digit([1-9])$/.exec(e.code);
+    if (n && TABS[Number(n[1]) - 1]) {
+      e.preventDefault();
+      const tab = TABS[Number(n[1]) - 1].id;
+      if (hiddenPanel) { hiddenPanel = false; rc.hidden = false; relayout(); }
+      setTab(tab);
+      update({ tab });
+      opts.onTab?.(tab);
+      return;
+    }
+    if (e.key.toLowerCase() !== "r") return;
     e.preventDefault();
     hiddenPanel = !hiddenPanel;
     rc.hidden = hiddenPanel;
@@ -129,6 +176,9 @@ export function mountPanel(opts: PanelOpts) {
   // Backup: tudo menos a info escondida, que sempre passa pelo aviso.
   const bkMsg = $<HTMLElement>(".bk-msg");
   const fileIn = $<HTMLInputElement>("#rc-import");
+  $<HTMLElement>("[data-act=clear-art]").addEventListener("click", async () => {
+    bkMsg.textContent = (await clearArtCache()) ? "Artes apagadas." : "Não consegui apagar as artes.";
+  });
   $<HTMLElement>("[data-act=export-settings]").addEventListener("click", () => {
     const { showHidden: _s, cheatWarningAccepted: _c, ...rest } = settings;
     const url = URL.createObjectURL(new Blob([JSON.stringify({ roguecompanion: 1, settings: rest }, null, 2)], { type: "application/json" }));
@@ -149,6 +199,8 @@ export function mountPanel(opts: PanelOpts) {
       if (!p) { bkMsg.textContent = "Arquivo não é um backup do RogueCompanion."; return; }
       update(p);
       sound.checked = settings.shinySound !== false;
+      csound.checked = settings.catchSound !== false;
+      cards.checked = !!settings.cardArt;
       setMode(settings.mode);
       setTab(settings.tab);
       opts.onTab?.(settings.tab);
@@ -271,13 +323,19 @@ export function mountPanel(opts: PanelOpts) {
     host,
     setTab,
     currentTab: () => current,
-    setBody(tab: Tab, html: string) { $<HTMLElement>(`#rc-body-${tab}`).innerHTML = html; },
+    setBody(tab: Tab, html: string) { const el = $<HTMLElement>(`#rc-body-${tab}`); el.innerHTML = html; focusableTips(el); },
     body(tab: Tab): HTMLElement { return $<HTMLElement>(`#rc-body-${tab}`); },
     setHiddenState(state: "on" | "off" | "daily") {
       chip.className = `chip hidden-state ${state}`;
       chip.textContent = HIDDEN_STATE_TEXT[state];
       dot.className = `dot ${state}`;
       dot.title = HIDDEN_STATE_TEXT[state];
+    },
+    /** Aviso quando leituras do jogo falham seguidas (o jogo pode ter mudado). */
+    setHealth(problem: string | null) {
+      const h = $<HTMLElement>(".health");
+      h.hidden = !problem;
+      h.title = problem ?? "";
     },
     setBadge(tab: Tab, text: string | null) {
       const b = $<HTMLElement>(`[data-tab=${tab}] .badge`);

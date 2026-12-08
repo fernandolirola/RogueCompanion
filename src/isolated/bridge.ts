@@ -25,6 +25,16 @@ function installBridge(storage: StorageLike, win: Window = window, allowedOrigin
           await storage.set({ settings: { ...cur, ...(req.value as object) } });
           return reply(req.id, true);
         }
+        case "cardArt": {
+          if (!chrome?.runtime?.sendMessage) return reply(req.id, undefined, "sem runtime");
+          const r = (await chrome.runtime.sendMessage({ op: "cardImage", ...(req.value as object) })) as { value?: string; error?: string } | undefined;
+          return reply(req.id, r?.value, r?.error);
+        }
+        case "clearArt": {
+          if (!chrome?.runtime?.sendMessage) return reply(req.id, undefined, "sem runtime");
+          const r = (await chrome.runtime.sendMessage({ op: "clearArt" })) as { value?: number; error?: string } | undefined;
+          return reply(req.id, r?.value, r?.error);
+        }
         case "getRuns":
           return reply(req.id, (await storage.get("runs")).runs ?? []);
         case "upsertRun": {
@@ -50,7 +60,7 @@ function installBridge(storage: StorageLike, win: Window = window, allowedOrigin
   return () => win.removeEventListener("message", onMsg);
 }
 
-declare const chrome: { storage?: { local?: StorageLike } } | undefined;
+declare const chrome: { storage?: { local?: StorageLike }; runtime?: { sendMessage?(m: unknown): Promise<unknown> } } | undefined;
 if (typeof chrome !== "undefined" && chrome?.storage?.local) {
   installBridge(chrome.storage.local);
 }

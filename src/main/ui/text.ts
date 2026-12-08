@@ -10,6 +10,12 @@ export const TYPE_LABELS = [
   "Normal", "Lutador", "Voador", "Venenoso", "Terrestre", "Pedra", "Inseto", "Fantasma", "Aço",
   "Fogo", "Água", "Planta", "Elétrico", "Psíquico", "Gelo", "Dragão", "Sombrio", "Fada",
 ];
+/** Variáveis CSS do fundo da arte oficial: as cores dos tipos da espécie (o segundo repete o primeiro se for tipo único). */
+export const artVars = (types: number[] | undefined): string => {
+  const a = TYPE_COLORS[types?.[0] ?? -1] ?? "#6b6478", b = TYPE_COLORS[types?.[1] ?? -1] ?? a;
+  return `--t1:${a};--t2:${b}`;
+};
+
 export const TYPE_COLORS = [
   "#A8A878", "#C03028", "#A890F0", "#A040A0", "#E0C068", "#B8A038", "#A8B820", "#705898", "#B8B8D0",
   "#F08030", "#6890F0", "#78C850", "#F8D030", "#F85888", "#98D8D8", "#7038F8", "#705848", "#EE99AC",

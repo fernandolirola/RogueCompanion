@@ -1,6 +1,7 @@
 // Único arquivo que toca objetos do jogo. Converte a cena em snapshots simples.
 import { SIMULATED_DAMAGE_IS_SAFE, PHASE, natureBit } from "./constants";
-import type { EggInfo, EvoInfo, BattleSnap, BiomeInfo, BiomeTable, DexEntry, MonSnap, MoveSnap, PartyMon, RewardContext, RewardOption, SpeciesDetail } from "./types";
+import { BALL_MULTIPLIERS, catchChance, catchMath, type CaptureLog } from "./catch";
+import type { HeldItem, FaintEvent, EggInfo, EvoInfo, BattleSnap, StarterInfo, StarterScreen, BiomeInfo, BiomeTable, DexEntry, MonSnap, MoveSnap, PartyMon, RewardContext, RewardOption, SpeciesDetail, StarterBuild, GtsGroup, EncounterSnap } from "./types";
 
 class AdapterError extends Error {}
 
@@ -96,6 +97,7 @@ function monSnap(p: Any): MonSnap {
     catchRate: safe(() => Number(p.species.catchRate) || 0, 0),
     boss: safe(() => (p.isBoss() ? { segments: Number(p.bossSegments) || 1, index: Number(p.bossSegmentIndex) || 0 } : null), null),
     statusEffect: safe(() => Number(p.status?.effect) || 0, 0),
+    sleepTurns: safe(() => (Number(p.status?.effect) === 4 ? Number(p.status.sleepTurnsRemaining) : undefined), undefined as number | undefined),
     iconKey: safe(() => p.getIconAtlasKey(), ""),
     iconFrame: safe(() => String(p.getIconId()), ""),
     illusion: safe(() => {
@@ -117,6 +119,8 @@ const shielded = (p: Any) => safe(() => !!p.isBoss() && p.bossSegmentIndex >= 1,
 
 export function createAdapter(scene: unknown) {
   const S = scene as Any;
+  let starterCache: StarterInfo[] | null = null;
+  let dexCount = 0, dexCountAt = 0;
   if (!S || typeof S.getEnemyField !== "function" || typeof S.getPlayerParty !== "function") {
     throw new AdapterError("cena sem getEnemyField/getPlayerParty");
   }
@@ -132,6 +136,45 @@ export function createAdapter(scene: unknown) {
   };
 
   const currentPhase = () => safe(() => S.phaseManager.getCurrentPhase(), null as Any);
+
+  // Registro de captura: envolve randBattleSeedInt de cada inimigo só para ver o número sorteado.
+  // O valor passa adiante sem mudança e nenhuma rolagem extra é feita, então o resultado da bola é o mesmo.
+  const wrapped = new WeakSet<object>();
+  let capture: CaptureLog | null = null;
+  const captureCtx = () => {
+    const charm = safe(() => Number((S.modifiers as Any[]).find((m: Any) => m?.type?.id === "CATCHING_CHARM")?.stackCount) || 0, 0);
+    return { charm, daily: safe(() => !!S.gameMode.isDaily, false), fresh: safe(() => !!S.gameMode.isFreshStartChallenge(), false) };
+  };
+  const onRoll = (p: Any, range: number, value: number) => {
+    const ph = currentPhase();
+    if (safe(() => ph.phaseName, "") !== "AttemptCapturePhase") return;
+    if (safe(() => ph.getPokemon() !== p, false)) return;
+    if (range === 256) {
+      const ballType = safe(() => Number(ph.pokeballType), 0);
+      const mult = ballType === 4 ? -1 : BALL_MULTIPLIERS[ballType] ?? 1;
+      const c = captureCtx();
+      const rate = safe(() => Number(p.species.catchRate) || 0, 0);
+      const hpf = safe(() => p.hp / p.getMaxHp(), 1);
+      const status = safe(() => Number(p.status?.effect) || 0, 0);
+      const math = catchMath(rate, hpf, status, mult, dexCount, c.charm, c.daily, c.fresh);
+      const chance = mult < 0 ? 1 : catchChance({ catchRate: rate, hpFraction: hpf, statusEffect: status } as MonSnap, mult, dexCount, c.charm, c.daily, c.fresh);
+      capture = { wave: safe(() => S.currentBattle.waveIndex, 0), uid: safe(() => p.id, 0), name: safe(() => p.name, "?"), ball: ballType, shiny: safe(() => !!p.isShiny(), false), math, chance, critRoll: value, shakes: [], result: null };
+    } else if (range === 65536 && capture && capture.uid === safe(() => p.id, -1) && capture.result === null) {
+      capture.shakes.push(value);
+    }
+  };
+  const wrapEnemies = () => {
+    for (const p of safe(() => S.getEnemyField(true) as Any[], [] as Any[])) {
+      if (!p || wrapped.has(p) || typeof p.randBattleSeedInt !== "function") continue;
+      const orig = p.randBattleSeedInt;
+      const fn = function (this: Any, ...args: Any[]) {
+        const v = orig.apply(this, args);
+        try { onRoll(p, Number(args[0]), Number(v)); } catch { /* só observa */ }
+        return v;
+      };
+      try { Object.defineProperty(p, "randBattleSeedInt", { value: fn, configurable: true, writable: true, enumerable: false }); wrapped.add(p); } catch { /* sem registro */ }
+    }
+  };
 
   return {
     readBattle(): BattleSnap | null {
@@ -163,19 +206,40 @@ export function createAdapter(scene: unknown) {
       if (!enemyRaw.length) return null;
       const playerRaw = safe(() => S.getPlayerField(true), [] as Any[]).filter((p: Any) => alive(p) && onField(p));
       const benchRaw = safe(() => S.getPlayerParty(), [] as Any[]).filter((p: Any) => alive(p) && !playerRaw.includes(p));
+      // Itens segurados aparecem na tela (barra de itens do jogador e do inimigo), então valem sem informação escondida.
+      const mods = [...safe(() => S.modifiers as Any[], [] as Any[]), ...safe(() => S.enemyModifiers as Any[], [] as Any[])];
+      const itemsOf = (p: Any) => {
+        const id = safe(() => p.id, -1);
+        return mods.filter((m: Any) => m && m.pokemonId === id).map((m: Any) => {
+          const mt = safe(() => m.type.moveType, undefined as number | undefined);
+          const berry = safe(() => m.berryType, undefined as number | undefined);
+          return { id: safe(() => String(m.type.id), ""), count: safe(() => Number(m.stackCount) || 1, 1), ...(typeof mt === "number" ? { moveType: mt } : {}), ...(typeof berry === "number" ? { berry } : {}) };
+        });
+      };
+      const snap = (p: Any): MonSnap => ({ ...monSnap(p), items: itemsOf(p) });
+      const tags = safe(() => S.arena.tags as Any[], [] as Any[]);
+      const sideTags = (side: 1 | 2) => tags.filter((t: Any) => Number(t.side) === 0 || Number(t.side) === side).map((t: Any) => String(t.tagType));
       return {
         wave: safe(() => S.currentBattle.waveIndex, 0),
         modeId: safe(() => S.gameMode.modeId, null),
         weather: safe(() => S.arena.weather.weatherType, null),
+        // ArenaTagSide: 0 os dois lados, 1 jogador, 2 inimigo.
+        trickRoom: safe(() => (S.arena.tags as Any[]).some((t: Any) => t.tagType === "TRICK_ROOM"), false),
+        tailwind: safe(() => {
+          const sides = (S.arena.tags as Any[]).filter((t: Any) => t.tagType === "TAILWIND").map((t: Any) => Number(t.side));
+          return { player: sides.some((s) => s !== 2), enemy: sides.some((s) => s !== 1) };
+        }, { player: false, enemy: false }),
         terrain: safe(() => S.arena.terrain?.terrainType ?? 0, null),
-        player: playerRaw.map(monSnap),
+        sideTags: { player: sideTags(1), enemy: sideTags(2) },
+        player: playerRaw.map(snap),
         enemy: enemyRaw.map((p: Any) => {
-          const ok = battleAllowsCatch() && !shielded(p);
-          return { ...monSnap(p), catchable: ok && enemyRaw.length === 1, catchLater: ok && enemyRaw.length > 1, ...rarityFields(wild ? rarityOf(p) : null),
+          const allowed = battleAllowsCatch(), shield = shielded(p);
+          const ok = allowed && !shield;
+          return { ...snap(p), catchable: ok && enemyRaw.length === 1, catchLater: ok && enemyRaw.length > 1, shieldUp: allowed && shield, ...rarityFields(wild ? rarityOf(p) : null),
             dexAttr: safe(() => String(p.getDexAttr()), undefined as string | undefined),
             formName: safe(() => String(p.species.forms[p.formIndex].formName || ""), "") || undefined };
         }),
-        bench: benchRaw.map(monSnap),
+        bench: benchRaw.map(snap),
         trainerLeft: wild ? null : safe(() => {
           const party = S.getEnemyParty() as Any[];
           return { alive: party.filter(alive).length, total: party.length };
@@ -208,13 +272,14 @@ export function createAdapter(scene: unknown) {
         abilityAttr: safe(() => st.abilityAttr, 0),
         passiveAttr: safe(() => st.passiveAttr, 0),
         candyCount: safe(() => st.candyCount, 0),
+        valueReduction: safe(() => Number(st.valueReduction) || 0, 0),
       };
     },
 
-    listDex(): Array<{ speciesId: number; name: string; cost: number | null; iconKey: string; iconFrame: string } & DexEntry> {
+    listDex(): Array<{ speciesId: number; name: string; cost: number | null; iconKey: string; iconFrame: string; types: number[] } & DexEntry> {
       // Lista por starter: só a lista allSpecies da tela de seleção tem nomes (572 de 1084 no dexData).
       const starters = safe(() => S.ui.handlers.find((h: Any) => h && Array.isArray(h.allSpecies)).allSpecies as Any[], [] as Any[]);
-      const out: Array<{ speciesId: number; name: string; cost: number | null; iconKey: string; iconFrame: string } & DexEntry> = [];
+      const out: Array<{ speciesId: number; name: string; cost: number | null; iconKey: string; iconFrame: string; types: number[] } & DexEntry> = [];
       for (const sp of starters) {
         const id = safe(() => sp.speciesId, 0);
         const entry = this.readDex(id, id);
@@ -224,7 +289,117 @@ export function createAdapter(scene: unknown) {
           cost: safe(() => S.gameData.getSpeciesStarterValue(id) as number, null),
           iconKey: safe(() => String(sp.getIconAtlasKey(0, false, 0)), ""),
           iconFrame: safe(() => String(sp.getIconId(false, 0, false, 0)), ""),
+          types: safe(() => [sp.type1, sp.type2].filter((t: unknown) => typeof t === "number" && t >= 0) as number[], []),
           ...entry,
+        });
+      }
+      return out;
+    },
+
+    /**
+     * Starters com Pokérus hoje. Mesma conta de getPokerusStarters (src/utils/pokemon-utils.ts): semente = meia-noite UTC,
+     * sorteio em getAllStarters (ordem crescente de id). executeWithSeedOffset restaura o RNG do jogo depois.
+     */
+    readPokerus(): number[] {
+      const R = safe(() => (window as Any).Phaser.Math.RND, null as Any);
+      const ids = safe(() => (S.ui.handlers.find((h: Any) => h && Array.isArray(h.allSpecies)).allSpecies as Any[]).map((sp: Any) => Number(sp.speciesId)), [] as number[])
+        .sort((a, b) => a - b);
+      if (R && ids.length > 5 && typeof S.executeWithSeedOffset === "function") {
+        const out: number[] = [];
+        const day = new Date();
+        day.setUTCHours(0, 0, 0, 0);
+        const ok = safe(() => { S.executeWithSeedOffset(() => { while (out.length < 5) { const id = R.pick(ids); if (!out.includes(id)) out.push(id); } }, 0, day.getTime().toString()); return true; }, false);
+        if (ok && out.length === 5) return out;
+      }
+      // Sem Phaser global: a tela de seleção guarda a lista da última vez que abriu.
+      return safe(() => [...(S.ui.handlers.find((h: Any) => Array.isArray(h?.pokerusSpeciesIds)).pokerusSpeciesIds as number[])], [] as number[]);
+    },
+
+    /** Starters e linhas evolutivas, lidos uma vez (o mesmo truque de readSpeciesDetail, para todas as espécies). */
+    readSpeciesLines(): StarterInfo[] | null {
+      const all = safe(() => S.ui.handlers.find((h: Any) => h && Array.isArray(h.allSpecies)).allSpecies as Any[], [] as Any[]);
+      if (!all.length) return null;
+      if (!starterCache) {
+        let owner: Any = Object.getPrototypeOf(all[0]);
+        while (owner && !Object.prototype.hasOwnProperty.call(owner, "getEvolutionLevels")) owner = Object.getPrototypeOf(owner);
+        if (!owner) return null;
+        const orig = owner.getEvolutionLevels;
+        const typesOf = (x: Any) => [x.type1, x.type2].filter((t: unknown) => typeof t === "number" && t >= 0) as number[];
+        const list: StarterInfo[] = [];
+        try {
+          for (const sp of all) {
+            const seen: Any[] = [];
+            owner.getEvolutionLevels = function (this: Any, ...args: unknown[]) { seen.push(this); return orig.apply(this, args); };
+            safe(() => sp.getEvolutionLevels(), []);
+            const id = Number(sp.speciesId);
+            const evos = seen.filter((x) => x !== sp && Number(x.speciesId) !== id)
+              .filter((x, i, a) => a.findIndex((y) => y.speciesId === x.speciesId) === i)
+              .map((x: Any) => ({ id: Number(x.speciesId), name: String(x.name), types: typesOf(x), bst: Number(x.baseTotal) || 0, stats: Array.isArray(x.baseStats) ? x.baseStats.map(Number) : undefined }));
+            list.push({
+              id, name: String(sp.name), cost: 0, types: typesOf(sp), bst: Number(sp.baseTotal) || 0, stats: Array.isArray(sp.baseStats) ? sp.baseStats.map(Number) : undefined, eggMoves: 0, evos,
+              iconKey: safe(() => String(sp.getIconAtlasKey(0, false, 0)), ""), iconFrame: safe(() => String(sp.getIconId(false, 0, false, 0)), ""),
+            });
+          }
+        } finally {
+          owner.getEvolutionLevels = orig;
+        }
+        starterCache = list;
+      }
+      return starterCache;
+    },
+
+    readStarterScreen(): StarterScreen | null {
+      const lines = this.readSpeciesLines();
+      if (!lines) return null;
+      const bits = (n: number) => { let c = 0; for (let v = n; v; v >>= 1) c += v & 1; return c; };
+      const starters = lines.map((st) => ({
+        ...st,
+        cost: safe(() => Number(S.gameData.getSpeciesStarterValue(st.id)), 0),
+        eggMoves: bits(safe(() => Number(S.gameData.starterData[st.id].eggMoves), 0)),
+      }));
+      // O limite vem da etiqueta "x/10" da tela, que já aplica os desafios de pontos.
+      const label = safe(() => String(S.ui.handlers.find((h: Any) => h?.valueLimitLabel).valueLimitLabel.text), "");
+      const budget = Number(/\/(\d+)/.exec(label)?.[1]) || 10;
+      const challenges = safe(() => (S.gameMode.challenges as Any[]).filter((c: Any) => Number(c.value) > 0).map((c: Any) => ({ id: Number(c.id), value: Number(c.value) })), []);
+      const party = safe(() => [...(S.ui.handlers.find((h: Any) => Array.isArray(h?.partyStarterIds)).partyStarterIds as number[])].map(Number), [] as number[]);
+      return { modeId: safe(() => Number(S.gameMode.modeId), null), budget, party, challenges, starters };
+    },
+
+    /** Habilidades (da forma final, que herda o índice), passiva e naturezas liberadas de cada starter escolhido. */
+    readBuilds(rootIds: number[]): StarterBuild[] {
+      const starters = safe(() => S.ui.handlers.find((h: Any) => h && Array.isArray(h.allSpecies)).allSpecies as Any[], [] as Any[]);
+      const out: StarterBuild[] = [];
+      for (const rootId of rootIds) {
+        const sp = starters.find((x: Any) => safe(() => x.speciesId, -1) === rootId);
+        const dex = this.readDex(rootId, rootId);
+        if (!sp || !dex) continue;
+        const seen: Any[] = [];
+        let owner: Any = Object.getPrototypeOf(sp);
+        while (owner && !Object.prototype.hasOwnProperty.call(owner, "getEvolutionLevels")) owner = Object.getPrototypeOf(owner);
+        if (owner) {
+          const orig = owner.getEvolutionLevels;
+          try {
+            owner.getEvolutionLevels = function (this: Any, ...args: unknown[]) { seen.push(this); return orig.apply(this, args); };
+            safe(() => sp.getEvolutionLevels(), []);
+          } finally {
+            owner.getEvolutionLevels = orig;
+          }
+        }
+        const fin = [sp, ...seen].reduce((a: Any, b: Any) => (safe(() => Number(b.baseTotal), 0) > safe(() => Number(a.baseTotal), 0) ? b : a), sp);
+        const has2 = safe(() => sp.ability2 !== sp.ability1, true);
+        const ab = (x: Any, k: string) => safe(() => Number(x[k]) || 0, 0);
+        const slots: { bit: number; id: number }[] = [{ bit: 1, id: ab(fin, "ability1") }];
+        if (has2) slots.push({ bit: 2, id: ab(fin, "ability2") });
+        if (safe(() => !!sp.abilityHidden, false)) slots.push({ bit: 4, id: ab(fin, "abilityHidden") });
+        out.push({
+          rootId, finalId: safe(() => Number(fin.speciesId), rootId),
+          name: safe(() => String(sp.name), `#${rootId}`), finalName: safe(() => String(fin.name), ""),
+          iconKey: safe(() => String(sp.getIconAtlasKey(0, false, 0)), ""), iconFrame: safe(() => String(sp.getIconId(false, 0, false, 0)), ""),
+          stats: safe(() => (fin.baseStats as number[]).map(Number), [] as number[]),
+          slots: slots.map((x) => ({ ...x, unlocked: (dex.abilityAttr & x.bit) !== 0 })),
+          passive: { id: safe(() => Number(sp.getPassiveAbility()) || null, null), unlocked: (dex.passiveAttr & 1) !== 0, enabled: (dex.passiveAttr & 2) !== 0 },
+          natureAttr: dex.natureAttr, candy: dex.candyCount,
+          cost: safe(() => Number(S.gameData.getSpeciesStarterValue(rootId)) || 1, 1),
         });
       }
       return out;
@@ -257,6 +432,7 @@ export function createAdapter(scene: unknown) {
       return {
         rootId,
         name: safe(() => String(sp.name), `#${rootId}`),
+        types: safe(() => [sp.type1, sp.type2].filter((t: unknown) => typeof t === "number" && t >= 0) as number[], []),
         iconKey: safe(() => String(sp.getIconAtlasKey(0, false, 0)), ""),
         iconFrame: safe(() => String(sp.getIconId(false, 0, false, 0)), ""),
         line,
@@ -276,13 +452,27 @@ export function createAdapter(scene: unknown) {
 
     simulateDamage(attackerUid: number, targetUid: number, moveId: number): number | null {
       if (!SIMULATED_DAMAGE_IS_SAFE) return null;
-      const mons = fieldMons();
+      // Banco também: o jogo calcula o dano de quem está fora de campo do mesmo jeito.
+      const mons = [...fieldMons(), ...safe(() => S.getPlayerParty() as Any[], [] as Any[])];
       const source = mons.find((p) => safe(() => p.id, -1) === attackerUid);
       const target = mons.find((p) => safe(() => p.id, -1) === targetUid);
       if (!source || !target) return null;
       const pm = safe(() => source.moveset.find((m: Any) => m && m.moveId === moveId), null as Any);
       if (!pm) return null;
       return safe(() => target.getAttackDamage({ source, move: pm.getMove(), simulated: true }).damage, null);
+    },
+
+    /** Liga o registro nos inimigos em campo e devolve a última bola jogada, com o resultado quando a fase de captura termina. */
+    watchCapture(): CaptureLog | null {
+      wrapEnemies();
+      if (capture && capture.result === null && safe(() => currentPhase().phaseName, "") !== "AttemptCapturePhase") {
+        const uid = capture.uid;
+        const inParty = safe(() => (S.getPlayerParty() as Any[]).some((m: Any) => m.id === uid), false);
+        const onField = safe(() => (S.getEnemyField(true) as Any[]).some((m: Any) => m.id === uid && m.hp > 0 && m.isOnField()), false);
+        // Fora do campo e não está no time: foi capturado e mandado para o PC, ou o time estava cheio e ele foi solto.
+        capture.result = inParty || !onField ? "caught" : "failed";
+      }
+      return capture;
     },
 
     readPhase(): string | null {
@@ -319,6 +509,7 @@ export function createAdapter(scene: unknown) {
         r.count = num(safe(() => t.count, undefined));
         r.boostType = num(safe(() => t.moveType, undefined));
         r.stat = num(safe(() => t.stat, undefined));
+        r.teraType = num(safe(() => t.teraType, undefined));
         r.tier = num(safe(() => t.tier, undefined));
         const pts = num(safe(() => t.restorePoints, undefined)), pct = num(safe(() => t.restorePercent, undefined));
         if (pts !== undefined || pct !== undefined) r.heal = { points: pts ?? 0, percent: pct ?? 0 };
@@ -345,6 +536,21 @@ export function createAdapter(scene: unknown) {
         status: safe(() => !!p.status && p.status.effect > 0, false),
       }));
       return { money: safe(() => S.money, 0), balls: ballCounts(), party };
+    },
+
+    /** Itens segurados por uid do time. */
+    readHeldBy(): Record<number, HeldItem[]> {
+      const uids = new Set(safe(() => (S.getPlayerParty() as Any[]).map((p: Any) => p.id), [] as number[]));
+      const out: Record<number, HeldItem[]> = {};
+      for (const m of safe(() => S.modifiers as Any[], [] as Any[])) {
+        if (!m || !uids.has(m.pokemonId)) continue;
+        const mt = safe(() => m.type.moveType, undefined as number | undefined);
+        (out[m.pokemonId] ??= []).push({
+          id: safe(() => String(m.type.id), ""), name: safe(() => String(m.type.name), "?"), count: safe(() => Number(m.stackCount) || 1, 1),
+          icon: safe(() => String(m.type.iconImage), ""), ...(typeof mt === "number" ? { moveType: mt } : {}),
+        });
+      }
+      return out;
     },
 
     /** Itens segurados pelo time: "Nome ×N (Pokémon)". */
@@ -392,12 +598,60 @@ export function createAdapter(scene: unknown) {
       return out.size ? out : null;
     },
 
-    readCatchContext(): { balls: number[]; dexCount: number } {
-      const dex = safe(() => Object.values(S.gameData.dexData as Record<string, Any>), [] as Any[]);
+    /** Encontro misterioso aberto (fora de batalha): tipo, opções liberadas e o que o jogo guardou em misc. */
+    readEncounter(): EncounterSnap | null {
+      const me = safe(() => S.currentBattle.mysteryEncounter, null as Any);
+      if (!me || safe(() => S.currentBattle.enemyParty.length, 0) > 0) return null;
+      const type = safe(() => Number(me.encounterType), -1);
+      if (type < 0) return null;
+      const misc = safe(() => me.misc ?? {}, {} as Any);
+      const num = (v: unknown) => (typeof v === "number" && isFinite(v) ? v : undefined);
       return {
-        balls: ballCounts(),
-        dexCount: dex.filter((d: Any) => safe(() => toBig(d.caughtAttr) !== 0n, false)).length,
+        type,
+        options: safe(() => (me.options as Any[]).map((o: Any) => ({
+          ok: safe(() => (typeof o.meetsRequirements === "function" ? !!o.meetsRequirements() : true), true),
+          cost: safe(() => num((o.requirements as Any[]).find((r: Any) => "requiredMoney" in r)?.requiredMoney) ?? null, null),
+        })), []),
+        itemName: safe(() => (misc?.type?.name ? String(misc.type.name) : undefined), undefined),
+        enemySpeed: safe(() => num(misc.enemySpeed), undefined),
+        numBerries: safe(() => num(misc.numBerries), undefined),
       };
+    },
+
+    /** Encontro GTS: ofertas por membro do time (encounter.misc.tradeOptionsMap, chave = id do Pokémon do time). */
+    readGts(): GtsGroup[] | null {
+      const map = safe(() => S.currentBattle.mysteryEncounter.misc.tradeOptionsMap, null as Any);
+      if (!(map instanceof Map) || !map.size) return null;
+      const party = safe(() => S.getPlayerParty() as Any[], [] as Any[]);
+      const out: GtsGroup[] = [];
+      for (const [id, offers] of map as Map<number, Any[]>) {
+        const mine = party.find((p: Any) => safe(() => p.id, -1) === id);
+        if (!mine || !Array.isArray(offers)) continue;
+        out.push({
+          mine: monSnap(mine),
+          offers: offers.map((o: Any) => ({ ...monSnap(o), dexAttr: safe(() => String(o.getDexAttr()), undefined as string | undefined),
+            formName: safe(() => String(o.species.forms[o.formIndex].formName || ""), "") || undefined })),
+        });
+      }
+      return out.length ? out : null;
+    },
+
+    readCatchContext(): { balls: number[]; dexCount: number; charm: number; daily: boolean; fresh: boolean } {
+      // A contagem percorre a Dex inteira (1000+ entradas); a cada 5 s basta.
+      if (Date.now() - dexCountAt > 5000) {
+        const dex = safe(() => Object.values(S.gameData.dexData as Record<string, Any>), [] as Any[]);
+        dexCount = dex.filter((d: Any) => safe(() => toBig(d.caughtAttr) !== 0n, false)).length;
+        dexCountAt = Date.now();
+      }
+      const charm = safe(() => Number((S.modifiers as Any[]).find((m: Any) => m?.type?.id === "CATCHING_CHARM")?.stackCount) || 0, 0);
+      return { balls: ballCounts(), dexCount, charm, daily: safe(() => !!S.gameMode.isDaily, false), fresh: safe(() => !!S.gameMode.isFreshStartChallenge(), false) };
+    },
+
+    /** Pool do bioma atual na hora do dia atual (arena.pokemonPool): faixa -> espécies. */
+    readCurrentPool(): Record<number, number[]> | null {
+      return safe(() => Object.fromEntries(Object.entries(S.arena.pokemonPool as Record<string, unknown[]>).map(([t, list]) => [
+        Number(t), list.map((e) => (typeof e === "number" ? e : Number(Object.keys(e as object)[0]))),
+      ])), null);
     },
 
     readBiomeId(): number | null { return safe(() => Number(S.arena.biomeId), null); },
@@ -446,6 +700,21 @@ export function createAdapter(scene: unknown) {
         speciesId: Number(e.species) || null,
         tier: Number(e.tier) || 0,
       })), [] as EggInfo[]);
+    },
+
+    /** FaintPhase atual: quem desmaiou e a fonte do golpe (campo source do jogo). */
+    readFaint(): FaintEvent | null {
+      const ph = currentPhase();
+      if (!ph || safe(() => ph.phaseName, "") !== "FaintPhase") return null;
+      const p = safe(() => ph.getPokemon(), null as Any);
+      if (!p) return null;
+      const src = safe(() => ph.source, null as Any);
+      return {
+        key: `${safe(() => S.currentBattle.waveIndex, 0)}:${safe(() => p.id, 0)}`,
+        name: safe(() => String(p.name), "?"),
+        enemy: safe(() => !p.isPlayer(), false),
+        by: src && safe(() => !!src.isPlayer(), false) ? safe(() => String(src.name), null) : null,
+      };
     },
 
     /** Tela de aprender golpe: quem aprende e o golpe novo, criado pelo construtor do PokemonMove (não entra no moveset). */

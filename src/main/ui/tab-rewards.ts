@@ -25,11 +25,12 @@ export type RerollInfo = { cost: number; money: number };
 
 function rerollAdvice(best: number, r: RerollInfo | null | undefined): string {
   if (!r || !(r.cost > 0)) return "";
-  const cost = `${r.cost.toLocaleString("pt-BR")} de ${r.money.toLocaleString("pt-BR")}`;
-  if (r.cost > r.money) return `<div class="reroll">Reroll custa ${r.cost.toLocaleString("pt-BR")}; você não tem o bastante.</div>`;
-  if (best >= 60) return `<div class="reroll no"><strong>Não vale rerolar</strong>: já tem uma boa opção. Custo ${cost}.</div>`;
-  if (best < 45 && r.cost <= r.money * 0.3) return `<div class="reroll yes"><strong>Vale rerolar</strong>: nenhuma opção ajuda muito e o custo é baixo (${cost}).</div>`;
-  return `<div class="reroll">Reroll custa ${cost}. As opções são medianas; decida pelo seu dinheiro.</div>`;
+  const cost = `₽${r.cost.toLocaleString("pt-BR")}`;
+  const line = (cls: string, text: string, tip: string) => `<div class="reroll${cls}" title="${esc(`${tip} Custa ${cost}, você tem ₽${r.money.toLocaleString("pt-BR")}.`)}"><strong>${text}</strong><span class="lv">${cost}</span></div>`;
+  if (r.cost > r.money) return line("", "Reroll: sem dinheiro", "Você não tem o bastante para rerolar.");
+  if (best >= 60) return line(" no", "Não rerolar", "Já tem uma boa opção.");
+  if (best < 45 && r.cost <= r.money * 0.3) return line(" yes", "Vale rerolar", "Nenhuma opção ajuda muito e o custo é baixo.");
+  return line("", "Reroll: tanto faz", "As opções são medianas; decida pelo seu dinheiro.");
 }
 
 export function renderRewards(scored: ScoredReward[] | null, heldItems: string[], assets?: Assets, reroll?: RerollInfo | null): string {
