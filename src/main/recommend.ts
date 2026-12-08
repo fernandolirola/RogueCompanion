@@ -915,10 +915,7 @@ export function recommend(b: BattleSnap, dmg: DmgFn, eff: EffFn, catchUids: Set<
       catchStep: me === lead.me ? s : { ...s, step: "hold", moveName: null, leave: null, koChance: 0, tip: "Na captura, só um ataca; este espera ou usa golpe sem dano" },
     }));
   }
-  // Dupla com alguém a capturar: não derruba esse; se forem os dois, poupa o que vale mais.
-  const wanted = b.enemy.length > 1 ? b.enemy.filter((f) => catchUids.has(f.uid) && (f.catchable !== false || !!f.catchLater) && !shielded(f)) : [];
-  const keep = wanted.length < b.enemy.length ? wanted : [wanted.reduce((x, y) => ((catchCtx?.value?.[y.uid] ?? 0) > (catchCtx?.value?.[x.uid] ?? 0) ? y : x))];
-  const spare = new Set(keep.map((f) => f.uid));
+  const spare = catchKeep(b, catchUids, catchCtx);
   // Na dupla, quem age depois não mira num alvo que o parceiro mais rápido quase certamente derruba.
   const order = [...b.player].sort((x, y) => (faster(x, y, b) ? -1 : faster(y, x, b) ? 1 : 0));
   const doomed = new Set<number>();
@@ -938,7 +935,8 @@ export function recommend(b: BattleSnap, dmg: DmgFn, eff: EffFn, catchUids: Set<
   };
   for (const me of order) {
     const inc = incoming(me, b, dmg);
-    const { opts, best } = bestFor(me, b, dmg, inc, doomed, spare);
+    // Com alguém poupado, o foco é derrubar o outro: o poupado só entra se não houver golpe no outro.
+    const { opts, best } = bestFor(me, b, dmg, inc, new Set([...doomed, ...spare]), spare);
     const plan = planFor(me, best, b, dmg, eff, inc);
     const sw = switchFor(me, best, inc, b, dmg, usedBench, spare);
     ctx.set(me.uid, { inc, opts, best, plan, sw });
@@ -961,7 +959,7 @@ export function recommend(b: BattleSnap, dmg: DmgFn, eff: EffFn, catchUids: Set<
   if (b.player.length === 2 && b.enemy.length === 2) {
     const [a, c] = b.player.map((m) => ctx.get(m.uid)!);
     const pair = bestPair(a.opts, c.opts, b, dmg, spare);
-    const cur = a.best && c.best ? pairScore(a.best, c.best, b, dmg) : -Infinity;
+    const cur = a.best && c.best && pairSpares(a.best, c.best, b, dmg, spare) ? pairScore(a.best, c.best, b, dmg) : -Infinity;
     if (pair && pair.score > cur + 0.05) {
       for (const [o, x] of [[pair.a, a], [pair.b, c]] as const) out.set(o.me.uid, pickOf(o.me, o, x.opts, x.inc, x.plan, x.sw));
     }
@@ -1020,11 +1018,34 @@ function pairScore(x: Opt, y: Opt, b: BattleSnap, dmg: DmgFn): number {
   return score + 0.5 * (x.win + y.win) / 2;
 }
 
+/** Os dois golpes juntos (no alvo ou de espalhamento) não derrubam um poupado, contando crítico. */
+function pairSpares(x: Opt, y: Opt, b: BattleSnap, dmg: DmgFn, spare: Set<number>): boolean {
+  return b.enemy.every((f) => {
+    if (!spare.has(f.uid)) return true;
+    const d = [x, y].reduce((a, o) => a + (o.target.uid === f.uid ? o.d : o.move.spread ? dmg(o.me, f, o.move) * (o.move.hits ?? 1) : 0), 0);
+    return d * 1.5 < currentHpOf(f);
+  });
+}
+
+/**
+ * Dupla com alguém a capturar: quem não pode cair. A bola só vale com um inimigo em campo, então,
+ * se os dois valem captura, fica o de mais valor; empate vai para o mais raro no bioma e depois o mais fácil de pegar.
+ */
+export function catchKeep(b: BattleSnap, catchUids: Set<number>, catchCtx?: CatchCtx): Set<number> {
+  if (b.enemy.length < 2) return new Set();
+  const wanted = b.enemy.filter((f) => catchUids.has(f.uid) && (f.catchable !== false || !!f.catchLater) && !shielded(f));
+  if (wanted.length < b.enemy.length) return new Set(wanted.map((f) => f.uid));
+  const v = (f: MonSnap) => catchCtx?.value?.[f.uid] ?? 0;
+  const rare = (f: MonSnap) => f.rarityPct ?? 100;
+  const keep = [...wanted].sort((x, y) => v(y) - v(x) || rare(x) - rare(y) || (y.catchRate ?? 0) - (x.catchRate ?? 0))[0];
+  return new Set([keep.uid]);
+}
+
 function bestPair(xs: Opt[], ys: Opt[], b: BattleSnap, dmg: DmgFn, spare: Set<number>): { a: Opt; b: Opt; score: number } | null {
   const top = (os: Opt[]) => [...os].sort(better).slice(0, 6);
   let best: { a: Opt; b: Opt; score: number } | null = null;
   for (const x of top(xs)) for (const y of top(ys)) {
-    if (x.target.uid === y.target.uid && spare.has(x.target.uid) && (x.d + y.d) * 1.5 >= currentHpOf(x.target)) continue;
+    if (!pairSpares(x, y, b, dmg, spare)) continue;
     const score = pairScore(x, y, b, dmg);
     if (!best || score > best.score) best = { a: x, b: y, score };
   }

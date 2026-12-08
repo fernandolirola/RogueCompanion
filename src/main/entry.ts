@@ -4,7 +4,7 @@ import { PHASE } from "./constants";
 import { damageFor } from "./damage";
 import { compareWithDex, type DexCompare } from "./dex-compare";
 import { canUseHidden, hiddenState, redact, redactMon, type Settings, type Tab } from "./redact";
-import { recommend, risks, threats } from "./recommend";
+import { catchKeep, recommend, risks, threats } from "./recommend";
 import { guessUsedReward, heldWarning, scoreRewards } from "./rewards";
 import { createTracker } from "./run-tracker";
 import type { BattleSnap, BiomeTable, DexEntry, EggInfo, EvoInfo, MonSnap, RewardContext, RewardOption, SpeciesDetail } from "./types";
@@ -518,6 +518,7 @@ function createLoop(deps: LoopDeps) {
               battle, picks: recommend(battle, dmg, eff, catchUids, ballCtx), risks: risks(battle, dmg, eff), threats: threats(battle, dmg),
               dex, dexIvs, hidden: state, assets, effectiveness: eff, prev: memory,
               catchCtx: ballCtx, hunt, nextBiome: next, teamFit: fits, capture,
+              keep: catchKeep(battle, catchUids, ballCtx),
             });
             memory = out.memory;
             draw("battle", sig, () => learnSection(learn) + out.html);

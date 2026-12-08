@@ -30,6 +30,8 @@ export type BattleInput = {
   /** Inimigos fortes que tapam buracos do time: uid -> motivo curto. */
   teamFit?: Map<number, string>;
   threats?: Threat[];
+  /** Dupla: inimigos que não podem cair (o que fica para a bola). */
+  keep?: Set<number>;
 };
 
 const DRAWBACK = { charge: ["⏳", "Carrega um turno antes"], recharge: ["💤", "Precisa recarregar depois"], selfKo: ["💀", "Você desmaia ao usar"], selfDrop: ["▼", "Baixa seus atributos"], recoil: ["↩", "Você leva dano de volta"] } as const;
@@ -126,7 +128,13 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
     const who = t.side === 1 ? "seu lado" : t.side === 2 ? "lado inimigo" : "campo todo";
     return `<span class="env${t.side === 2 ? " foe" : ""}" title="${name}, ${who}${t.turns ? `: ${t.turns} ${t.turns === 1 ? "turno" : "turnos"}` : ""}">${ic}${left(t.turns)}</span>`;
   }).join("");
-  h += `<section><h2 class="h-env">Jogada sugerida${env ? `<span class="envs">${env}</span>` : ""}</h2><div class="grid picks${input.picks.length > 1 ? " duo" : ""}">`;
+  const tl = b.trainerLeft;
+  const trainerBalls = tl && tl.total > 1 ? `<span class="tballs" title="Pokémon do treinador: ${tl.alive} de ${tl.total} de pé">${Array.from({ length: tl.total }, (_, k) => `<i${k < tl.alive ? ' class="on"' : ""}></i>`).join("")}</span>` : "";
+  if (env || trainerBalls) h += `<div class="envbar">${env}${trainerBalls}</div>`;
+  // Cada jogada vai para a janela do inimigo que ela mira; sem alvo, fica acima das janelas.
+  const answers = new Map<number, string[]>();
+  const loose: string[] = [];
+  const put = (target: number | null, html: string) => { if (target == null || !b.enemy.some((f) => f.uid === target)) loose.push(html); else answers.set(target, [...(answers.get(target) ?? []), html]); };
   // Plano só onde a luta importa: chefe, treinador ou inimigo que vale capturar.
   const worthUids = new Set(b.enemy.filter((f) => input.hunt?.includes(f.rootSpeciesId) || input.teamFit?.has(f.uid) || (input.dex.get(f.uid)?.reasons.length ?? 0) > 0).map((f) => f.uid));
   const fightMatters = !!b.trainerLeft || b.enemy.some((f) => f.boss) || worthUids.size > 0;
@@ -134,7 +142,7 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
   const hitTxt = (h: number) => (h < 0.995 ? ` <small class="acc" title="Chance de acertar">${Math.round(h * 100)}%🎯</small>` : "");
 
   /** Cartão de troca (vence a corrida ou segura o golpe); o ataque vira a linha de alternativa. */
-  const switchCard = (me: MonSnap, sw: SwitchPlay, alt: string, flash: boolean) => {
+  const switchCard = (me: MonSnap, sw: SwitchPlay, alt: string, flash: boolean): string => {
     const to = byUid.get(sw.uid);
     const hpTo = Math.round((to?.hpFraction ?? 1) * 100);
     const why = sw.kind === "race"
@@ -143,8 +151,8 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
     const tip = sw.kind === "race"
       ? `${me.name} perde a corrida (${Math.round(sw.nowWin * 100)}% de vencer). ${sw.name} entra levando até ${sw.takes}%, usa ${sw.moveName}: ${turnsText(sw.turns)} contando a troca e ${Math.round(sw.win * 100)}% de vencer`
       : `${me.name} pode cair neste turno e ninguém vence a corrida. ${sw.name} leva até ${sw.takes}%; ${me.name} levaria ${sw.mineTakes}%`;
-    return `<div class="frame pick swapc${flash ? " flash" : ""}" title="${esc(tip)}" tabindex="0"><div class="pk">${icon(to, "ic bob")}<div class="who">⚠ ${esc(me.name)}</div>`
-      + `<div class="move">⇄ ${esc(sw.name)}</div><span class="mult swp" aria-hidden="true">⇄</span></div>`
+    return `<div class="ans pick swapc${flash ? " flash" : ""}" title="${esc(tip)}" tabindex="0"><div class="pk">${icon(to, "ic bob")}<div class="who">⚠ ${esc(me.name)} sai</div>`
+      + `<div class="move">${esc(sw.name)}</div><span class="mult swp" aria-hidden="true">⇄</span></div>`
       + `<div class="hp2" role="img" aria-label="${esc(sw.name)} leva até ${sw.takes}%"><i class="keep" style="width:${Math.max(0, hpTo - sw.takes)}%"></i><i class="hit" style="width:${Math.min(sw.takes, hpTo)}%"></i></div>`
       + `<div class="why">${esc(why)}</div>${alt ? `<div class="alt">${alt}</div>` : ""}</div>`;
   };
@@ -162,19 +170,19 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
       // Linha de baixo: a sequência do plano e a chance total; na bola, só a chance da bola.
       const sub = c.step === "hold" ? "Sem dano"
         : c.step === "ball" ? (c.ballPct != null ? `${Math.round(c.ballPct * 100)}% por bola${c.planPct != null && Math.round(c.planPct * 100) > Math.round(c.ballPct * 100) ? ` · ${planTxt} até ${CATCH_TURNS}t` : ""}` : "")
-        : `${c.seq ?? ""}${c.step === "switch" && c.moveName ? ` (${c.moveName})` : ""}${c.leave ? ` · sobra ${c.leave[0] === c.leave[1] ? c.leave[0] : `${c.leave[0]}–${c.leave[1]}`}%` : ""}${c.koChance > 0 ? ` · ${Math.round(c.koChance * 100)}% KO` : ""}${planTxt ? ` · ${planTxt}` : ""}`;
+        : [c.step === "switch" && c.moveName ? c.moveName : "", c.leave ? `sobra ${c.leave[0] === c.leave[1] ? c.leave[0] : `${c.leave[0]}–${c.leave[1]}`}%` : "", c.koChance > 0 ? `${Math.round(c.koChance * 100)}% KO` : "", planTxt ? `🎯 ${c.ball != null ? `${BALL_NAMES[c.ball] ?? "?"} ` : ""}${planTxt}` : ""].filter(Boolean).join(" · ");
       if (c.step === "weaken" && c.leave) { const cur = Math.round((byUid.get(c.targetUid)?.hpFraction ?? 1) * 100); preview.set(c.targetUid, [Math.max(0, cur - c.leave[1]), Math.max(0, cur - c.leave[0])]); }
       const who = c.step === "switch" ? byUid.get(c.switchTo?.uid ?? -1) ?? me : me;
-      const badge = c.step === "ball" && ballImg ? `<img class="ballc" src="${ballImg}" alt="">` : c.step === "ball" ? "●" : c.step === "status" ? "Zz" : c.step === "hold" ? "…" : c.step === "switch" ? "⇄" : "↓";
-      h += `<div class="frame pick catchc" title="${esc(c.tip + (c.danger ? ". Cuidado: você pode cair neste turno" : ""))}" tabindex="0"><div class="pk">${icon(who, "ic bob")}<div class="who">◎ ${esc(c.targetName)}${c.danger ? ` <span class="abw">⚠</span>` : ""}</div>`
-        + `<div class="move">${esc(label)}</div><span class="mult cap" aria-hidden="true">${badge}</span></div>`
-        + (sub ? `<div class="why${c.koChance > 0 || c.danger ? " warn" : ""}">${esc(sub)}</div>` : "") + `</div>`;
+      const badge = c.step === "ball" && ballImg ? `<img class="ballc" src="${ballImg}" alt="">` : c.step === "ball" ? "●" : c.step === "status" ? "Zz" : c.step === "hold" ? "…" : c.step === "switch" ? "⇄" : "";
+      put(c.targetUid, `<div class="ans pick catchc" title="${esc(c.tip + (c.danger ? ". Cuidado: você pode cair neste turno" : ""))}" tabindex="0"><div class="pk">${icon(who, "ic bob")}<div class="who">◎ ${esc(who?.name ?? "?")} captura${c.danger ? ` <span class="abw">⚠</span>` : ""}</div>`
+        + `<div class="move">${esc(label)}</div>${badge ? `<span class="mult cap" aria-hidden="true">${badge}</span>` : ""}</div>`
+        + (sub ? `<div class="why${c.koChance > 0 || c.danger ? " warn" : ""}">${esc(sub)}</div>` : "") + `</div>`);
       continue;
     }
     const sw = p.switch;
     if ("none" in p) {
-      if (sw && me && sw.kind !== "faster") { h += switchCard(me, sw, "", false); continue; }
-      h += `<div class="card"><div class="who">${esc(me?.name ?? "?")}</div><div class="why">Sem golpe de dano.</div>${fightMatters ? planLine(p.plan) : ""}</div>`;
+      if (sw && me && sw.kind !== "faster") { put(null, switchCard(me, sw, "", false)); continue; }
+      put(null, `<div class="ans"><div class="who">${esc(me?.name ?? "?")}</div><div class="why">Sem golpe de dano.</div>${fightMatters ? planLine(p.plan) : ""}</div>`);
       continue;
     }
     const target = byUid.get(p.targetUid);
@@ -188,10 +196,9 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
     const verdict = v.koNow === "always" ? `<b class="ko">KO</b>` : v.koNow === "maybe" ? `<b class="ko maybe" title="${koTip}">${Math.round(v.koRoll * 100)}% KO</b>` : "";
     const dmgTxt = v.koNow === "always" ? "" : pctTxt(v.range);
     if (sw && me && sw.kind !== "faster") {
-      h += switchCard(me, sw, `Ou <b>${esc(p.moveName)}</b> ${dmgTxt}${verdict ? ` ${verdict}` : ""}`, changed);
+      put(p.targetUid, switchCard(me, sw, v.range[1] > 0 ? `Ou <b>${esc(p.moveName)}</b> ${dmgTxt}${verdict ? ` ${verdict}` : ""}` : "", changed));
       continue;
     }
-    const duo = input.picks.length > 1;
     const mine = v.mine ? (v.mine[0] === v.mine[1] ? `${v.mine[0]}` : `${v.mine[0]}–${v.mine[1]}`) : "?";
     const est = v.theirsEstimated ? "~" : "";
     const estTip = v.theirsEstimated ? "Nem todos os golpes dele foram vistos: conta também um STAB de 80 de poder" : "Pior golpe visto";
@@ -199,7 +206,7 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
     const raceTag = v.race ? `<b class="race ${v.race}" title="${raceTip}">${v.race === "win" ? "✓" : v.race === "lose" ? "✕" : "≈"}</b>` : "";
     const hits = v.shieldAt !== null
       ? `<div class="hits"><span>🛡 <b>${mine}</b>${v.allHits ? ` <small title="Golpes até o nocaute, escudo por escudo">KO ~${v.allHits}</small>` : ""}</span><span title="${estTip}">Ele <b>${v.theirs === null ? "?" : est + v.theirs}</b></span></div>`
-      : `<div class="hits"><span title="Seus golpes até o nocaute">Você <b>${mine}</b></span><span title="${estTip}">Ele <b>${v.theirs === null ? "?" : est + v.theirs}</b></span>${raceTag}</div>`;
+      : `<div class="hits${v.race ? ` ${v.race}` : ""}"><span title="Seus golpes até o nocaute">Você <b>${mine}</b></span><span title="${estTip}">Ele <b>${v.theirs === null ? "?" : est + v.theirs}</b></span>${raceTag}</div>`;
     // Uma linha extra no máximo: plano, troca mais rápida ou PP; o resto vai na dica do cartão.
     const lostN = Math.max(1, Math.round(v.lost));
     const extras: string[] = [];
@@ -208,20 +215,16 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
     if (sw && sw.kind === "faster") extras.push(`<div class="alt power" title="${esc(`${sw.name} usa ${sw.moveName}: ${turnsText(sw.turns)} contando a troca, contra ${turnsText(sw.now)} agora`)}">⇄ <b>${esc(sw.name)}</b> ${Math.max(1, Math.round(sw.turns))}t vs ${Math.max(1, Math.round(sw.now))}t</div>`);
     if (p.ppLeft !== undefined && p.ppLeft <= 3) extras.push(`<div class="alt"><span class="pp" title="PP restantes${p.alt ? `. Depois: ${esc(p.alt.moveName)} ${p.alt.damagePct}%` : ""}">⚠ PP ${p.ppLeft}</span></div>`);
     const spdTip = `${p.actsFirst ? "Ataca primeiro" : "Ataca depois"}${me && target ? `. Velocidade ${speedOf(me, b)} vs ~${speedOf(target, b)}${b.trickRoom ? ". Trick Room" : ""}` : ""}${p.variable && !showHidden ? ". Poder variável, valor estimado" : ""}`;
-    h += `<div class="frame pick${changed ? " flash" : ""}"><div class="pk">${icon(me, "ic bob")}<div class="who">${duo ? "" : `${esc(me?.name ?? "?")} → `}${esc(p.targetName)}${abilityWarning(target) ? ` <span class="abw" tabindex="0" title="${esc(`${target!.abilityName}: ${abilityWarning(target)}`)}">⚠</span>` : ""}</div>`
-      + `<div class="move">${esc(p.moveName)}${p.hits ? `<small class="mk" title="Acertos em média, já somados">×${String(Math.round(p.hits * 10) / 10).replace(".", ",")}</small>` : ""}${p.drawback ? `<small class="mk" title="${DRAWBACK[p.drawback][1]}">${DRAWBACK[p.drawback][0]}</small>` : ""}</div><span class="mult ${m.cls}">${m.text}</span></div>`
-      + `<div class="why"><span class="spd" tabindex="0" title="${esc(spdTip)}" aria-label="${p.actsFirst ? "ataca primeiro" : "ataca depois"}">${p.actsFirst ? "⚡" : "🐢"}</span>${dmgTxt}${dmgTxt && verdict ? " " : ""}${verdict}${hitTxt(v.hit)}${p.variable && !showHidden ? " ~" : ""}${v.lost ? ` <b class="slp" tabindex="0" title="${esc(`${me?.name ?? "?"} ${me?.statusEffect === 5 ? "está congelado" : "está dormindo"}: perde ~${lostN} ${lostN === 1 ? "turno" : "turnos"} antes de agir${showHidden ? "" : " (média; o contador do jogo é escondido)"}. A corrida já conta isso`)}">${me?.statusEffect === 5 ? "❄" : "💤"} ${lostN}t</b>` : ""}${v.para ? ` <b class="slp" tabindex="0" title="Paralisado: perde 1 turno em 4. A corrida já conta isso">⚡¼</b>` : ""}</div>${hits}`
-      + (extras[0] ?? "") + `</div>`;
+    put(p.targetUid, `<div class="ans pick${changed ? " flash" : ""}"><div class="pk">${icon(me, "ic bob")}<div class="who">${esc(me?.name ?? "?")} →${abilityWarning(target) ? ` <span class="abw" tabindex="0" title="${esc(`${target!.abilityName}: ${abilityWarning(target)}`)}">⚠</span>` : ""}</div>`
+      + `<div class="move">${esc(p.moveName)}${p.hits ? `<small class="mk" title="Acertos em média, já somados">×${String(Math.round(p.hits * 10) / 10).replace(".", ",")}</small>` : ""}${p.drawback ? `<small class="mk" title="${DRAWBACK[p.drawback][1]}">${DRAWBACK[p.drawback][0]}</small>` : ""}</div>${p.effectiveness === 1 ? "" : `<span class="mult ${m.cls}">${m.text}</span>`}</div>`
+      + `<div class="stat"><div class="why"><span class="spd" tabindex="0" title="${esc(spdTip)}" aria-label="${p.actsFirst ? "ataca primeiro" : "ataca depois"}">${p.actsFirst ? "⚡" : "🐢"}</span>${dmgTxt}${dmgTxt && verdict ? " " : ""}${verdict}${hitTxt(v.hit)}${p.variable && !showHidden ? " ~" : ""}${v.lost ? ` <b class="slp" tabindex="0" title="${esc(`${me?.name ?? "?"} ${me?.statusEffect === 5 ? "está congelado" : "está dormindo"}: perde ~${lostN} ${lostN === 1 ? "turno" : "turnos"} antes de agir${showHidden ? "" : " (média; o contador do jogo é escondido)"}. A corrida já conta isso`)}">${me?.statusEffect === 5 ? "❄" : "💤"} ${lostN}t</b>` : ""}${v.para ? ` <b class="slp" tabindex="0" title="Paralisado: perde 1 turno em 4. A corrida já conta isso">⚡¼</b>` : ""}</div>${hits}</div>`
+      + (extras[0] ?? "") + `</div>`);
   }
-  h += `</div></section>`;
 
-  const tl = b.trainerLeft;
-  const trainerBalls = tl && tl.total > 1 ? `<span class="tballs" title="Pokémon do treinador: ${tl.alive} de ${tl.total} de pé">${Array.from({ length: tl.total }, (_, k) => `<i${k < tl.alive ? ' class="on"' : ""}></i>`).join("")}</span>` : "";
-  const duoFoes = b.enemy.length > 1;
   const later = b.enemy.some((f) => f.catchLater);
-  h += `<section><h2 class="h-env">Inimigos${trainerBalls}</h2>`
+  h += `<section class="dossier">${loose.length ? `<div class="loose">${loose.join("")}</div>` : ""}`
     + (later ? `<p class="foes-note">Bola só quando sobrar um inimigo.</p>` : "")
-    + `<div class="grid foes${duoFoes ? " duo" : ""}">`;
+    + `<div class="foes">`;
   for (const f of b.enemy) {
     const isNew = !prev.seen.includes(f.uid);
     if (isNew) memory.seen.push(f.uid);
@@ -232,12 +235,13 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
     const reasons = [...(input.hunt?.includes(f.rootSpeciesId) ? ["Na sua lista de caça"] : []), ...(fit ? [fit] : []), ...(cmp?.reasons ?? [])];
     const worth = reasons.length > 0;
     // Selo curto ao lado do nome: o motivo aparece logo abaixo, no bloco de captura.
-    const verdictText = f.shieldUp ? "Quebre o escudo" : f.catchLater ? "Capturar depois" : "Vale capturar";
-    const verdict = canCatch && worth
-      ? (duoFoes
-        ? `<span class="vstar${f.catchLater || f.shieldUp ? " later" : ""}" title="${verdictText}" aria-label="${verdictText}">★</span>`
-        : `<span class="verdict yes">${verdictText}</span>`)
-      : "";
+    // Os dois valem captura, mas só um fica para a bola: o outro é o que se derruba.
+    const kept = input.keep?.size ? [...input.keep].map((u) => byUid.get(u)).find(Boolean) : undefined;
+    const dropped = !!kept && kept.uid !== f.uid && !input.keep!.has(f.uid);
+    const verdictText = dropped ? "Derrubar" : f.shieldUp ? "Quebre o escudo" : f.catchLater ? "Capturar depois" : "Vale capturar";
+    const why = reasons.map((r) => r.split(" | ").join(": ")).join(". ");
+    const verdictTip = dropped ? `Também vale capturar (${why}), mas a bola só funciona com um inimigo em campo. Fica ${kept!.name}, que vale mais` : why;
+    const verdict = canCatch && worth ? `<span class="verdict ${dropped ? "drop" : "yes"}${!dropped && (f.catchLater || f.shieldUp) ? " later" : ""}" tabindex="0" title="${esc(verdictTip)}">${verdictText}</span>` : "";
     const hpText = showHidden && Number.isFinite(f.hp) ? `${f.hp}/${f.maxHp}` : `${Math.round(f.hpFraction * 100)}%`;
     const info = [
       showHidden && f.nature !== null ? `<b>${NATURE_NAMES[f.nature] ?? "?"}</b>` : "",
@@ -245,27 +249,28 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
       f.teraType !== null ? `Tera ${TYPE_LABELS[f.teraType] ?? "?"}` : "",
     ].filter(Boolean).join(", ");
     const chips = statusBadge(f) + stages(f);
-    h += `<div class="card foe${isNew ? " enter" : ""}"><div class="row">${icon(f)}<div class="grow">`
-      + `<div class="foe-top"><span class="nm">${esc(f.name)}</span><span class="lv">Nv${f.level}</span>${duoFoes ? "" : verdict}</div>`
-      + `<div class="types">${f.types.map(typeChip).join("")}${rarity(f.rarity, f.rarityPct)}${duoFoes ? verdict : ""}</div></div></div>`
+    h += `<article class="frame foe${isNew ? " enter" : ""}"><div class="row">${icon(f)}<div class="grow">`
+      + `<div class="foe-top"><span class="nm">${esc(f.name)}</span><span class="lv">Nv${f.level}</span>${verdict}</div>`
+      + `<div class="types">${f.types.map(typeChip).join("")}${rarity(f.rarity, f.rarityPct)}</div></div></div>`
       + `<div class="hprow">${hpBar(f, f.boss, preview.get(f.uid))}${lastHit(f)}<span class="hpn">${f.boss && f.boss.index > 0 ? `<span class="shield" title="Escudos restantes">🛡${f.boss.index}</span> ` : ""}${hpText}</span></div>`
       + (chips ? `<div class="chips">${chips}</div>` : "")
-      + threatLine(f)
-      + (info ? `<div class="foe-info">${info}</div>` : "")
-      + (f.moves.length ? `<div class="mvs">${f.moves.map((mv) => moveChip(f, mv)).join("")}</div>` : "");
-    if (worth && canCatch) {
-      h += `<div class="catch"><ul class="reasons">${reasons.map((r) => { const [t, tip] = r.split(" | "); return `<li${tip ? ` title="${esc(tip)}" tabindex="0"` : ""}>${esc(t)}</li>`; }).join("")}</ul>`
-        + (f.shieldUp ? `<p class="foes-note" title="O jogo só aceita Poké Ball em chefe sem escudo">🛡 Bola depois de quebrar ${f.boss && f.boss.index > 1 ? `os ${f.boss.index} escudos` : "o escudo"}.</p>` : "")
-        + (input.catchCtx && !f.shieldUp && (f.catchRate ?? 0) > 0 ? ballRow(f, input.catchCtx, duoFoes) : "") + `</div>`;
+      + (threatLine(f, info) || (info ? `<div class="foe-info">${info}</div>` : ""))
+      + (answers.get(f.uid) ?? []).join("");
+    if (worth && canCatch && !dropped) {
+      const body = (f.shieldUp ? `<p class="foes-note" title="O jogo só aceita Poké Ball em chefe sem escudo">🛡 Bola depois de quebrar ${f.boss && f.boss.index > 1 ? `os ${f.boss.index} escudos` : "o escudo"}.</p>` : "")
+        + (input.catchCtx && !f.shieldUp && (f.catchRate ?? 0) > 0 ? ballRow(f, input.catchCtx, true) : "");
+      if (body) h += `<div class="catch">${body}</div>`;
     }
     const ivs = showHidden && f.ivs
       ? `<div class="ivs">${f.ivs.map((v, i) => `<div class="iv"><div class="bar"><i class="${v >= 28 ? "hi" : v <= 6 ? "lo" : ""}" style="height:${Math.round((v / 31) * 100)}%"></i>`
         + `<em style="bottom:${Math.round(((yours[i] ?? 0) / 31) * 100)}%"></em></div><b class="${v === 31 && (yours[i] ?? 0) < 31 ? "perf" : v > (yours[i] ?? 0) ? "up" : ""}"${v === 31 && (yours[i] ?? 0) < 31 ? ' title="31 que você não tem"' : ""}>${v}</b><span>${STAT_LABELS[i]}</span></div>`).join("")}</div>`
       : "";
-    if (ivs || cmp) {
-      h += `<details class="more" data-uid="${f.uid}"${prev.open.includes(f.uid) ? " open" : ""}><summary>${showHidden ? "IVs e sua Dex" : "Sua Dex"}</summary>${ivs}${cmp ? dexBlock(cmp, showHidden) : ""}</details>`;
+    const mvs = f.moves.length ? `<div class="mvs">${f.moves.map((mv) => moveChip(f, mv)).join("")}</div>` : "";
+    if (ivs || cmp || mvs) {
+      const what = [mvs ? "Golpes" : "", ivs ? "IVs" : "", cmp ? "Dex" : ""].filter(Boolean);
+      h += `<details class="more" data-uid="${f.uid}"${prev.open.includes(f.uid) ? " open" : ""}><summary>${what.length > 1 ? `${what.slice(0, -1).join(", ")} e ${what[what.length - 1]}` : what[0]}</summary>${mvs}${ivs}${cmp ? dexBlock(cmp, showHidden) : ""}</details>`;
     }
-    h += `</div>`;
+    h += `</article>`;
   }
   h += `</div></section>`;
 
@@ -320,13 +325,13 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
   }
 
   /** Golpe mais perigoso dele contra o seu ativo e quem do banco aguenta melhor. */
-  function threatLine(f: MonSnap): string {
+  function threatLine(f: MonSnap, info = ""): string {
     const t = input.threats?.find((x) => x.foeUid === f.uid);
     if (!t || t.pct <= 0) return "";
     const who = byUid.get(t.targetUid);
     const name = t.estimated ? `STAB ${TYPE_LABELS[t.type] ?? "?"}` : t.moveName;
     const tip = `${t.estimated ? "Nenhum golpe dele visto: estimado com 80 de poder. " : `Golpe mais provável pela IA do jogo (${Math.round((t.chance ?? 1) * 100)}%). `}${name} tira até ${t.pct}% de ${who?.name ?? "?"}${t.tank ? `. Do banco, ${t.tank.name} leva só ${t.tank.pct}%` : ""}`;
-    return `<div class="threat${t.estimated ? " est" : ""}" title="${esc(tip)}">⚔ <b>${esc(name)}</b> ${t.estimated ? "~" : ""}${t.pct}%${who ? ` em ${esc(who.name)}` : ""}${t.tank ? ` <span class="tank">⇄ ${icon(byUid.get(t.tank.uid), "ic xs")}${t.tank.pct}%</span>` : ""}</div>`;
+    return `<div class="threat${t.estimated ? " est" : ""}" title="${esc(tip)}">⚔ <b>${esc(name)}</b> ${t.estimated ? "~" : ""}${t.pct}%${who ? ` em ${esc(who.name)}` : ""}${t.tank ? ` <span class="tank">⇄ ${icon(byUid.get(t.tank.uid), "ic xs")}${t.tank.pct}%</span>` : ""}${info ? ` <span class="ab">· ${info}</span>` : ""}</div>`;
   }
 
   function ballRow(f: MonSnap, c: NonNullable<BattleInput["catchCtx"]>, compact = false): string {

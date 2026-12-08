@@ -76,6 +76,8 @@ export function buildSection(list: BuildAdvice[], assets: Assets): string {
   return `<details class="sec" data-fold="builds" open><summary><h2>Ajustes do time</h2></summary><div class="card bd">${rows}</div></details>`;
 }
 
+const PIN = "📌";
+
 export function starterSection(t: TeamSuggestion | null | undefined, assets: Assets, ui: { max: number; type: number | null; pins?: number[]; eternatus?: boolean; hunt?: boolean; cheap?: boolean; canHunt?: boolean; style?: string | null } = { max: 6, type: null }, tiers: TierRow[] | null = null): string {
   if (t === undefined) return "";
   const chip = (x: number) => {
@@ -84,7 +86,7 @@ export function starterSection(t: TeamSuggestion | null | undefined, assets: Ass
   };
   const ic = (k: string, f: string) => { const src = k ? assets.icon(k, f) : ""; return src ? `<img class="ic" src="${src}" alt="">` : '<span class="ic"></span>'; };
   const pins = ui.pins ?? [];
-  const acts = (id: number, name: string) => `<div class="st-act"><button type="button" data-st-pin="${id}" aria-pressed="${pins.includes(id)}" title="${pins.includes(id) ? `Soltar ${esc(name)}` : `Sempre incluir ${esc(name)}`}">📌</button>`
+  const acts = (id: number, name: string) => `<div class="st-act"><button type="button" data-st-pin="${id}" aria-pressed="${pins.includes(id)}" title="${pins.includes(id) ? `Soltar ${esc(name)}` : `Sempre incluir ${esc(name)}`}">${PIN}</button>`
     + `<button type="button" data-st-ban="${id}" title="Nunca sugerir ${esc(name)}">✕</button></div>`;
   const next = t && t.variants > 1 ? `<button type="button" class="st-next" data-st-next title="Outra sugestão (${t.variant + 1}/${t.variants})">↻${t.variant ? `<small>${t.variant + 1}</small>` : ""}</button>` : "";
   const controls = `<div class="st-ctl"><div class="seg" role="group" aria-label="Máximo de Pokémon">${[1, 2, 3, 4, 5, 6].map((n) => `<button type="button" data-st-max="${n}" aria-pressed="${n === ui.max}" title="Até ${n} Pokémon">${n}</button>`).join("")}</div>${next}`
@@ -103,7 +105,7 @@ export function starterSection(t: TeamSuggestion | null | undefined, assets: Ass
       + `<div class="st-side st-inline"><span class="st-cost">${r.cost}</span><span class="st-score">${r.score}</span>${acts(r.id, r.name)}</div></div>`).join("") : `<div class="why">Nenhum seu desse tipo.</div>`}</div>` : "";
   if (!t || !t.picks.length) return `<section>${head("")}<div class="card"><div class="why">Nenhum starter cabe nos pontos${t?.filter ? ` (${esc(t.filter)})` : ""}.</div></div>${tierList}</section>`;
   const rows = t.picks.map((p) => `<div class="st-row${p.locked ? " lock" : ""}">${ic(p.iconKey, p.iconFrame)}<div class="st-main">`
-    + `<div class="st-name">${p.locked ? '<span class="st-ok" title="Já no seu time">✓</span>' : p.pinned ? '<span class="st-ok" title="Fixado">📌</span>' : ""}<b>${esc(p.name)}</b>${p.final !== p.name ? `<small>→ ${esc(p.final)}</small>` : ""}${p.pokerus ? '<span class="pkrs">PKRS</span>' : ""}</div>`
+    + `<div class="st-name">${p.locked ? '<span class="st-ok" title="Já no seu time">✓</span>' : p.pinned ? `<span class="st-ok" title="Fixado">${PIN}</span>` : ""}<b>${esc(p.name)}</b>${p.final !== p.name ? `<small>→ ${esc(p.final)}</small>` : ""}${p.pokerus ? '<span class="pkrs">PKRS</span>' : ""}</div>`
     + `<div class="st-types">${p.types.map(chip).join("")}</div>`
     + (p.reasons.length || p.roles.length ? `<div class="st-tags">${roleChips(p)}${p.reasons.map((r) => `<span title="${esc(r.tip)}">${esc(r.tag)}</span>`).join("")}</div>` : "")
     + (p.alt ? `<div class="st-alt" title="${esc(p.alts.map((a) => `${a.p.name}${a.p.final !== a.p.name ? ` (${a.p.final})` : ""}: ${a.p.cost} pt, nota ${a.p.score}, time ${a.delta >= 0 ? "+" : ""}${a.delta}`).join("\n"))}">ou ${esc(p.alt.name)}</div>` : "")

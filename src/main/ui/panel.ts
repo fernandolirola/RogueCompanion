@@ -61,6 +61,13 @@ export function mountPanel(opts: PanelOpts) {
   host.id = "roguecompanion-host";
   document.body.appendChild(host);
   const root = host.attachShadow({ mode: "open" });
+  // O teclado do jogo (Phaser) escuta na window: teclas digitadas num campo do painel não podem chegar lá.
+  for (const type of ["keydown", "keyup", "keypress"]) {
+    root.addEventListener(type, (e) => {
+      const t = e.composedPath()[0] as HTMLElement | undefined;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) e.stopPropagation();
+    });
+  }
   if (opts.theme) {
     host.style.cssText = `--win-img:url(${opts.theme.windowImage});--win-e:${opts.theme.colors.edge};--win-i:${opts.theme.colors.inner};--win-c:${opts.theme.colors.center}`;
   }

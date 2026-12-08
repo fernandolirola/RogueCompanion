@@ -51,7 +51,8 @@ function record(r: RunRecord, past: RunRecord[]): string {
   const best = Math.max(0, ...past.filter((p) => p.modeId === r.modeId).map((p) => p.reachedWave));
   if (!best) return "";
   const diff = r.reachedWave - best;
-  return `<div class="meta rec${diff > 0 ? " up" : ""}">${diff > 0 ? `Novo recorde: ${diff} ${plural(diff, "onda", "ondas")} além da onda ${best}` : diff === 0 ? `Empatado com o recorde, onda ${best}` : `Recorde neste modo: onda ${best}, faltam ${-diff}`}</div>`;
+  const full = diff > 0 ? `Novo recorde: ${diff} ${plural(diff, "onda", "ondas")} além da onda ${best}` : diff === 0 ? `Empatado com o recorde, onda ${best}` : `Recorde neste modo: onda ${best}, faltam ${-diff}`;
+  return `<div class="meta rec${diff > 0 ? " up" : ""}" tabindex="0" title="${full}">${diff > 0 ? `Recorde +${diff}` : diff === 0 ? `= Recorde ${best}` : `Recorde ${best}`}</div>`;
 }
 
 /** Nocautes por Pokémon, do que mais derrubou; o primeiro ganha ★. Desmaios ficam na dica. */
@@ -70,12 +71,12 @@ export function luck(r: RunRecord): string {
   if (t.length < 3) return "";
   const exp = t.reduce((a, x) => a + x.chance, 0), got = t.filter((x) => x.caught).length;
   const diff = got - exp, cls = diff >= 1 ? "good" : diff <= -1 ? "bad" : "";
-  return `<div class="meta luck ${cls}" tabindex="0" title="${t.length} bolas. Pela chance mostrada, o esperado era ${exp.toFixed(1)} capturas; saíram ${got}.">🎲 ${got}/${exp.toFixed(1)}</div>`;
+  return `<div class="meta luck ${cls}" tabindex="0" title="${t.length} bolas. Pela chance mostrada, o esperado era ${exp.toFixed(1).replace(".", ",")} capturas; saíram ${got}.">🎲 ${got}/${exp.toFixed(1).replace(".", ",")}</div>`;
 }
 
 function summary(r: RunRecord, title: string, past: RunRecord[] = [], chart = true): string {
   const captured = r.waves.flatMap((w) => w.captured);
-  return `<div class="card run-sum"><div class="row"><div class="big">${r.reachedWave}</div><div class="grow"><div class="name">${title}</div>${record(r, past)}`
+  return `<div class="frame run-sum"><div class="row"><div class="big">${r.reachedWave}</div><div class="grow"><div class="name">${title}</div>${record(r, past)}`
     + `<div class="meta">${esc(MODE_NAMES[r.modeId ?? -1] ?? "")}, ${captured.length} ${plural(captured.length, "captura", "capturas")}</div>`
     + luck(r)
     + (r.defeat ? `<div class="meta bad">Derrota para ${esc(r.defeat.enemy)}${r.defeat.move ? `, ${esc(r.defeat.move)}` : ""}</div>` : "")
