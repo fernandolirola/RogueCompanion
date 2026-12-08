@@ -2,12 +2,13 @@ import { blocksFirstKo } from "./ability-warn";
 import { BALL_MULTIPLIERS, catchChance } from "./catch";
 import { averagedStats, effectiveStat } from "./damage";
 import type { BattleSnap, MonSnap, MoveSnap } from "./types";
+import { TYPE_CHART } from "./type-chart";
 
 export type DmgFn = (attacker: MonSnap, target: MonSnap, move: MoveSnap) => number;
 export type EffFn = (def: MonSnap, type: number, atk: MonSnap) => number;
-export type CatchCtx = { balls: number[]; dexCount: number; charm?: number; daily?: boolean; fresh?: boolean };
+/** value: quanto vale capturar cada inimigo (uid), em "Poké Balls"; decide se vale gastar bola rara. */
+export type CatchCtx = { balls: number[]; dexCount: number; charm?: number; daily?: boolean; fresh?: boolean; value?: Record<number, number> };
 
-/** text: rótulo curto no cartão; tip: explicação completa na dica. */
 export type Plan = { moveName: string; kind: "boost" | "status" | "heal"; text: string; tip: string };
 
 /**
@@ -21,17 +22,12 @@ export type SwitchPlay = {
   turns: number; now: number; win: number; nowWin: number; takes: number; mineTakes: number; survives: number | null;
 };
 
-/** Resultado da corrida de nocaute para a jogada sugerida; a interface só desenha isto. */
 export type Verdict = {
-  /** Faixa de HP% que o golpe tira (rolagem 85-100%). */
   range: [number, number];
   /** always: nocauteia em qualquer rolagem; maybe: depende da rolagem. Sem acerto contado. null num chefe com escudo. */
   koNow: "always" | "maybe" | null;
-  /** Chance de acertar (precisão, estágios e habilidades). */
   hit: number;
-  /** Chance de nocautear no primeiro uso pela rolagem, sem contar erro. */
   koRoll: number;
-  /** Usos até o marco (nocaute ou próximo escudo): melhor e pior rolagem. */
   mine: [number, number] | null;
   /** Golpes que os inimigos precisam para derrubar você (melhor rolagem deles). */
   theirs: number | null;
@@ -44,14 +40,16 @@ export type Verdict = {
   allHits: number | null;
   /** Turnos que você perde antes de agir (sono, congelamento). */
   lost: number;
-  /** Seu Pokémon está paralisado: perde 1 turno em 4. */
   para: boolean;
 };
+
+/** Terastalizar agora: tipo, golpe e alvo com Tera, e a chance de vencer com e sem. */
+export type TeraPlay = { type: number; moveName: string; targetName: string; win: number; nowWin: number };
 
 export type MovePick =
   | { attackerUid: number; moveName: string; targetUid: number; targetName: string; effectiveness: number; damagePct: number; kos: boolean; actsFirst: boolean; variable: boolean;
       koChance: number; turns: number; hits?: number; drawback?: MoveSnap["drawback"]; verdict: Verdict;
-      ppLeft?: number; alt?: { moveName: string; targetName: string; damagePct: number }; plan?: Plan; switch?: SwitchPlay }
+      ppLeft?: number; alt?: { moveName: string; targetName: string; damagePct: number }; plan?: Plan; switch?: SwitchPlay; tera?: TeraPlay }
   | { attackerUid: number; none: true; plan?: Plan; switch?: SwitchPlay }
   | { attackerUid: number; catchStep: CatchStep };
 
@@ -64,7 +62,6 @@ export type CatchStep = {
   leave: [number, number] | null; koChance: number; tip: string; ballPct?: number | null; danger?: boolean;
   /** Bola sugerida (índice de BALL_NAMES) e a sequência do plano escolhido, curta (ex.: "↓ → ●"). */
   ball?: number | null; seq?: string;
-  /** Chance de capturar dentro do horizonte do plano. */
   planPct?: number;
   /** step "switch": quem entra para capturar. */
   switchTo?: { uid: number; name: string } | null;
@@ -74,7 +71,7 @@ export type CatchStep = {
 export type Risk = { uid: number; byType: { type: number; mult: number } | null; byMove: { name: string; mult: number; pct: number; type: number; estimated?: boolean } | null; total: number | null };
 
 /** Golpe mais perigoso de cada inimigo e quem do banco aguenta melhor esse golpe. */
-export type Threat = { foeUid: number; moveName: string; type: number; estimated: boolean; targetUid: number; pct: number; tank: { uid: number; name: string; pct: number } | null };
+export type Threat = { foeUid: number; moveName: string; type: number; estimated: boolean; targetUid: number; pct: number; chance?: number; tank: { uid: number; name: string; pct: number } | null };
 
 const MIN_ROLL = 0.85;
 const CRIT = 1 / 24;
@@ -128,21 +125,29 @@ function hitChance(me: MonSnap, target: MonSnap, m: MoveSnap): number {
   return Math.min(1, (m.accuracy / 100) * stageMult(st) * ab);
 }
 
-type KoOpts = { sturdy?: boolean; crit?: boolean; focus?: number };
+type KoOpts = { sturdy?: boolean; crit?: boolean | number; focus?: number };
+
+/** Chance de crítico (getCriticalHitResult): 1 em 24, 8, 2 ou sempre, pelo estágio do golpe, Scope Lens, Leek e Super Luck. */
+function critChance(m: MonSnap, mv: MoveSnap): number {
+  const items = (itemCount(m, "SCOPE_LENS") > 0 ? 1 : 0) + (itemCount(m, "LEEK") > 0 ? 2 : 0);
+  const stage = (mv.critStage ?? 0) + items + (m.abilityName === "Super Luck" ? 1 : 0);
+  return 1 / [24, 8, 2, 1][Math.min(3, stage)];
+}
 const koMemo = new Map<string, number[]>();
 
 /**
  * Chance de ter derrubado hp depois de k usos, cada um com dano máximo d e rolagem 85-100%.
- * crit: 1 em 24 usos sai ×1,5. sturdy: o primeiro uso nunca derruba (Sturdy, disfarce). focus: chance de Focus Band segurar com 1 HP.
+ * crit: chance de ×1,5 por uso. sturdy: o primeiro uso nunca derruba (Sturdy, disfarce). focus: chance de Focus Band segurar com 1 HP.
  */
 function koByUses(d: number, hp: number, o: KoOpts | boolean = {}): number[] {
   const opts: KoOpts = typeof o === "boolean" ? { sturdy: o } : o;
-  const key = `${Math.round(d)}|${hp}|${opts.sturdy ? 1 : 0}|${opts.crit ? 1 : 0}|${opts.focus ?? 0}`;
+  const cp = opts.crit === true ? CRIT : typeof opts.crit === "number" ? opts.crit : 0;
+  const key = `${Math.round(d)}|${hp}|${opts.sturdy ? 1 : 0}|${cp}|${opts.focus ?? 0}`;
   const hit = koMemo.get(key);
   if (hit) return hit;
   const outs: [number, number][] = [];
   for (const r of ROLLS) {
-    if (opts.crit) { outs.push([Math.floor(d * r), (1 - CRIT) / ROLLS.length]); outs.push([Math.floor(d * r * 1.5), CRIT / ROLLS.length]); }
+    if (cp > 0) { outs.push([Math.floor(d * r), (1 - cp) / ROLLS.length]); outs.push([Math.floor(d * r * 1.5), cp / ROLLS.length]); }
     else outs.push([Math.floor(d * r), 1 / ROLLS.length]);
   }
   let out: number[] = [];
@@ -176,7 +181,6 @@ function bulk(m: MonSnap, d: number, goal: number): { d: number; goal: number; f
 }
 const quickClaw = (m: MonSnap) => Math.min(0.5, 0.1 * itemCount(m, "QUICK_CLAW"));
 
-/** P(derrubado até o uso k) para k além do simulado: média de rolagem. */
 const koAt = (ko: number[], k: number, d: number, hp: number) =>
   k <= 0 ? 0 : k <= ko.length ? ko[k - 1] : d * 0.925 * k >= hp ? 1 : 0;
 
@@ -195,14 +199,12 @@ function downByTurn(ko: number[], d: number, hp: number, acc: number, drawback?:
   return out;
 }
 
-/** Usos até o marco pela melhor e pior rolagem, sem contar erros. */
 function usesRange(ko: number[], d: number, hp: number): [number, number] | null {
   if (d <= 0) return null;
   const first = ko.findIndex((p) => p > 0), sure = ko.findIndex((p) => p >= 0.999);
   return [first >= 0 ? first + 1 : Math.ceil(hp / d), sure >= 0 ? sure + 1 : Math.ceil(hp / (d * MIN_ROLL))];
 }
 
-/** Usos esperados até o marco, sem contar erros. */
 function expectedUses(ko: number[], d: number, hp: number): number {
   if (d <= 0) return Infinity;
   if (hp / (d * MIN_ROLL) > MAX_USES) return hp / (d * 0.925) + 0.5;
@@ -213,76 +215,162 @@ function expectedUses(ko: number[], d: number, hp: number): number {
 
 const paraMult = (m: MonSnap) => (m.statusEffect === 3 ? 0.75 : 1);
 
-/**
- * Turnos que o Pokémon ainda perde: sono pelo contador do jogo quando liberado (senão a média, 2), congelado ~2 (degela 1 em 5 por turno, ou ao levar fogo).
- * Early Bird acorda na metade do tempo.
- */
+/** Early Bird acorda na metade do tempo. */
+const SLEEP_LOST = 5 / 3;
+const FREEZE_LOST = 0.75 + 0.75 * 0.75;
+
 export function turnsLost(m: MonSnap): number {
   if (m.statusEffect === 4) {
     if (m.abilityName === "Comatose") return 0;
-    const n = m.sleepTurns ?? 2;
-    return m.abilityName === "Early Bird" ? Math.ceil(n / 2) : n;
+    // doSetStatus sorteia 2 (1/3) ou 3 (2/3) e o Pokémon acorda quando chega a 0: perde 1 ou 2 turnos.
+    const n = m.sleepTurns !== undefined ? Math.max(0, m.sleepTurns - 1) : SLEEP_LOST;
+    return m.abilityName === "Early Bird" ? n / 2 : n;
   }
-  return m.statusEffect === 5 ? 2 : 0;
+  // Congelado: 25% de descongelar a cada turno e no máximo 2 turnos presos (checkFreeze).
+  return m.statusEffect === 5 ? FREEZE_LOST : 0;
 }
 
-/** Ataque que chega em você: soma do pior golpe de cada inimigo (na dupla, os dois podem mirar em você). */
+/** Um jeito do turno do inimigo acontecer, com sua chance: dano em você, ordem e status que te faz perder turnos. */
+type Scen = { p: number; d: number; down: number[]; acc: number; prio: number; estimated: boolean; sleep: number; cp: number };
+
 /**
- * Ataque que chega em você. Cada inimigo usa o golpe que a IA do jogo prefere (o de maior dano) no alvo onde ele rende mais;
- * na dupla, só conta quem deve mirar em você (ou golpe em área). Inclui crítico, Focus Band, Sturdy e o dano de fim de turno em você.
+ * Ataque que chega em você, como mistura dos golpes que a IA do jogo pode escolher (foeOptions).
+ * d, down, prio e theirs resumem a mistura; scen guarda cada caso para a corrida.
  */
-type Incoming = { d: number; hp: number; acc: number; lost: number; sturdy: boolean; focus: number; down: number[]; theirs: number | null; estimated: boolean; foeFirst: boolean; prio: number; quick: number };
+type Incoming = { d: number; hp: number; acc: number; lost: number; sturdy: boolean; focus: number; down: number[]; theirs: number | null; estimated: boolean; foeFirst: boolean; prio: number; quick: number; scen: Scen[] };
 
-/** Golpe e alvo prováveis de um inimigo: o golpe de maior dano, no seu Pokémon em que ele tira mais % de HP. */
-export function predictFoe(foe: MonSnap, b: BattleSnap, dmg: DmgFn): { move: MoveSnap; targetUid: number; pct: number } | null {
-  let best: { move: MoveSnap; targetUid: number; pct: number } | null = null;
-  for (const m of foeMoves(foe)) for (const p of b.player) {
-    const v = (dmg(foe, p, m) * (m.hits ?? 1)) / maxHpOf(p) * 100;
-    if (!best || v > best.pct) best = { move: m, targetUid: p.uid, pct: Math.min(100, Math.round(v)) };
+export type FoeOption = { move: MoveSnap; targetUid: number | null; p: number };
+
+const typeEff = (type: number, def: number[]) => def.reduce((a, t) => a * (TYPE_CHART[type]?.[t] ?? 1), 1);
+
+/**
+ * Escolha do inimigo como o jogo faz (EnemyPokemon.getNextMove, docs/enemy-ai.md):
+ * golpe que nocauteia alguém vence sempre; senão nota = (±2 por super efetivo × peso do atributo + poder/5) × efetividade × STAB.
+ * Selvagem comum pega o melhor em 5/8 e desce um a cada 3/8; chefe e treinador descem só quando a nota seguinte é parecida.
+ * Alvo: proporcional à nota de cada alvo, cortando quem tem menos da metade do melhor.
+ */
+export function foeOptions(foe: MonSnap, b: BattleSnap, dmg: DmgFn): FoeOption[] {
+  const players = b.player;
+  if (!players.length) return [];
+  const guesses = foe.movesComplete === false || !foe.moves.some(damaging) ? foeMoves(foe).filter((m) => m.id === -1) : [];
+  let pool = [...foe.moves.filter((m) => m.ppLeft !== 0), ...guesses];
+  if (!pool.length) return [];
+  const ko = pool.filter((m) => m.category !== 2 && players.some((p) => dmg(foe, p, m) * (m.hits ?? 1) >= currentHpOf(p)));
+  if (ko.length) pool = ko;
+  const atk = effectiveStat(foe, 1), spa = effectiveStat(foe, 3);
+  const attackScore = (m: MoveSnap, p: MonSnap) => {
+    const e = dmg(foe, p, m) > 0 ? typeEff(m.type, p.types) : 0;
+    const ratio = m.category === 0 ? spa / atk : atk / spa;
+    const statMult = ratio <= 0.75 ? 2 : ratio <= 0.875 ? 1.5 : 1;
+    return { base: (e >= 2 ? 2 : -2) * statMult + Math.floor((m.power > 0 ? m.power : 60) / 5), e };
+  };
+  const ts = (m: MoveSnap, p: MonSnap) => {
+    if (m.category === 2) return m.ai?.[p.uid] ?? -20;
+    const { base, e } = attackScore(m, p);
+    const v = base * e * (foe.types.includes(m.type) ? 1.5 : 1);
+    return v === 0 ? -20 : v;
+  };
+  const scored = pool.map((m) => ({ m, s: Math.max(...players.map((p) => ts(m, p))) })).sort((x, y) => y.s - x.s);
+  const smart = !!foe.boss || !!b.trainerLeft;
+  const probs: number[] = [];
+  let left = 1;
+  for (let i = 0; i < scored.length; i++) {
+    if (i === scored.length - 1) { probs.push(left); break; }
+    const r = scored[i + 1].s / scored[i].s;
+    const adv = smart ? (r >= 0 ? Math.min(1, Math.round(r * 50) / 100) : 0) : 3 / 8;
+    probs.push(left * (1 - adv));
+    left *= adv;
   }
-  return best;
+  const out: FoeOption[] = [];
+  scored.forEach(({ m }, i) => {
+    if (probs[i] < 0.01) return;
+    if (m.spread || players.length === 1 || (m.category === 2 && m.ai === undefined)) {
+      out.push({ move: m, targetUid: m.spread || m.category === 2 ? null : players[0].uid, p: probs[i] });
+      return;
+    }
+    let w = players.map((p) => ({ uid: p.uid, w: m.category === 2 ? (m.ai?.[p.uid] ?? 0) : attackScore(m, p).base }));
+    const low = Math.min(...w.map((x) => x.w));
+    if (low < 1) w = w.map((x) => ({ ...x, w: x.w + Math.abs(low - 1) }));
+    const top = Math.max(...w.map((x) => x.w));
+    w = w.filter((x) => x.w >= top / 2);
+    const sum = w.reduce((a, x) => a + x.w, 0);
+    for (const x of w) out.push({ move: m, targetUid: x.uid, p: probs[i] * (x.w / sum) });
+  });
+  return out;
 }
 
-function incoming(me: MonSnap, b: BattleSnap, dmg: DmgFn, hpOverride?: number): Incoming {
+
+/** Golpe e alvo mais prováveis de um inimigo, com o dano no alvo (em % do HP) e a chance dessa escolha. */
+export function predictFoe(foe: MonSnap, b: BattleSnap, dmg: DmgFn): { move: MoveSnap; targetUid: number; pct: number; p: number } | null {
+  const opts = foeOptions(foe, b, dmg).filter((o) => o.move.category !== 2);
+  if (!opts.length) return null;
+  const best = opts.reduce((a, o) => (o.p > a.p ? o : a));
+  const t = b.player.find((p) => p.uid === best.targetUid) ?? b.player.reduce((a, p) => (dmg(foe, p, best.move) / maxHpOf(p) > dmg(foe, a, best.move) / maxHpOf(a) ? p : a));
+  return { move: best.move, targetUid: t.uid, pct: Math.min(100, Math.round((dmg(foe, t, best.move) * (best.move.hits ?? 1)) / maxHpOf(t) * 100)), p: best.p };
+}
+
+function downFor(me: MonSnap, d: number, hp: number, acc: number, lost: number, sturdy: boolean, cp = CRIT): { down: number[]; range: [number, number] | null; focus: number } {
+  if (d <= 0) return { down: Array(HORIZON).fill(0), range: null, focus: 0 };
+  const bk = bulk(me, d, hp);
+  const ko = koByUses(bk.d, Math.round(bk.goal), { sturdy, crit: cp, focus: bk.focus });
+  return { down: downByTurn(ko, bk.d, bk.goal, acc, undefined, lost), range: usesRange(ko, bk.d, bk.goal), focus: bk.focus };
+}
+
+function incoming(me: MonSnap, b: BattleSnap, dmg: DmgFn, hpOverride?: number, slot?: MonSnap): Incoming {
   const hp = Math.max(1, Math.round(hpOverride ?? currentHpOf(me)));
   const onField = b.player.some((p) => p.uid === me.uid);
-  let d = 0, estimated = false, acc = 1, lost = Infinity, foeFirst = false, prio = -9, quick = 0;
+  const at = Math.max(0, slot ? b.player.findIndex((p) => p.uid === slot.uid) : 0);
+  const view: BattleSnap = onField ? b : { ...b, player: b.player.map((p, i) => (i === at ? me : p)) };
+  const chip = residualFraction(me, b) * maxHpOf(me);
+  const sturdy = hpOverride === undefined && blocksFirstKo(me);
+  let lost = Infinity, foeFirst = false, quick = 0;
+  type Case = Omit<Scen, "down">;
+  let combos: Case[] = [{ p: 1, d: 0, acc: 1, prio: -9, estimated: false, sleep: 0, cp: 0 }];
   for (const foe of b.enemy) {
-    // Na dupla, o inimigo que deve mirar no parceiro não conta, a não ser com golpe em área.
-    const pred = onField && b.player.length > 1 ? predictFoe(foe, b, dmg) : null;
-    let best: { d: number; m: MoveSnap } | null = null;
-    for (const m of foeMoves(foe)) {
-      if (pred && pred.targetUid !== me.uid && !m.spread) continue;
-      const v = dmg(foe, me, m) * (m.hits ?? 1);
-      if (!best || v > best.d) best = { d: v, m };
-    }
-    if (!best || best.d <= 0) continue;
-    d += best.d;
-    if (best.m.id === -1) estimated = true;
-    acc = Math.min(acc, hitChance(foe, me, best.m) * paraMult(foe));
+    const opts = foeOptions(foe, view, dmg);
+    if (!opts.length) continue;
     lost = Math.min(lost, turnsLost(foe));
-    prio = Math.max(prio, best.m.priority);
     quick = Math.max(quick, quickClaw(foe));
     if (faster(foe, me, b)) foeFirst = true;
+    const cases = new Map<string, Case>();
+    for (const o of opts) {
+      const mine = o.targetUid === me.uid || (o.targetUid === null && !!o.move.spread) || (o.targetUid === null && view.player.length === 1);
+      const d = mine && o.move.category !== 2 ? dmg(foe, me, o.move) * (o.move.hits ?? 1) : 0;
+      const acc = hitChance(foe, me, o.move) * paraMult(foe);
+      const sleep = mine && o.move.category === 2 && !me.statusEffect && (o.move.inflict === 4 || o.move.inflict === 5) && statusLands(me, o.move, b) ? acc : 0;
+      const cp = d > 0 ? critChance(foe, o.move) : 0;
+      const key = `${Math.round(d)}|${o.move.priority}|${sleep > 0}|${cp}`;
+      const c = cases.get(key);
+      if (c) c.p += o.p;
+      else cases.set(key, { p: o.p, d, acc: d > 0 ? acc : 1, prio: d > 0 ? o.move.priority : -9, estimated: o.move.id === -1 && d > 0, sleep, cp });
+    }
+    const next: typeof combos = [];
+    for (const a of combos) for (const c of cases.values()) {
+      next.push({ p: a.p * c.p, d: a.d + c.d, acc: Math.min(a.acc, c.acc), prio: Math.max(a.prio, c.prio), estimated: a.estimated || c.estimated, sleep: Math.max(a.sleep, c.sleep), cp: Math.max(a.cp, c.cp) });
+    }
+    combos = next.filter((x) => x.p >= 0.02);
+    const tot = combos.reduce((a, x) => a + x.p, 0);
+    combos = combos.map((x) => ({ ...x, p: x.p / tot }));
   }
-  const none = { hp, acc: 1, lost: 0, sturdy: false, focus: 0, theirs: null, estimated, foeFirst, prio: 0, quick: 0 };
-  if (d <= 0) return { ...none, d: 0, down: Array(HORIZON).fill(0) };
-  // Veneno, queimadura, areia e granizo também tiram de você a cada turno.
-  d += residualFraction(me, b) * maxHpOf(me);
-  const sturdy = hpOverride === undefined && blocksFirstKo(me);
-  const bk = bulk(me, d, hp);
-  const ko = koByUses(bk.d, Math.round(bk.goal), { sturdy, crit: true, focus: bk.focus });
-  const range = usesRange(ko, bk.d, bk.goal);
   const L = Number.isFinite(lost) ? lost : 0;
-  return { d, hp, acc, lost: L, sturdy, focus: bk.focus, down: downByTurn(ko, bk.d, bk.goal, acc, undefined, L), theirs: range ? range[0] : null, estimated, foeFirst, prio, quick };
+  const scen: Scen[] = combos.map((c) => {
+    const d = c.d > 0 ? c.d + chip : 0;
+    return { ...c, d, prio: c.prio === -9 ? 0 : c.prio, down: downFor(me, d, hp, c.acc, L, sturdy, c.cp || CRIT).down };
+  });
+  const d = scen.reduce((a, x) => a + x.p * x.d, 0);
+  const down = Array.from({ length: HORIZON }, (_, i) => scen.reduce((a, x) => a + x.p * x.down[i], 0));
+  const main = scen.filter((x) => x.d > 0).sort((x, y) => y.p - x.p)[0];
+  const r = main ? downFor(me, main.d, hp, main.acc, L, sturdy, main.cp || CRIT) : null;
+  return {
+    d, hp, acc: main?.acc ?? 1, lost: L, sturdy, focus: r?.focus ?? 0, down, theirs: r?.range ? r.range[0] : null,
+    estimated: scen.some((x) => x.estimated && x.p >= 0.2), foeFirst, prio: main?.prio ?? 0, quick, scen,
+  };
 }
 
-/** Curva de queda sua com dano extra por turno (recuo do seu golpe). */
-function incomingWith(inc: Incoming, me: MonSnap, extra: number): number[] {
+function incomingWith(inc: Incoming, me: MonSnap, extra: number, s?: Scen): number[] {
+  if (s) return extra <= 0 || s.d <= 0 ? s.down : downFor(me, s.d + extra, inc.hp, s.acc, inc.lost, inc.sturdy, s.cp || CRIT).down;
   if (extra <= 0 || inc.d <= 0) return inc.down;
-  const bk = bulk(me, inc.d + extra, inc.hp);
-  const ko = koByUses(bk.d, Math.round(bk.goal), { sturdy: inc.sturdy, crit: true, focus: inc.focus });
-  return downByTurn(ko, bk.d, bk.goal, inc.acc, undefined, inc.lost);
+  return downFor(me, inc.d + extra, inc.hp, inc.acc, inc.lost, inc.sturdy).down;
 }
 
 /** Chance de você derrubar antes de cair: soma, por turno, de terminar agora vezes ele ainda não ter terminado. */
@@ -304,27 +392,76 @@ type Opt = {
   win: number; first: boolean; range: [number, number] | null; acc: number;
 };
 
+/** Um acerto num chefe com escudo (calculateBossSegmentDamage): para no escudo; a sobra atravessa mais escudos só se passar de 1, 2, 4... segmentos. */
+function shieldHit(dmg: number, hp: number, seg: number, idx: number): [number, number] {
+  if (idx <= 0) return [Math.max(0, hp - dmg), 0];
+  const left = dmg - (hp - Math.round(seg * idx));
+  if (left < 0) return [hp - dmg, idx];
+  if (left === 0) return [hp - dmg, idx - 1];
+  const by = Math.min(Math.max(Math.floor(Math.log2(left / seg)), 0), idx);
+  const hit = Math.max(1, Math.floor(hp - seg * idx + seg * by));
+  return [Math.max(0, hp - hit), idx - 1 - by];
+}
+
+/** Chance de derrubar um chefe com escudo até cada uso, passando pelos escudos acerto a acerto (rolagem 85-100% e crítico). */
+function koShield(t: MonSnap, perHit: number, hits: number, cp = CRIT): number[] {
+  const seg = maxHpOf(t) / t.boss!.segments;
+  const n = Math.max(1, Math.round(hits));
+  const outs: [number, number][] = [];
+  for (const r of ROLLS) { outs.push([Math.floor(perHit * r), (1 - cp) / ROLLS.length]); outs.push([Math.floor(perHit * r * 1.5), cp / ROLLS.length]); }
+  let dist = new Map<string, number>([[`${Math.round(currentHpOf(t))}|${t.boss!.index}`, 1]]);
+  const out: number[] = [];
+  for (let k = 0; k < MAX_USES; k++) {
+    const next = new Map<string, number>();
+    for (const [key, p] of dist) {
+      const [hp0, i0] = key.split("|").map(Number);
+      if (hp0 <= 0) { next.set(key, (next.get(key) ?? 0) + p); continue; }
+      for (const [v, w] of outs) {
+        let hp = hp0, idx = i0;
+        for (let h = 0; h < n && hp > 0; h++) [hp, idx] = shieldHit(v, hp, seg, idx);
+        const nk = `${hp}|${idx}`;
+        next.set(nk, (next.get(nk) ?? 0) + p * w);
+      }
+    }
+    dist = next;
+    let dead = 0;
+    for (const [key, p] of dist) if (key.startsWith("0|")) dead += p;
+    out.push(dead);
+  }
+  return out;
+}
+
+/**
+ * Quanto o dano do chefe sobe, em média na luta, pelos escudos quebrados (handleBossSegmentCleared):
+ * +1 num atributo sorteado pelo peso do valor, +2 no último escudo com 3+ segmentos e no penúltimo com 5+. Chefe de treinador não ganha.
+ */
+function shieldBoost(t: MonSnap, b: BattleSnap): number {
+  if (!shielded(t) || b.trainerLeft) return 0;
+  const st = [1, 2, 3, 4, 5].map((i) => effectiveStat(t, i));
+  const pAtk = Math.max(st[0], st[2]) / st.reduce((a, x) => a + x, 0);
+  let stages = 0;
+  for (let k = t.boss!.index - 1; k >= 0; k--) stages += k === 0 && t.boss!.segments >= 3 ? 2 : k === 1 && t.boss!.segments >= 5 ? 2 : 1;
+  return ((2 + Math.min(6, stages * pAtk)) / 2 - 1) / 2;
+}
+
 /**
  * Turnos esperados para derrubar, já com erros e com o custo de cada efeito colateral, e a chance de vencer a corrida.
- * Chefe com escudo: cada acerto quebra no máximo um escudo, então golpe de vários acertos pode quebrar mais de um por uso.
+ * Chefe com escudo: a conta segue acerto a acerto (koShield).
  */
 function evaluate(me: MonSnap, target: MonSnap, move: MoveSnap, b: BattleSnap, dmg: DmgFn, inc: Incoming, scale = 1): Opt | null {
   const perHit = dmg(me, target, move) * scale;
   if (perHit <= 0) return null;
   const hits = move.hits ?? 1;
   const d = perHit * hits;
-  // Seu status: paralisia perde 1 turno em 4; sono e congelamento perdem os próximos turnos.
   const acc = hitChance(me, target, move) * paraMult(me);
   const lost = turnsLost(me);
   const goal = Math.max(1, Math.round(hpGoal(target)));
   const sturdy = !shielded(target) && blocksFirstKo(target);
-  // Marco do cartão (nocaute ou próximo escudo) e conta da luta inteira (passando por todos os escudos).
-  const ko = koByUses(d, goal, { sturdy, crit: true });
-  const seg = shielded(target) ? maxHpOf(target) / target.boss!.segments : Infinity;
-  const fullD = shielded(target) ? hits * Math.min(perHit, seg) : d;
-  const bk = bulk(target, fullD, Math.max(1, Math.round(currentHpOf(target))));
-  const koFull = shielded(target) || bk.d !== fullD || bk.goal !== currentHpOf(target) || bk.focus
-    ? koByUses(bk.d, Math.round(bk.goal), { sturdy, crit: true, focus: bk.focus }) : ko;
+  const cp = critChance(me, move);
+  const ko = koByUses(d, goal, { sturdy, crit: cp });
+  const bk = shielded(target) ? { d, goal: currentHpOf(target), focus: 0 } : bulk(target, d, Math.max(1, Math.round(currentHpOf(target))));
+  const koFull = shielded(target) ? koShield(target, perHit, hits, cp)
+    : bk.d !== d || bk.goal !== currentHpOf(target) || bk.focus ? koByUses(bk.d, Math.round(bk.goal), { sturdy, crit: cp, focus: bk.focus }) : ko;
   const fullGoal = shielded(target) ? Math.round(bk.goal) : goal;
   const uses = expectedUses(koFull, bk.d, fullGoal);
   let turns = uses / acc + lost;
@@ -346,13 +483,21 @@ function evaluate(me: MonSnap, target: MonSnap, move: MoveSnap, b: BattleSnap, d
   }
   // Ordem: prioridade decide; com a mesma, a velocidade. Quick Claw de um lado vira a ordem às vezes.
   const speedFirst = faster(me, target, b);
-  const first = move.priority !== inc.prio && inc.d > 0 ? move.priority > inc.prio : move.priority !== 0 ? move.priority > 0 : speedFirst;
+  const order = (prio: number, d: number) => (move.priority !== prio && d > 0 ? move.priority > prio : move.priority !== 0 ? move.priority > 0 : speedFirst);
+  const first = order(inc.prio, inc.d);
   const mine = downByTurn(koFull, bk.d, fullGoal, acc, move.drawback, lost);
-  // Recuo: cerca de 1/3 do dano causado volta para você a cada uso.
-  const theirDown = move.drawback === "recoil" ? incomingWith(inc, me, Math.min(d, currentHpOf(target)) / 3) : inc.down;
-  const race = (f: boolean) => (inc.d > 0 ? raceWin(mine, theirDown, f) : mine[HORIZON - 1] > 0 ? 1 : 0.5);
-  const flip = first ? inc.quick : quickClaw(me);
-  const win = (1 - flip) * race(first) + flip * race(!first);
+  // Recuo, mais o atributo que o chefe selvagem ganha a cada escudo quebrado.
+  const recoil = (move.drawback === "recoil" ? Math.min(d, currentHpOf(target)) / 3 : 0) + (inc.d > 0 ? inc.d * shieldBoost(target, b) : 0);
+  const raceIn = (s: Scen) => {
+    const f = order(s.prio, s.d);
+    // Golpe de sono ou congelamento do inimigo: você perde os próximos turnos.
+    const my = s.sleep > 0 ? downByTurn(koFull, bk.d, fullGoal, acc, move.drawback, lost + SLEEP_LOST * s.sleep) : mine;
+    const their = incomingWith(inc, me, recoil, s);
+    const race = (x: boolean) => (s.d > 0 ? raceWin(my, their, x) : my[HORIZON - 1] > 0 ? 1 : 0.5);
+    const flip = f ? inc.quick : quickClaw(me);
+    return (1 - flip) * race(f) + flip * race(!f);
+  };
+  const win = inc.scen.length ? inc.scen.reduce((a, s) => a + s.p * raceIn(s), 0) : (mine[HORIZON - 1] > 0 ? 1 : 0.5);
   return { me, move, target, d, ko1, ko1raw: ko[0], turns, expected: (d * acc) / maxHpOf(target), win, first, range: usesRange(ko, d, goal), acc };
 }
 
@@ -366,7 +511,6 @@ export function speedOf(m: MonSnap, b?: BattleSnap): number {
   return Math.floor(s);
 }
 
-/** a age antes de b (sem prioridade); no Trick Room o mais lento vai primeiro. */
 export const faster = (a: MonSnap, c: MonSnap, b: BattleSnap) => (b.trickRoom ? speedOf(a, b) < speedOf(c, b) : speedOf(a, b) > speedOf(c, b));
 
 /** Vence a corrida primeiro; com chances parecidas, menos turnos, depois nocaute no primeiro uso e prioridade. */
@@ -376,12 +520,19 @@ const better = (x: Opt, y: Opt) => {
   return dw || dt || y.ko1 - x.ko1 || y.move.priority - x.move.priority || y.d - x.d;
 };
 
-function bestFor(me: MonSnap, b: BattleSnap, dmg: DmgFn, inc: Incoming, skip: Set<number> = new Set()): { opts: Opt[]; best: Opt | null } {
+/** Golpe que pode derrubar um inimigo a capturar (no alvo ou de espalhamento), contando crítico. */
+function killsSpare(o: Opt, b: BattleSnap, dmg: DmgFn, spare: Set<number>): boolean {
+  if (spare.has(o.target.uid) && o.ko1raw > 0) return true;
+  if (!o.move.spread) return false;
+  return b.enemy.some((f) => f.uid !== o.target.uid && spare.has(f.uid) && dmg(o.me, f, o.move) * (o.move.hits ?? 1) * 1.5 >= currentHpOf(f));
+}
+
+function bestFor(me: MonSnap, b: BattleSnap, dmg: DmgFn, inc: Incoming, skip: Set<number> = new Set(), spare: Set<number> = new Set()): { opts: Opt[]; best: Opt | null } {
   const opts: Opt[] = [];
   for (const move of me.moves.filter((m) => damaging(m) && m.ppLeft !== 0)) {
     for (const target of b.enemy) {
       const o = evaluate(me, target, move, b, dmg, inc);
-      if (o) opts.push(o);
+      if (o && !killsSpare(o, b, dmg, spare)) opts.push(o);
     }
   }
   const pool = opts.filter((o) => !skip.has(o.target.uid));
@@ -425,7 +576,7 @@ function statusValue(e: number, me: MonSnap, target: MonSnap, b: BattleSnap, bes
   const longFight = !best || best.turns >= 3;
   const physFoe = (target.baseStats[1] ?? 0) >= (target.baseStats[3] ?? 0) * 1.1;
   switch (e) {
-    case 4: return 3;
+    case 4: return 2;
     case 3: return faster(target, me, b) ? 2.5 : 1;
     case 6: return physFoe ? 2.2 : longFight ? 1 : 0.4;
     case 2: return longFight ? 2 : 0.6;
@@ -478,29 +629,37 @@ function planFor(me: MonSnap, best: Opt | null, b: BattleSnap, dmg: DmgFn, eff: 
   return undefined;
 }
 
-/** Pior golpe de algum inimigo contra mon, em HP. */
-function worstHit(mon: MonSnap, b: BattleSnap, dmg: DmgFn): number {
+/** O inimigo escolhe o golpe contra quem está em campo e quem entra leva esse golpe: dano provável (casos com 15%+) na entrada. */
+function entryHit(bm: MonSnap, me: MonSnap, b: BattleSnap, dmg: DmgFn): number {
   let w = 0;
-  for (const foe of b.enemy) for (const m of foeMoves(foe)) w = Math.max(w, dmg(foe, mon, m) * (m.hits ?? 1));
+  for (const foe of b.enemy) {
+    let top = 0;
+    for (const o of foeOptions(foe, b, dmg)) {
+      const aimed = o.targetUid === me.uid || !!o.move.spread || (o.targetUid === null && b.player.length === 1);
+      if (aimed && o.p >= 0.15 && o.move.category !== 2) top = Math.max(top, dmg(foe, bm, o.move) * (o.move.hits ?? 1));
+    }
+    w += top;
+  }
   return w;
 }
 
 /** Um motor de troca: vence a corrida, segura o golpe quando o ativo cai, ou só termina mais rápido. */
-function switchFor(me: MonSnap, best: Opt | null, inc: Incoming, b: BattleSnap, dmg: DmgFn, used: Set<number>): SwitchPlay | undefined {
+function switchFor(me: MonSnap, best: Opt | null, inc: Incoming, b: BattleSnap, dmg: DmgFn, used: Set<number>, spare: Set<number> = new Set()): SwitchPlay | undefined {
   const nowWin = best?.win ?? 0;
   const losing = nowWin < 0.35;
   if (!losing && (!best || best.turns < 2.5)) return undefined;
   const fallsNow = inc.down[0] >= 0.5;
-  const mineTakes = pct(inc.d, me);
+  // Mesma medida dos dois lados: o golpe que o inimigo escolheu para este lugar.
+  const mineTakes = pct(entryHit(me, me, b, dmg), me);
   let pick: (SwitchPlay & { score: number }) | undefined;
   for (const bm of b.bench) {
     if (used.has(bm.uid) || bm.hpFraction <= 0) continue;
-    const entry = worstHit(bm, b, dmg);
+    const entry = entryHit(bm, me, b, dmg);
     const after = currentHpOf(bm) - entry;
     if (after <= 0) continue;
-    const solo = { ...b, player: [bm] };
-    const bInc = incoming(bm, b, dmg, after);
-    const r = bestFor(bm, solo, dmg, bInc).best;
+    const view = { ...b, player: b.player.map((p) => (p.uid === me.uid ? bm : p)) };
+    const bInc = incoming(bm, b, dmg, after, me);
+    const r = bestFor(bm, view, dmg, bInc, undefined, spare).best;
     const takes = pct(entry, bm);
     const survives = entry > 0 ? Math.max(0, Math.floor((after - 1) / entry)) : null;
     if (losing && r && r.win >= 0.65 && r.win - nowWin >= 0.3) {
@@ -525,7 +684,6 @@ const LOW_HP = 0.25;
 /** Bola agora quando a melhor bola que você tem já chega a isto. */
 const BALL_GOOD = 0.6;
 
-/** Dano de fim de turno no alvo, em fração do HP máximo: veneno, queimadura, areia e granizo. */
 export function residualFraction(m: MonSnap, b: BattleSnap): number {
   if (m.abilityName === "Magic Guard") return 0;
   let r = 0;
@@ -537,14 +695,19 @@ export function residualFraction(m: MonSnap, b: BattleSnap): number {
   return r;
 }
 
-/** Bola que você deve jogar: a mais barata que já chega a 70%, senão a de maior chance (a Master só quando nenhuma outra chega a 70%). */
-function pickBall(foe: MonSnap, c: CatchCtx | undefined): { i: number; p: number } | null {
+/** Quão difícil é ganhar cada bola: peso inverso da faixa de recompensa (Poké comum ... Master na faixa mais rara). */
+const BALL_RARITY = [1, 2, 5, 15, 60];
+const BALL_VALUE_DEFAULT = 10;
+
+const ballCost = (i: number, c: CatchCtx) => BALL_RARITY[i] * (c.balls[i] <= 2 ? 1.5 : c.balls[i] >= 10 ? 0.6 : 1);
+const ballValue = (foe: MonSnap, c: CatchCtx) => c.value?.[foe.uid] ?? BALL_VALUE_DEFAULT;
+
+export function pickBall(foe: MonSnap, c: CatchCtx | undefined): { i: number; p: number } | null {
   if (!c) return null;
-  const owned = BALL_MULTIPLIERS.map((mult, i) => ({ i, p: catchChance(foe, mult, c.dexCount, c.charm, c.daily, c.fresh) })).filter((x) => c.balls[x.i] > 0);
-  const cheap = owned.find((x) => x.p >= 0.7);
-  if (cheap) return cheap;
-  if (c.balls[4] > 0) return { i: 4, p: 1 };
-  return owned.reduce<{ i: number; p: number } | null>((a, x) => (!a || x.p > a.p ? x : a), null);
+  const v = ballValue(foe, c);
+  const owned = [...BALL_MULTIPLIERS, 0].map((mult, i) => ({ i, p: i === 4 ? 1 : catchChance(foe, mult, c.dexCount, c.charm, c.daily, c.fresh) })).filter((x) => c.balls[x.i] > 0);
+  const score = (x: { i: number; p: number }) => x.p * v - ballCost(x.i, c) - (1 - x.p) * v * 0.15;
+  return owned.reduce<{ i: number; p: number } | null>((a, x) => (!a || score(x) > score(a) ? x : a), null);
 }
 
 function bestBall(foe: MonSnap, c: CatchCtx | undefined): number | null {
@@ -582,8 +745,9 @@ function catchPlan(me: MonSnap, foe: MonSnap, b: BattleSnap, dmg: DmgFn, eff: Ef
       const d1 = Math.min(d, cur - 1); if (!safe || d1 > safe.d) safe = { m, d: d1 }; continue;
     }
     const hp = Math.max(1, Math.round(room));
-    // Crítico (1 em 24, dano ×1,5) também nocauteia; só é seguro o golpe que nem crítico derruba.
-    const ko = room <= 1 ? 1 : (1 - CRIT) * (d < room - 1 ? 0 : koByUses(d, hp)[0]) + CRIT * koByUses(d * 1.5, hp)[0];
+    // Só é seguro o golpe que nem crítico derruba.
+    const cp = critChance(me, m);
+    const ko = room <= 1 ? 1 : (1 - cp) * (d < room - 1 ? 0 : koByUses(d, hp)[0]) + cp * koByUses(d * 1.5, hp)[0];
     if (ko === 0) { if (!safe || d > safe.d) safe = { m, d }; continue; }
     if (!risky || ko < risky.ko) risky = { m, d, ko };
   }
@@ -596,10 +760,8 @@ function catchPlan(me: MonSnap, foe: MonSnap, b: BattleSnap, dmg: DmgFn, eff: Ef
   return ball("Qualquer golpe pode nocautear: jogue a bola já");
 }
 
-/** Ordem de preferência dos passos de captura, para escolher quem age na dupla. */
 const CATCH_RANK = (s: CatchStep) => (s.step === "ball" ? 4 : s.step === "weaken" && s.koChance === 0 ? 3 : s.step === "status" ? 2 : s.step === "weaken" ? 1 : 0);
 
-/** Horizonte do planejador de captura, em turnos. */
 export const CATCH_TURNS = 4;
 const CATCH_H = CATCH_TURNS;
 type CState = { hp: number; status: number };
@@ -622,7 +784,8 @@ function catchActions(me: MonSnap, foe: MonSnap, st: CState, b: BattleSnap, dmg:
     if (FALSE_SWIPE.has(m.id) && chip < 1) { ko = 0; lo = Math.min(d * MIN_ROLL, st.hp - 1); }
     else {
       const hp = Math.max(1, Math.round(room));
-      ko = room <= 1 ? 1 : (1 - CRIT) * (d < room - 1 ? 0 : koByUses(d, hp)[0]) + CRIT * koByUses(d * 1.5, hp)[0];
+      const cp = critChance(me, m);
+      ko = room <= 1 ? 1 : (1 - cp) * (d < room - 1 ? 0 : koByUses(d, hp)[0]) + cp * koByUses(d * 1.5, hp)[0];
       lo = d * MIN_ROLL;
     }
     if (ko > 0.05) continue;
@@ -664,7 +827,7 @@ function planCatchFor(me: MonSnap, foe: MonSnap, b: BattleSnap, dmg: DmgFn, eff:
     if (!ball) return;
     // Bola sai mesmo dormindo; golpes de preparo esperam o Pokémon acordar.
     const k = startTurns + pre.length + (pre.length ? turnsLost(me) : 0);
-    const n = Math.min(CATCH_H - k, totalBalls);
+    const n = Math.min(CATCH_H - k, ctx.balls[ball.i]);
     if (n <= 0) return;
     let ok = 1 - entryKo;
     for (const a of pre) ok *= (1 - a.ko);
@@ -678,7 +841,8 @@ function planCatchFor(me: MonSnap, foe: MonSnap, b: BattleSnap, dmg: DmgFn, eff:
     const turns = k + balls;
     const faint = inc.down[Math.min(HORIZON, Math.max(1, Math.ceil(turns))) - 1] ?? 0;
     // Cada turno custa um pouco mesmo sem dano (o alvo pode subir atributo, curar ou fugir).
-    const score = p - 0.03 * balls - turns * (0.02 + 0.3 * incPct / 100) - 0.5 * faint;
+    // Bola rara custa mais em relação ao valor do alvo.
+    const score = p - balls * ballCost(ball.i, ctx) / ballValue(foe, ctx) * 0.3 - turns * (0.02 + 0.3 * incPct / 100) - 0.5 * faint;
     if (!best || score > best.score) {
       const seq = [...pre.map((a) => (a.kind === "weaken" ? "↓" : "Zz")), "●"].join(" → ");
       best = { score, p, first: pre[0] ?? null, seq, ball: chanceAt(end), turns, balls };
@@ -707,10 +871,10 @@ function catchPlanner(b: BattleSnap, foe: MonSnap, dmg: DmgFn, eff: EffFn, ctx: 
   if (!pick) return null;
   // Troca: o turno da troca conta, e quem entra leva o golpe de entrada.
   for (const bm of b.bench) {
-    const entry = worstHit(bm, b, dmg);
+    const entry = entryHit(bm, pick.actor, b, dmg);
     const after = currentHpOf(bm) - entry;
     if (after <= 0) continue;
-    const plan = planCatchFor(bm, foe, { ...b, player: [bm] }, dmg, eff, ctx, incoming(bm, b, dmg, after), 1);
+    const plan = planCatchFor(bm, foe, { ...b, player: b.player.map((p) => (p.uid === pick!.actor.uid ? bm : p)) }, dmg, eff, ctx, incoming(bm, b, dmg, after, pick.actor), 1);
     if (plan && plan.first && plan.score > pick.plan.score + 0.05) pick = { actor: pick.actor, plan, switchTo: bm };
   }
   const { plan, switchTo, actor } = pick;
@@ -751,29 +915,120 @@ export function recommend(b: BattleSnap, dmg: DmgFn, eff: EffFn, catchUids: Set<
       catchStep: me === lead.me ? s : { ...s, step: "hold", moveName: null, leave: null, koChance: 0, tip: "Na captura, só um ataca; este espera ou usa golpe sem dano" },
     }));
   }
+  // Dupla com alguém a capturar: não derruba esse; se forem os dois, poupa o que vale mais.
+  const wanted = b.enemy.length > 1 ? b.enemy.filter((f) => catchUids.has(f.uid) && (f.catchable !== false || !!f.catchLater) && !shielded(f)) : [];
+  const keep = wanted.length < b.enemy.length ? wanted : [wanted.reduce((x, y) => ((catchCtx?.value?.[y.uid] ?? 0) > (catchCtx?.value?.[x.uid] ?? 0) ? y : x))];
+  const spare = new Set(keep.map((f) => f.uid));
   // Na dupla, quem age depois não mira num alvo que o parceiro mais rápido quase certamente derruba.
   const order = [...b.player].sort((x, y) => (faster(x, y, b) ? -1 : faster(y, x, b) ? 1 : 0));
   const doomed = new Set<number>();
   const usedBench = new Set<number>();
   const out = new Map<number, MovePick>();
-  for (const me of order) {
-    const inc = incoming(me, b, dmg);
-    const { opts, best } = bestFor(me, b, dmg, inc, doomed);
-    const plan = planFor(me, best, b, dmg, eff, inc);
-    const sw = switchFor(me, best, inc, b, dmg, usedBench);
-    if (!best) { out.set(me.uid, { attackerUid: me.uid, none: true, plan, switch: sw }); continue; }
-    if (best.ko1 >= 0.9 && b.enemy.length > 1) doomed.add(best.target.uid);
+  const ctx = new Map<number, { inc: Incoming; opts: Opt[]; best: Opt | null; plan?: Plan; sw?: SwitchPlay }>();
+  const pickOf = (me: MonSnap, best: Opt, opts: Opt[], inc: Incoming, plan?: Plan, sw?: SwitchPlay): MovePick => {
     const alt = [...opts].sort((x, y) => y.expected - x.expected).find((o) => o.move.id !== best.move.id);
-    out.set(me.uid, {
+    return {
       attackerUid: me.uid, moveName: best.move.name, targetUid: best.target.uid, targetName: best.target.name,
       effectiveness: eff(best.target, best.move.type, me), damagePct: pct(best.d, best.target), kos: best.ko1 > 0 && !shielded(best.target),
       koChance: best.ko1, turns: best.turns, hits: best.move.hits, drawback: best.move.drawback, actsFirst: best.first, variable: !!best.move.variable,
       verdict: verdictOf(best, inc),
       ppLeft: best.move.ppLeft, alt: alt ? { moveName: alt.move.name, targetName: alt.target.name, damagePct: pct(alt.d, alt.target) } : undefined,
       plan, switch: sw,
-    });
+    };
+  };
+  for (const me of order) {
+    const inc = incoming(me, b, dmg);
+    const { opts, best } = bestFor(me, b, dmg, inc, doomed, spare);
+    const plan = planFor(me, best, b, dmg, eff, inc);
+    const sw = switchFor(me, best, inc, b, dmg, usedBench, spare);
+    ctx.set(me.uid, { inc, opts, best, plan, sw });
+    if (!best) { out.set(me.uid, { attackerUid: me.uid, none: true, plan, switch: sw }); continue; }
+    if (best.ko1 >= 0.9 && b.enemy.length > 1) doomed.add(best.target.uid);
+    out.set(me.uid, pickOf(me, best, opts, inc, plan, sw));
+  }
+  if (b.teraReady) {
+    // Só um Pokémon terastaliza por bioma: sugere no que mais ganha.
+    let best: { uid: number; tera: TeraPlay; gain: number } | null = null;
+    for (const me of b.player) {
+      const c = ctx.get(me.uid);
+      const t = c?.best ? teraFor(me, c.best, b, dmg, spare) : null;
+      if (t && (!best || t.win - t.nowWin > best.gain)) best = { uid: me.uid, tera: t, gain: t.win - t.nowWin };
+    }
+    const pk = best && out.get(best.uid);
+    if (best && pk && "verdict" in pk) out.set(best.uid, { ...pk, tera: best.tera });
+  }
+  // Dupla contra dupla: escolhe os dois golpes juntos (somar dano num alvo, não gastar dois golpes no mesmo nocaute).
+  if (b.player.length === 2 && b.enemy.length === 2) {
+    const [a, c] = b.player.map((m) => ctx.get(m.uid)!);
+    const pair = bestPair(a.opts, c.opts, b, dmg, spare);
+    const cur = a.best && c.best ? pairScore(a.best, c.best, b, dmg) : -Infinity;
+    if (pair && pair.score > cur + 0.05) {
+      for (const [o, x] of [[pair.a, a], [pair.b, c]] as const) out.set(o.me.uid, pickOf(o.me, o, x.opts, x.inc, x.plan, x.sw));
+    }
   }
   return b.player.map((me) => out.get(me.uid)!);
+}
+
+const STELLAR = 19;
+
+/**
+ * Tera (calculateStabMultiplier): golpe do tipo Tera ganha +0,5 de STAB (2× se já era do tipo), e na defesa o tipo vira só o Tera.
+ * Sugere quando a chance de vencer sobe 15 pontos ou mais.
+ */
+function teraFor(me: MonSnap, now: Opt, b: BattleSnap, dmg: DmgFn, spare: Set<number>): TeraPlay | null {
+  const tt = me.teraType;
+  if (tt === null || tt === undefined || tt === STELLAR || me.terastallized) return null;
+  const off = (m: MoveSnap) => (m.type !== tt ? 1 : me.types.includes(tt) ? 2 / 1.5 : 1.5);
+  const def = (m: MoveSnap) => { const before = typeEff(m.type, me.types); return before > 0 ? typeEff(m.type, [tt]) / before : 1; };
+  const dmgT: DmgFn = (a, t, m) => dmg(a, t, m) * (a.uid === me.uid ? off(m) : t.uid === me.uid ? def(m) : 1);
+  const tm = { ...me, types: [tt], terastallized: true };
+  const bt = { ...b, player: b.player.map((p) => (p.uid === me.uid ? tm : p)) };
+  const inc = incoming(tm, bt, dmgT);
+  const { best } = bestFor(tm, bt, dmgT, inc, undefined, spare);
+  if (!best || best.win < now.win + 0.15) return null;
+  return { type: tt, moveName: best.move.name, targetName: best.target.name, win: best.win, nowWin: now.win };
+}
+
+/** Chance de um alvo cair neste turno com os golpes que o miram (dano somado, rolagem e precisão). */
+function turnKo(target: MonSnap, hits: { d: number; acc: number }[]): number {
+  const hp = Math.max(1, Math.round(hpGoal(target)));
+  let p = 0;
+  const n = hits.length;
+  for (let mask = 1; mask < 1 << n; mask++) {
+    let pm = 1, d = 0;
+    for (let i = 0; i < n; i++) {
+      if (mask & (1 << i)) { pm *= hits[i].acc; d += hits[i].d; } else pm *= 1 - hits[i].acc;
+    }
+    p += pm * koByUses(d, hp, { crit: true })[0];
+  }
+  return p;
+}
+
+/** Nota de um par de golpes na dupla: alvos derrubados neste turno, mais o dano que sobra, mais a corrida de cada um. */
+function pairScore(x: Opt, y: Opt, b: BattleSnap, dmg: DmgFn): number {
+  let score = 0;
+  for (const f of b.enemy) {
+    const hits = [x, y].flatMap((o) => {
+      const d = o.target.uid === f.uid ? o.d : o.move.spread ? dmg(o.me, f, o.move) * (o.move.hits ?? 1) : 0;
+      return d > 0 ? [{ d, acc: o.acc }] : [];
+    });
+    if (!hits.length) continue;
+    const ko = turnKo(f, hits);
+    const frac = Math.min(1, hits.reduce((a, h) => a + h.d * h.acc, 0) / Math.max(1, currentHpOf(f)));
+    score += ko + 0.3 * (1 - ko) * frac;
+  }
+  return score + 0.5 * (x.win + y.win) / 2;
+}
+
+function bestPair(xs: Opt[], ys: Opt[], b: BattleSnap, dmg: DmgFn, spare: Set<number>): { a: Opt; b: Opt; score: number } | null {
+  const top = (os: Opt[]) => [...os].sort(better).slice(0, 6);
+  let best: { a: Opt; b: Opt; score: number } | null = null;
+  for (const x of top(xs)) for (const y of top(ys)) {
+    if (x.target.uid === y.target.uid && spare.has(x.target.uid) && (x.d + y.d) * 1.5 >= currentHpOf(x.target)) continue;
+    const score = pairScore(x, y, b, dmg);
+    if (!best || score > best.score) best = { a: x, b: y, score };
+  }
+  return best;
 }
 
 function riskFor(p: MonSnap, b: BattleSnap, dmg: DmgFn, eff: EffFn): Risk {
@@ -800,10 +1055,9 @@ export function threats(b: BattleSnap, dmg: DmgFn): Threat[] {
   const out: Threat[] = [];
   for (const foe of b.enemy) {
     const moves = foeMoves(foe);
-    // Mesmo palpite que a corrida usa: golpe e alvo onde o inimigo tira mais % de HP.
     const pred = predictFoe(foe, b, dmg);
     if (!pred) continue;
-    const top: Threat = { foeUid: foe.uid, moveName: pred.move.name, type: pred.move.type, estimated: pred.move.id === -1, targetUid: pred.targetUid, pct: pred.pct, tank: null };
+    const top: Threat = { foeUid: foe.uid, moveName: pred.move.name, type: pred.move.type, estimated: pred.move.id === -1, targetUid: pred.targetUid, pct: pred.pct, chance: pred.p, tank: null };
     // Quem do banco aguenta o pior que esse inimigo tem, não só o golpe do topo.
     for (const bm of b.bench) {
       const v = Math.max(...moves.map((m) => pct(dmg(foe, bm, m) * (m.hits ?? 1), bm)));

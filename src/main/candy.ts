@@ -1,7 +1,7 @@
 // Onde gastar doces: passiva e redução de custo, com as contas de src/data/balance/starters.ts do PokeRogue.
-import data from "./data/movesets.json";
+import data from "./data/grades.json";
 import { PASSIVE_UNLOCKED_BIT } from "./constants";
-import type { StarterInfo } from "./types";
+import type { DexEntry, MonSnap, StarterInfo } from "./types";
 
 const strength = (data as unknown as { t: Record<string, number> }).t;
 const REDUCTION: readonly (readonly [number, number])[] = [[25, 60], [25, 60], [20, 50], [15, 40], [12, 35], [10, 30], [8, 20], [5, 15], [5, 15], [5, 15]];
@@ -10,16 +10,45 @@ const PASSIVE: readonly number[] = [40, 40, 35, 30, 25, 20, 15, 10, 10, 10];
 export type CandyRow = { speciesId: number; name: string; iconKey?: string; iconFrame?: string; candyCount: number; passiveAttr: number; valueReduction?: number; cost: number | null };
 export type CandyPick = { id: number; name: string; iconKey: string; iconFrame: string; kind: "passive" | "cost"; have: number; need: number; power: number };
 
-/** Ações de doce prontas ou perto (80%+), dos starters mais fortes primeiro (força Smogon da forma final, senão total de atributos). */
-export function candyPlan(rows: CandyRow[], lines: StarterInfo[] | null): CandyPick[] {
-  const byId = new Map((lines ?? []).map((l) => [l.id, l]));
-  const power = (id: number) => {
-    const l = byId.get(id);
-    const ids = l ? [l.id, ...l.evos.map((e) => e.id)] : [id];
-    const t = Math.max(0, ...ids.map((x) => strength[String(x)] ?? 0));
-    const bst = l ? Math.max(l.bst, ...l.evos.map((e) => e.bst)) : 0;
-    return t || bst / 8;
+const EGG: readonly number[] = [20, 20, 15, 12, 10, 8, 7, 6, 6, 5];
+/** Amizade de doce: teto por custo (balance/starters.ts); cada batalha dá 3, ×3 no clássico. */
+const FRIEND_CAP: readonly number[] = [25, 50, 75, 100, 150, 200, 300, 450, 450, 600];
+const FRIEND_PER_BATTLE = 9;
+/** Nota PokeRogue a partir da qual o starter vale farmar (o quarto mais forte). */
+const STRONG = 75;
+
+/** Força do starter: nota PokeRogue da melhor forma da linha, senão total de atributos / 8. */
+export function starterPower(id: number, lines: StarterInfo[] | null): number {
+  const l = (lines ?? []).find((x) => x.id === id);
+  const ids = l ? [l.id, ...l.evos.map((e) => e.id)] : [id];
+  const t = Math.max(0, ...ids.map((x) => strength[String(x)] ?? 0));
+  const bst = l ? Math.max(l.bst, ...l.evos.map((e) => e.bst)) : 0;
+  return t || bst / 8;
+}
+
+/**
+ * Doces por capturar (game-data.ts): só a forma base (sem pré-evolução) dá doce, 1 por captura, ×2 se for chefe, ×5 se shiny.
+ * Só sugere starters fortes, com passiva, redução de custo ou ovos ainda para comprar.
+ */
+export function catchCandy(enemy: MonSnap, dex: DexEntry | null, lines: StarterInfo[] | null): { text: string; tip: string } | null {
+  if (!dex || enemy.speciesId !== enemy.rootSpeciesId) return null;
+  const l = (lines ?? []).find((x) => x.id === enemy.rootSpeciesId);
+  if (!l || starterPower(l.id, lines) < STRONG) return null;
+  const red = dex.valueReduction ?? 0;
+  const base = Math.min(10, Math.max(1, l.cost + red));
+  const gain = (enemy.shiny ? 5 : 1) * (enemy.boss ? 2 : 1);
+  const passive = !(dex.passiveAttr & PASSIVE_UNLOCKED_BIT);
+  const [what, need] = passive ? ["a passiva", PASSIVE[base - 1]] : red < 2 ? ["reduzir o custo", REDUCTION[base - 1][red]] : ["um ovo", EGG[base - 1]];
+  const battles = Math.ceil(FRIEND_CAP[base - 1] / FRIEND_PER_BATTLE);
+  return {
+    text: `+${gain} 🍬 ${dex.candyCount}/${need}`,
+    tip: `${l.name} é um starter forte: capturar dá ${gain} ${gain === 1 ? "doce" : "doces"} (${dex.candyCount}/${need} para ${what}). No time, ganha 1 doce a cada ~${battles} batalhas pela amizade`,
   };
+}
+
+/** Ações de doce prontas ou perto (80%+), dos starters mais fortes primeiro (nota PokeRogue). */
+export function candyPlan(rows: CandyRow[], lines: StarterInfo[] | null): CandyPick[] {
+  const power = (id: number) => starterPower(id, lines);
   const out: CandyPick[] = [];
   for (const r of rows) {
     const red = r.valueReduction ?? 0;

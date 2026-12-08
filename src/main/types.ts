@@ -9,6 +9,12 @@ export type MoveSnap = {
   boost?: { stats: number[]; stages: number };
   inflict?: number;
   heal?: number;
+  /** Estágio de crítico do golpe (HighCritAttr 1; CritOnlyAttr 3 = sempre crítico). */
+  critStage?: number;
+  /** Efeito extra de golpe de dano: status ou recuo, com chance em %. */
+  effect?: { status?: number; flinch?: boolean; chance: number };
+  /** Golpe de status do inimigo: nota da IA do jogo contra cada um dos seus ativos (uid). */
+  ai?: Record<number, number>;
 };
 
 export type MonSnap = {
@@ -48,7 +54,11 @@ export type MonSnap = {
 export type BattleSnap = { wave: number; modeId: number | null; weather: number | null; trickRoom?: boolean; tailwind?: { player: boolean; enemy: boolean }; terrain?: number | null;
   /** ArenaTag ativos em cada lado (REFLECT, LIGHT_SCREEN, AURORA_VEIL, SAFEGUARD...). */
   sideTags?: { player: string[]; enemy: string[] };
-  trainerLeft?: { alive: number; total: number } | null; player: MonSnap[]; enemy: MonSnap[]; bench: MonSnap[] };
+  trainerLeft?: { alive: number; total: number } | null;
+  /** Turnos restantes de clima, terreno e efeitos de campo (o painel de arena do jogo mostra). side: 0 os dois, 1 você, 2 inimigo. */
+  fieldTurns?: { weather: number; terrain: number; tags: { tag: string; side: number; turns: number }[] };
+  /** Tera Orb no time e a Tera deste bioma ainda não usada. */
+  teraReady?: boolean; player: MonSnap[]; enemy: MonSnap[]; bench: MonSnap[] };
 
 export type DexEntry = { ivs: number[]; natureAttr: bigint; caughtAttr: bigint; caughtCount: number; abilityAttr: number; passiveAttr: number; candyCount: number; valueReduction?: number };
 

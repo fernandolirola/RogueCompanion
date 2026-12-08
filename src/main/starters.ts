@@ -1,7 +1,5 @@
-// Sugestão de time na tela de starters: nota por starter (força competitiva, lista da comunidade, sua cópia)
-// e busca do melhor time dentro dos pontos, com cobertura de tipos e sem fraquezas empilhadas.
 import { PASSIVE_CANDY_COST, PASSIVE_UNLOCKED_BIT } from "./constants";
-import data from "./data/movesets.json";
+import data from "./data/grades.json";
 import { TYPE_CHART } from "./type-chart";
 import type { DexEntry, StarterInfo, StarterScreen } from "./types";
 import { TYPE_LABELS } from "./ui/text";
@@ -42,6 +40,9 @@ const ETERNATUS = [15, 3];
 const MAX_PARTY = 6;
 /** Peso de cada membro na soma do time, do melhor para o pior: o núcleo pesa mais que o sexto. */
 const SLOT_WEIGHT = [1, 1, 0.9, 0.7, 0.5, 0.4];
+/** Estrela: um forte carrega, o resto completa. */
+const STAR_WEIGHT = [1.8, 0.9, 0.7, 0.5, 0.4, 0.3];
+export type TeamStyle = "offense" | "bulk" | "star";
 
 export type StarterPick = {
   id: number; name: string; iconKey: string; iconFrame: string; cost: number; score: number;
@@ -51,7 +52,7 @@ export type StarterPick = {
   roles: string[];
 };
 export type TeamSuggestion = {
-  budget: number; spent: number; max: number; picks: (StarterPick & { alt: StarterPick | null; locked: boolean; pinned: boolean })[];
+  budget: number; spent: number; max: number; picks: (StarterPick & { alt: StarterPick | null; alts: { p: StarterPick; delta: number }[]; locked: boolean; pinned: boolean })[];
   covers: number[]; shared: { type: number; count: number }[]; filter: string | null;
   /** Qual dos melhores times está sendo mostrado (0 = o melhor) e quantos diferentes existem. */
   variant: number; variants: number;
@@ -60,7 +61,7 @@ export type TeamSuggestion = {
   missing: string[]; cheap: StarterPick[];
 };
 
-export type TeamOpts = { max?: number; lockedIds?: number[]; pins?: number[]; bans?: number[]; variant?: number; hunt?: number[]; eternatus?: boolean };
+export type TeamOpts = { max?: number; lockedIds?: number[]; pins?: number[]; bans?: number[]; variant?: number; hunt?: number[]; eternatus?: boolean; style?: TeamStyle | null };
 const ROLE_TIPS: Record<string, string> = { Físico: "Ataque alto", Especial: "Ataque especial alto", Rápido: "Velocidade 100 ou mais", Tanque: "HP e defesas altos" };
 
 function rolesOf(st: number[] | undefined): string[] {
@@ -73,25 +74,25 @@ function rolesOf(st: number[] | undefined): string[] {
   if (hp + def + spd >= 270) out.push("Tanque");
   return out;
 }
-const VARIANTS = 3;
+const VARIANTS = 5;
 
 const mult = (atk: number, def: number[]) => def.reduce((m, d) => m * (TYPE_CHART[atk]?.[d] ?? 1), 1);
 const ivSum = (ivs: number[]) => ivs.reduce((a, b) => a + b, 0);
 
 function scoreStarter(st: StarterInfo, dex: DexEntry, pokerus: boolean, hunted = false): StarterPick {
-  // Estágio final: o de maior força competitiva; sem dados, o de maior total de atributos.
+  // Sem nota do PokeRogue, vale o maior total de atributos.
   const stages = [{ id: st.id, name: st.name, types: st.types, bst: st.bst, stats: st.stats }, ...st.evos];
   const finals = stages.filter((s) => s.bst >= Math.max(...stages.map((x) => x.bst)) - 60);
   const rate = (s: typeof stages[number]) => {
-    const smogon = strengthTable[String(s.id)];
+    const grade = strengthTable[String(s.id)];
     const bstScore = Math.max(0, Math.min(100, (s.bst - 300) / 3.2));
-    return smogon !== undefined ? { v: 0.55 * smogon + 0.45 * bstScore, smogon } : { v: 0.9 * bstScore, smogon: undefined };
+    return grade !== undefined ? { v: 0.8 * grade + 0.2 * bstScore, grade } : { v: 0.9 * bstScore, grade: undefined };
   };
   const final = finals.reduce((a, b) => (rate(b).v > rate(a).v ? b : a), finals[0]);
   const r = rate(final);
   const reasons: { tag: string; tip: string }[] = [];
   let score = r.v;
-  if (r.smogon !== undefined && r.smogon >= 70) reasons.push({ tag: "Smogon", tip: `${final.name} forte no competitivo` });
+  if (r.grade !== undefined && r.grade >= 85) reasons.push({ tag: "Forte", tip: `${final.name} entre os 15% mais fortes do PokeRogue (atributos, golpes com os de ovo, habilidade e passiva)` });
   const com = COMMUNITY[st.id];
   if (com) {
     score += COMMUNITY_BONUS[com.tier];
@@ -112,22 +113,24 @@ function scoreStarter(st: StarterInfo, dex: DexEntry, pokerus: boolean, hunted =
     reasons.push({ tag: dex.candyCount >= pCost ? "Liberar P" : "Quase P", tip: `${dex.candyCount}/${pCost} doces para a passiva` });
   }
   if (hunted) { score += 10; reasons.push({ tag: "Caça", tip: "Na sua lista de caça: a run rende doces dele" }); }
-  return { id: st.id, name: st.name, iconKey: st.iconKey, iconFrame: st.iconFrame, cost: st.cost, score: Math.min(100, Math.round(score)),
+  return { id: st.id, name: st.name, iconKey: st.iconKey, iconFrame: st.iconFrame, cost: st.cost, score: Math.round(score),
     final: final.name, types: final.types, reasons, pokerus, roles: rolesOf(final.stats) };
 }
 
 /** 0 = normal; com o foco em Eternatus o bônus do chefe final pesa bem mais. */
 let eternatusFocus = false;
+let style: TeamStyle | null = null;
 
 function teamValue(team: StarterPick[], classic: boolean): number {
-  const base = [...team].sort((a, b) => b.score - a.score).reduce((s, p, i) => s + p.score * SLOT_WEIGHT[i], 0);
+  const w = style === "star" ? STAR_WEIGHT : SLOT_WEIGHT;
+  const base = [...team].sort((a, b) => b.score - a.score).reduce((s, p, i) => s + p.score * w[i], 0);
   const covered = new Set<number>();
   for (const p of team) for (const t of p.types) for (let d = 0; d < 18; d++) if ((TYPE_CHART[t]?.[d] ?? 1) >= 2) covered.add(d);
   let v = base + covered.size * 1.5;
   for (let atk = 0; atk < 18; atk++) {
     const weak = team.filter((p) => mult(atk, p.types) >= 2).length;
     const resist = team.filter((p) => mult(atk, p.types) < 1).length;
-    if (weak >= 2 && weak > resist) v -= 4 * (weak - Math.max(1, resist));
+    if (weak >= 2 && weak > resist) v -= (style === "bulk" ? 8 : 4) * (weak - Math.max(1, resist));
   }
   if (eternatusFocus) {
     v += 6 * team.filter((p) => p.types.some((t) => mult(t, ETERNATUS) >= 2)).length;
@@ -141,6 +144,9 @@ function teamValue(team: StarterPick[], classic: boolean): number {
   if (roles.has("Físico") || roles.has("Especial")) v += 3;
   if (roles.has("Rápido")) v += 3;
   if (roles.has("Tanque")) v += 2;
+  const count = (r: string) => team.filter((p) => p.roles.includes(r)).length;
+  if (style === "offense") v += 5 * (count("Físico") + count("Especial")) + 4 * count("Rápido");
+  if (style === "bulk") v += 7 * count("Tanque");
   return v;
 }
 
@@ -167,7 +173,7 @@ function bestTeams(cands: StarterPick[], locked: StarterPick[], budget: number, 
   }
   seen.sort((a, b) => b.v - a.v);
   const free = Math.max(0, max - locked.length);
-  const need = Math.min(2, free);
+  const need = Math.min(free >= 4 ? 3 : 2, free);
   const out: StarterPick[][] = [];
   for (const s of seen) {
     if (out.length >= n) break;
@@ -211,6 +217,7 @@ function buildPool(screen: StarterScreen, dex: Map<number, DexEntry>, o: PoolOpt
 export function suggestTeam(screen: StarterScreen, dex: Map<number, DexEntry>, pokerus: number[], classic: boolean, o: TeamOpts = {}): TeamSuggestion | null {
   const max = o.max ?? MAX_PARTY, lockedIds = o.lockedIds ?? [], bans = o.bans ?? [];
   eternatusFocus = !!o.eternatus;
+  style = o.style ?? null;
   const built = buildPool(screen, dex, { pokerus, hunt: o.hunt });
   const filter = built.filter;
   const pool = built.pool.filter((p) => !bans.includes(p.id) || lockedIds.includes(p.id));
@@ -237,16 +244,19 @@ export function suggestTeam(screen: StarterScreen, dex: Map<number, DexEntry>, p
   const team = teams[variant];
   const spent = team.reduce((s, p) => s + p.cost, 0);
   const base = teamValue(team, classic);
+  // Alternativas de cada vaga: troca que cabe nos pontos, com papel ou tipo parecido à frente, sem repetir a mesma em várias vagas.
+  const shown = new Set<number>();
   const picks = team.map((p) => {
-    const isLocked = locked.includes(p);
     const rest = team.filter((x) => x !== p);
-    let alt: StarterPick | null = null, altV = -Infinity;
-    if (!isLocked) for (const c of cands) {
-      if (team.includes(c) || spent - p.cost + c.cost > screen.budget) continue;
-      const v = teamValue([...rest, c], classic);
-      if (v > altV) { altV = v; alt = c; }
-    }
-    return { ...p, locked: party.includes(p), pinned: pinned.includes(p), alt: alt && altV > base - 25 ? alt : null };
+    const alts = locked.includes(p) ? [] : free.filter((c) => !team.includes(c) && spent - p.cost + c.cost <= screen.budget)
+      .map((c) => {
+        const like = (c.roles.some((r) => p.roles.includes(r)) ? 4 : 0) + (c.types.some((t) => p.types.includes(t)) ? 2 : 0);
+        return { p: c, delta: Math.round(teamValue([...rest, c], classic) - base), rank: teamValue([...rest, c], classic) + like };
+      })
+      .filter((x) => x.delta > -25).sort((x, y) => y.rank - x.rank).slice(0, 8);
+    const order = [...alts.filter((x) => !shown.has(x.p.id)), ...alts.filter((x) => shown.has(x.p.id))].slice(0, 3);
+    if (order[0]) shown.add(order[0].p.id);
+    return { ...p, locked: party.includes(p), pinned: pinned.includes(p), alt: order[0]?.p ?? null, alts: order.map(({ p: c, delta }) => ({ p: c, delta })) };
   });
   const covered = new Set<number>();
   for (const p of team) for (const t of p.types) for (let d = 0; d < 18; d++) if ((TYPE_CHART[t]?.[d] ?? 1) >= 2) covered.add(d);
@@ -261,6 +271,7 @@ export function suggestTeam(screen: StarterScreen, dex: Map<number, DexEntry>, p
   const missing = !anyRoles ? [] : [!have.has("Físico") && !have.has("Especial") ? "Atacante" : "", !have.has("Rápido") ? "Rápido" : "", !have.has("Tanque") ? "Tanque" : ""].filter(Boolean);
   const cheap = pool.filter((p) => p.cost <= 2 && !team.includes(p)).sort((a, b) => b.score - a.score).slice(0, 5);
   eternatusFocus = false;
+  style = null;
   return { budget: screen.budget, spent, max, picks, covers: [...covered], shared: shared.sort((a, b) => b.count - a.count), filter,
     variant, variants: teams.length, banned, missing, cheap };
 }

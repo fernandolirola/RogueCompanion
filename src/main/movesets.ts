@@ -1,5 +1,5 @@
-// Tiers de golpes da Smogon, gerados por tools/make_movesets.py: uso real (smogon.com/stats) mais os sets de exemplo.
-import data from "./data/movesets.json";
+// Tiers de golpes do PokeRogue, gerados por tools/make_grades.py a partir dos dados do jogo (golpes por nível, TM e ovo).
+import data from "./data/grades.json";
 
 const table = data as unknown as { s: Record<string, [number, number][]>; g: Record<string, number> };
 
@@ -9,13 +9,9 @@ const LETTERS = ["S", "A", "B", "C", "D"] as const;
 /** Valor 0..1 de cada tier geral, usado quando a espécie não tem dados próprios. */
 const GLOBAL_VALUE = [0.6, 0.42, 0.25, 0.12];
 
-const speciesLetter = (pct: number): MoveTier["tier"] => (pct >= 60 ? "S" : pct >= 35 ? "A" : pct >= 15 ? "B" : "C");
+const speciesLetter = (pct: number): MoveTier["tier"] => (pct >= 90 ? "S" : pct >= 70 ? "A" : pct >= 45 ? "B" : "C");
 
-/**
- * Tier do golpe para a espécie: pelo uso competitivo dela (nota = % dos times que levam o golpe) ou,
- * sem dados da espécie, pelo tier geral do golpe. Golpe fora dos sets da espécie (no PokeRogue muitas vezes ela nem
- * aprende esse golpe nos jogos principais) usa o tier geral um degrau abaixo, em vez de D direto.
- */
+/** Tier do golpe para a espécie: nota pelo que ele rende nela (poder, STAB, atributo, custo), ou o tier geral se ela não aprende. */
 export function moveTier(speciesId: number, moveId: number): MoveTier {
   const row = table.s[String(speciesId)];
   const g = table.g[String(moveId)];
@@ -28,7 +24,7 @@ export function moveTier(speciesId: number, moveId: number): MoveTier {
 }
 
 export const tierTip = (t: MoveTier, mon: string) => t.source === "species"
-  ? `Tier ${t.tier} para ${mon}: em ${Math.round(t.value * 100)}% dos times no competitivo (Smogon)`
+  ? `Tier ${t.tier} para ${mon}: ${Math.round(t.value * 100)}% do melhor golpe que ele aprende no PokeRogue`
   : t.source === "unused"
-    ? `Tier ${t.tier}: ${mon} não usa no competitivo, nota pelo uso geral um degrau abaixo (Smogon)`
-    : `Tier ${t.tier} no geral: ${t.tier === "D" ? "quase ninguém usa" : "uso entre todos os Pokémon"} no competitivo (Smogon); sem dados de ${mon}`;
+    ? `Tier ${t.tier}: ${mon} não aprende por nível, TM ou ovo; nota geral do golpe um degrau abaixo`
+    : `Tier ${t.tier} no geral, pelo poder e custo do golpe`;

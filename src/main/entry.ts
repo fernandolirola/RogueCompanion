@@ -14,14 +14,14 @@ import { analyzeTeam, uncoveredTypes } from "./type-chart";
 import { biomeCatches, suggestCatches, teamFit } from "./catch-suggest";
 import { adviseBuilds, type BuildAdvice } from "./build-advice";
 import { teraPicks } from "./tera";
-import { candyPlan, type CandyPick } from "./candy";
+import { candyPlan, catchCandy, starterPower, type CandyPick } from "./candy";
 import { rankGts } from "./gts";
 import { checklist } from "./completion";
 import { renderSheet, type SheetRoutes } from "./ui/tab-dex-sheet";
 import { loadCardArt, loadRuns, loadSettings, saveRun, saveSettings, type CardArt } from "./bridge-client";
 import { createAssets } from "./ui/assets";
 import { mountPanel } from "./ui/panel";
-import { suggestTeam, typeTierList, type TeamSuggestion, type TierRow } from "./starters";
+import { suggestTeam, typeTierList, type TeamStyle, type TeamSuggestion, type TierRow } from "./starters";
 import { adviseEncounter } from "./encounter";
 import { renderBattle, emptyMemory, type RenderMemory } from "./ui/tab-battle";
 import { buildSection, encounterSection, gtsSection, learnSection, starterSection, nextBiomeSection, teamSection, type NextBiome, type UpcomingEvo } from "./ui/sections";
@@ -79,12 +79,12 @@ function createLoop(deps: LoopDeps) {
     const cur = adapter.readBiomeId?.();
     const info = biomeTable && cur != null ? biomeTable.get(cur) : undefined;
     if (!biomeTable || !info) return null;
-    const key = JSON.stringify([cur, hunt, adapter.readParty().map((p) => p.speciesId), Math.floor(Date.now() / 5000)]);
+    const key = JSON.stringify([cur, hunt, adapter.readParty(true).map((p) => p.speciesId), Math.floor(Date.now() / 5000)]);
     if (nextCache?.key === key) return nextCache.list;
     if (!dexRows.length) dexRows = adapter.listDex();
     const caught = (id: number) => adapter.readDex(id, id)?.caughtAttr;
     const names = new Map(dexRows.map((r) => [r.speciesId, r.name]));
-    const party = adapter.readParty();
+    const party = adapter.readParty(true);
     const team = party.length ? analyzeTeam(party, (def, t) => adapter.effectiveness(def.uid, t, -1)) : null;
     const lines = adapter.readSpeciesLines?.() ?? null;
     const list = [...transitionsWithoutMap(info)].map(([biome, chanceNoMap]) => {
@@ -126,12 +126,12 @@ function createLoop(deps: LoopDeps) {
   let pokerus: number[] = [];
   let eggsOpen = false;
   const teamNow = () => {
-    const party = adapter.readParty();
+    const party = adapter.readParty(true);
     return party.length ? analyzeTeam(party, (def, t) => adapter.effectiveness(def.uid, t, -1)) : null;
   };
   const catchesNow = (team: ReturnType<typeof teamNow>) => {
     if (!team || (!team.uncovered.length && !team.shared.length)) return [];
-    const party = adapter.readParty();
+    const party = adapter.readParty(true);
     const lines = adapter.readSpeciesLines?.() ?? null;
     if (!lines) return [];
     const cur = adapter.readBiomeId?.();
@@ -281,12 +281,17 @@ function createLoop(deps: LoopDeps) {
   panel.body("battle").addEventListener("click", (e) => {
     const t = e.target as HTMLElement;
     const toggle = (list: number[], id: number) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
-    const b = t.closest<HTMLElement>("[data-st-max], [data-st-next], [data-st-pin], [data-st-ban], [data-st-unban], [data-st-tog]");
+    const b = t.closest<HTMLElement>("[data-st-max], [data-st-next], [data-st-pin], [data-st-ban], [data-st-unban], [data-st-tog], [data-st-style]");
     if (!b) return;
     const s = deps.getSettings();
     const pins = s.starterPins ?? [], bans = s.starterBans ?? [];
     if (b.dataset.stMax) { starterUi.max = Number(b.dataset.stMax) || 6; starterUi.variant = 0; }
     else if (b.dataset.stNext !== undefined) starterUi.variant++;
+    else if (b.dataset.stStyle) {
+      const k = b.dataset.stStyle as TeamStyle;
+      starterUi.style = starterUi.style === k ? null : k;
+      starterUi.variant = 0;
+    }
     else if (b.dataset.stTog) {
       const k = b.dataset.stTog as "eternatus" | "hunt" | "cheap";
       starterUi[k] = !starterUi[k];
@@ -330,7 +335,7 @@ function createLoop(deps: LoopDeps) {
   let wasOnStarters = false;
   let buildCache: { key: string; list: BuildAdvice[] } | null = null;
   let teamCache: { key: string; team: TeamSuggestion | null; tiers: TierRow[] | null } | null = null;
-  const starterUi = { max: 6, type: null as number | null, variant: 0, eternatus: false, hunt: false, cheap: false };
+  const starterUi = { max: 6, type: null as number | null, variant: 0, eternatus: false, hunt: false, cheap: false, style: null as TeamStyle | null };
   let lastWave = 0;
   let gtsCache: { key: string; rows: ReturnType<typeof rankGts> } | null = null;
   let clearedWave = 0;
@@ -417,7 +422,7 @@ function createLoop(deps: LoopDeps) {
           if (!teamCache || teamCache.key !== key) {
             if (!pokerus.length) pokerus = adapter.readPokerus?.() ?? [];
             const dex = new Map(dexRows.map((r) => [r.speciesId, r as DexEntry]));
-            const t = suggestTeam(screen, dex, pokerus, screen.modeId === 0, { max: starterUi.max, lockedIds: screen.party, pins, bans, variant: starterUi.variant, hunt: huntIds, eternatus: starterUi.eternatus });
+            const t = suggestTeam(screen, dex, pokerus, screen.modeId === 0, { max: starterUi.max, lockedIds: screen.party, pins, bans, variant: starterUi.variant, hunt: huntIds, eternatus: starterUi.eternatus, style: starterUi.style });
             const partyCost = screen.starters.filter((x) => screen.party.includes(x.id)).reduce((a, x) => a + x.cost, 0);
             const tiers = starterUi.type !== null ? typeTierList(screen, dex, pokerus, starterUi.type, partyCost, bans, huntIds) : null;
             teamCache = { key, team: t, tiers };
@@ -467,10 +472,17 @@ function createLoop(deps: LoopDeps) {
               if (entry) dexIvs.set(f.uid, entry.ivs);
             }
             const fits = new Map<number, string>();
-            const tm = battle.enemy.some((f) => f.catchable !== false || f.catchLater || f.shieldUp) ? teamNow() : null;
-            const lines = tm ? adapter.readSpeciesLines?.() ?? null : null;
+            const canCatch = battle.enemy.some((f) => f.catchable !== false || f.catchLater || f.shieldUp);
+            const tm = canCatch ? teamNow() : null;
+            const lines = canCatch ? adapter.readSpeciesLines?.() ?? null : null;
+            // Starter forte na forma base: capturar rende doces para passiva, custo ou ovos.
+            const candy = new Map<number, { text: string; tip: string }>();
+            for (const f of battle.enemy) {
+              const c = canCatch ? catchCandy(f, adapter.readDex(f.speciesId, f.rootSpeciesId), lines) : null;
+              if (c) { candy.set(f.uid, c); dex.get(f.uid)?.reasons.push(`${c.text} | ${c.tip}`); }
+            }
             if (tm && lines) {
-              const party = adapter.readParty();
+              const party = adapter.readParty(true);
               // Time cheio: sai quem menos cobre sozinho e tem o menor total de atributos.
               const leaver = party.length >= 6 ? party.map((m) => {
                 const solo = uncoveredTypes(party.filter((o) => o !== m)).length - tm.uncovered.length;
@@ -492,12 +504,20 @@ function createLoop(deps: LoopDeps) {
               const good = fits.has(f.uid) || (hunt.includes(f.rootSpeciesId) && (f.catchable !== false || !!f.catchLater || !!f.shieldUp));
               if (good && !beeped.has(-f.uid)) { beeped.add(-f.uid); if (s.catchSound !== false && !shinyUids.includes(f.uid)) beep(660, 990); }
             }
-            // Captura muda a jogada pelos mesmos motivos que acendem o selo "Vale capturar": Dex (espécie, shiny, forma, gênero, habilidade, IV 31, natureza boa), caça ou time.
+            // Valor em "Poké Balls": shiny, caça e starter forte justificam bola rara.
+            const value: Record<number, number> = {};
+            for (const f of battle.enemy) {
+              const d = dex.get(f.uid);
+              const pw = starterPower(f.rootSpeciesId, lines);
+              value[f.uid] = 6 + (d?.newSpecies ? 6 : 0) + (d?.newShiny ? 45 : f.shiny ? 10 : 0) + (hunt.includes(f.rootSpeciesId) ? 25 : 0)
+                + (fits.has(f.uid) ? 8 : 0) + (candy.has(f.uid) ? 4 : 0) + Math.max(0, (pw - 60) / 2) + (f.boss ? 6 : 0) + 2 * (d?.reasons.length ?? 0);
+            }
+            const ballCtx = catchCtx ? { ...catchCtx, value } : undefined;
             const catchUids = new Set(battle.enemy.filter((f) => fits.has(f.uid) || hunt.includes(f.rootSpeciesId) || (dex.get(f.uid)?.reasons.length ?? 0) > 0).map((f) => f.uid));
             const out = renderBattle({
-              battle, picks: recommend(battle, dmg, eff, catchUids, catchCtx), risks: risks(battle, dmg, eff), threats: threats(battle, dmg),
+              battle, picks: recommend(battle, dmg, eff, catchUids, ballCtx), risks: risks(battle, dmg, eff), threats: threats(battle, dmg),
               dex, dexIvs, hidden: state, assets, effectiveness: eff, prev: memory,
-              catchCtx, hunt, nextBiome: next, teamFit: fits, capture,
+              catchCtx: ballCtx, hunt, nextBiome: next, teamFit: fits, capture,
             });
             memory = out.memory;
             draw("battle", sig, () => learnSection(learn) + out.html);

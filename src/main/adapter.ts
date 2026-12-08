@@ -1,4 +1,3 @@
-// Único arquivo que toca objetos do jogo. Converte a cena em snapshots simples.
 import { SIMULATED_DAMAGE_IS_SAFE, PHASE, natureBit } from "./constants";
 import { BALL_MULTIPLIERS, catchChance, catchMath, type CaptureLog } from "./catch";
 import type { HeldItem, FaintEvent, EggInfo, EvoInfo, BattleSnap, StarterInfo, StarterScreen, BiomeInfo, BiomeTable, DexEntry, MonSnap, MoveSnap, PartyMon, RewardContext, RewardOption, SpeciesDetail, StarterBuild, GtsGroup, EncounterSnap } from "./types";
@@ -50,6 +49,8 @@ function moveTraits(mv: Any, owner?: Any): Partial<MoveSnap> {
     t.hits = safe(() => Number(multi.calculateExpectedHitCount(mv, { ignoreAcc: true, maxMultiHit: max })), 0) || undefined;
   }
   const has = (n: string) => attrs(mv, n).length > 0;
+  if (has("HighCritAttr")) t.critStage = 1;
+  if (has("CritOnlyAttr")) t.critStage = 3;
   const selfDrop = attrs(mv, "StatStageChangeAttr").some((a: Any) => a.selfTarget && Number(a.stages) < 0);
   if (has("SacrificialAttr") || has("SacrificialAttrOnHit")) t.drawback = "selfKo";
   else if (has("RechargeAttr")) t.drawback = "recharge";
@@ -59,6 +60,13 @@ function moveTraits(mv: Any, owner?: Any): Partial<MoveSnap> {
   const target = safe(() => Number(mv.moveTarget), -1);
   if (target === 4) t.spread = "all";
   else if (target === 6 || target === 8) t.spread = "both";
+  if (safe(() => mv.category, 2) !== 2) {
+    // Efeito extra do golpe de dano (Scald queima, Iron Head faz recuar): chance em %.
+    const chance = safe(() => Number(mv.chance), -1);
+    const st = attrs(mv, "StatusEffectAttr").find((a: Any) => !a.selfTarget);
+    const flinch = has("FlinchAttr");
+    if ((st || flinch) && chance > 0) t.effect = { ...(st ? { status: Number(st.effect) } : {}), ...(flinch ? { flinch: true } : {}), chance };
+  }
   if (safe(() => mv.category, 0) === 2) {
     const boost = attrs(mv, "StatStageChangeAttr").find((a: Any) => a.selfTarget && Number(a.stages) > 0);
     if (boost) t.boost = { stats: safe(() => [...boost.stats].map(Number), []), stages: Number(boost.stages) };
@@ -231,11 +239,33 @@ export function createAdapter(scene: unknown) {
         }, { player: false, enemy: false }),
         terrain: safe(() => S.arena.terrain?.terrainType ?? 0, null),
         sideTags: { player: sideTags(1), enemy: sideTags(2) },
+        fieldTurns: {
+          weather: safe(() => Number(S.arena.weather?.turnsLeft) || 0, 0),
+          terrain: safe(() => Number(S.arena.terrain?.turnsLeft) || 0, 0),
+          tags: tags.map((t: Any) => ({ tag: String(t.tagType), side: Number(t.side) || 0, turns: Number(t.turnCount) || 0 })),
+        },
+        // Uma Tera por bioma (MAX_TERAS_PER_ARENA) e só com a Tera Orb.
+        teraReady: safe(() => (S.modifiers as Any[]).some((m: Any) => m?.type?.id === "TERA_ORB") && Number(S.arena.playerTerasUsed ?? 0) < 1, false),
         player: playerRaw.map(snap),
         enemy: enemyRaw.map((p: Any) => {
           const allowed = battleAllowsCatch(), shield = shielded(p);
           const ok = allowed && !shield;
-          return { ...snap(p), catchable: ok && enemyRaw.length === 1, catchLater: ok && enemyRaw.length > 1, shieldUp: allowed && shield, ...rarityFields(wild ? rarityOf(p) : null),
+          const base = snap(p);
+          // Nota da IA do jogo para golpes de status (as mesmas funções que EnemyPokemon.getNextMove usa; só calculam).
+          const raw = safe(() => (p.moveset as Any[]).filter(Boolean), [] as Any[]);
+          const moves = base.moves.map((mv, i) => {
+            if (mv.category !== 2) return mv;
+            const m = safe(() => raw[i].getMove(), null as Any);
+            if (!m) return mv;
+            const ai: Record<number, number> = {};
+            for (const t of playerRaw) {
+              const ok = safe(() => !!m.applyConditions(p, t, -1), true);
+              const v = safe(() => Number(m.getUserBenefitScore(p, t, m)) - Number(m.getTargetBenefitScore(p, t, m)), NaN);
+              ai[safe(() => t.id, 0)] = !ok ? -20 : Number.isFinite(v) && v !== 0 ? v : -20;
+            }
+            return { ...mv, ai };
+          });
+          return { ...base, moves, catchable: ok && enemyRaw.length === 1, catchLater: ok && enemyRaw.length > 1, shieldUp: allowed && shield, ...rarityFields(wild ? rarityOf(p) : null),
             dexAttr: safe(() => String(p.getDexAttr()), undefined as string | undefined),
             formName: safe(() => String(p.species.forms[p.formIndex].formName || ""), "") || undefined };
         }),
@@ -247,8 +277,9 @@ export function createAdapter(scene: unknown) {
       };
     },
 
-    readParty(): MonSnap[] {
-      return safe(() => S.getPlayerParty() as Any[], [] as Any[]).filter(alive).map(monSnap);
+    /** withFainted: desmaiados ainda são do time (dá para reviver); a análise de time conta com eles. */
+    readParty(withFainted = false): MonSnap[] {
+      return safe(() => S.getPlayerParty() as Any[], [] as Any[]).filter((p: Any) => !!p && (withFainted || alive(p))).map(monSnap);
     },
 
     /** Efetividade pela função do jogo (considera habilidades e Tera). 1 se não achar os Pokémon. */
@@ -538,7 +569,6 @@ export function createAdapter(scene: unknown) {
       return { money: safe(() => S.money, 0), balls: ballCounts(), party };
     },
 
-    /** Itens segurados por uid do time. */
     readHeldBy(): Record<number, HeldItem[]> {
       const uids = new Set(safe(() => (S.getPlayerParty() as Any[]).map((p: Any) => p.id), [] as number[]));
       const out: Record<number, HeldItem[]> = {};

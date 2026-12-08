@@ -45,11 +45,12 @@ export function parseBackup(raw: unknown): Partial<Settings> | null {
   if (ids(v.hunt)) out.hunt = [...new Set(v.hunt)];
   if (ids(v.starterPins)) out.starterPins = [...new Set(v.starterPins)];
   if (ids(v.starterBans)) out.starterBans = [...new Set(v.starterBans)];
+  if (Array.isArray(v.folded) && v.folded.every((x) => typeof x === "string")) out.folded = v.folded as string[];
   return Object.keys(out).length ? out : null;
 }
 
 /** Dicas que só existem no title viram alcançáveis pelo teclado: o selo ganha foco e a dica aparece num balão. */
-const TIP_SEL = "span[title],b[title],small[title],em[title],i[title],div.pick[title],div.risk[title],div.threat[title]";
+const TIP_SEL = "li[title],span[title],b[title],small[title],em[title],i[title],div.pick[title],div.risk[title],div.threat[title],div.plan[title]";
 function focusableTips(scope: HTMLElement): void {
   scope.querySelectorAll<HTMLElement>(TIP_SEL).forEach((el) => { if (!el.hasAttribute("tabindex")) el.tabIndex = 0; });
 }
@@ -172,6 +173,15 @@ export function mountPanel(opts: PanelOpts) {
     relayout();
   };
   addEventListener("keydown", onKey, true);
+  // "toggle" não sobe na árvore: escuta na captura para lembrar as seções recolhidas.
+  rc.addEventListener("toggle", (e) => {
+    const d = e.target as HTMLDetailsElement;
+    const key = d?.dataset?.fold;
+    if (!key) return;
+    const set = new Set(settings.folded ?? []);
+    if (d.open) set.delete(key); else set.add(key);
+    update({ folded: [...set] });
+  }, true);
 
   // Backup: tudo menos a info escondida, que sempre passa pelo aviso.
   const bkMsg = $<HTMLElement>(".bk-msg");
@@ -323,7 +333,12 @@ export function mountPanel(opts: PanelOpts) {
     host,
     setTab,
     currentTab: () => current,
-    setBody(tab: Tab, html: string) { const el = $<HTMLElement>(`#rc-body-${tab}`); el.innerHTML = html; focusableTips(el); },
+    setBody(tab: Tab, html: string) {
+      const el = $<HTMLElement>(`#rc-body-${tab}`);
+      el.innerHTML = html;
+      for (const d of el.querySelectorAll<HTMLDetailsElement>("details[data-fold]")) d.open = !(settings.folded ?? []).includes(d.dataset.fold!);
+      focusableTips(el);
+    },
     body(tab: Tab): HTMLElement { return $<HTMLElement>(`#rc-body-${tab}`); },
     setHiddenState(state: "on" | "off" | "daily") {
       chip.className = `chip hidden-state ${state}`;

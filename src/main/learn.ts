@@ -18,27 +18,36 @@ const STATUS_VALUE = 30;
 const DUP = 0.15;
 
 /** Papel do golpe de dano: prioridade e área ocupam vaga própria mesmo com o tipo repetido. */
-const role = (mv: MoveSnap) => `${mv.type}|${mv.priority > 0 ? "p" : mv.spread ? "s" : ""}`;
+const role = (mv: MoveSnap, mixed: boolean) => `${mv.type}|${mv.priority > 0 ? "p" : mv.spread ? "s" : ""}|${mixed ? mv.category : ""}`;
 
-/** Valor de um golpe sozinho para este Pokémon (poder, STAB, atributo de ataque, precisão, sets competitivos). */
+/** Custo de cada efeito colateral no valor do golpe. */
+const DRAWBACK_MULT: Record<NonNullable<MoveSnap["drawback"]>, number> = { selfKo: 0.4, recharge: 0.6, charge: 0.55, selfDrop: 0.85, recoil: 0.9 };
+/** Bônus por efeito extra, por ponto de chance: sono e paralisia valem mais que queimadura; recuo só quando age primeiro. */
+const EFFECT_VALUE: Record<number, number> = { 1: 0.15, 2: 0.25, 3: 0.4, 4: 0.6, 5: 0.5, 6: 0.35 };
+
 function moveValue(mon: MonSnap, mv: MoveSnap): number {
   const comp = moveTier(mon.speciesId, mv.id).value;
-  // Golpe de status vale o que os sets competitivos da espécie dizem; os de dano ganham até 40%.
+  // Golpe de status vale a nota do PokeRogue para a espécie; os de dano ganham até 40%.
   if (mv.category === 2) return STATUS_VALUE + 90 * comp;
   const w = statWeights(mon);
   const power = mv.power > 0 ? mv.power : 60;
   const acc = mv.accuracy < 0 ? 1 : mv.accuracy / 100;
-  return power * (mon.types.includes(mv.type) ? 1.5 : 1) * (w[mv.category === 0 ? 1 : 3] + 0.25) * acc * (1 + 0.4 * comp);
+  const fx = mv.effect ? (mv.effect.chance / 100) * ((mv.effect.status ? EFFECT_VALUE[mv.effect.status] ?? 0.2 : 0) + (mv.effect.flinch ? 0.25 : 0)) : 0;
+  const draw = mv.drawback ? DRAWBACK_MULT[mv.drawback] : 1;
+  return power * (mon.types.includes(mv.type) ? 1.5 : 1) * (w[mv.category === 0 ? 1 : 3] + 0.25) * acc * (1 + 0.4 * comp) * draw * (1 + fx);
 }
 
 /** Valor do conjunto de golpes: o melhor de cada tipo e papel conta inteiro, repetidos quase nada; cobertura nova soma. */
 export function setValue(mon: MonSnap, moves: MoveSnap[], others: MonSnap[]): number {
+  // Atacante misto: golpe físico e especial do mesmo tipo ocupam vagas diferentes.
+  const w = statWeights(mon);
+  const mixed = Math.min(w[1], w[3]) / Math.max(w[1], w[3], 1e-9) >= 0.8;
   const best = new Map<string, number[]>();
   let status: number[] = [];
   for (const mv of moves) {
     const v = moveValue(mon, mv);
     if (mv.category === 2) { status.push(v); continue; }
-    best.set(role(mv), [...(best.get(role(mv)) ?? []), v]);
+    best.set(role(mv, mixed), [...(best.get(role(mv, mixed)) ?? []), v]);
   }
   let total = 0;
   for (const vs of best.values()) { vs.sort((a, b) => b - a); total += vs[0] + DUP * vs.slice(1).reduce((a, b) => a + b, 0); }
@@ -75,7 +84,7 @@ export function adviseLearn(mon: MonSnap, move: MoveSnap, party: MonSnap[]): Lea
   // Barra: quanto o conjunto perde sem o golpe. Dois golpes iguais no mesmo papel ficam ambos baixos.
   const all = setValue(mon, set, others);
   const value = (mv: MoveSnap) => Math.max(0, Math.round(all - setValue(mon, set.filter((o) => o !== mv), others)));
-  // O tier vem dos sets competitivos; a barra usa os atributos deste Pokémon, então avisa quando os dois discordam.
+  // O tier vem da nota do PokeRogue; a barra usa os atributos deste Pokémon, então avisa quando os dois discordam.
   const special = w[3] > w[1] * 1.3, physical = w[1] > w[3] * 1.3;
   const tierOf = (mv: MoveSnap) => {
     const t = moveTier(mon.speciesId, mv.id);

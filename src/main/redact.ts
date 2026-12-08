@@ -19,6 +19,8 @@ export type Settings = {
   starterBans: number[];
   /** Mostrar artes de cartas do TCG na Dex (baixadas da pokemontcg.io). */
   cardArt: boolean;
+  /** Seções da aba Batalha recolhidas pelo usuário (data-fold). */
+  folded?: string[];
 };
 
 export const DEFAULT_SETTINGS: Settings = {

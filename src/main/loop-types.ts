@@ -8,7 +8,7 @@ import type { DexRow } from "./ui/tab-dex";
 export type LoopAdapter = {
   readPhase(): string | null;
   readBattle(): BattleSnap | null;
-  readParty(): MonSnap[];
+  readParty(withFainted?: boolean): MonSnap[];
   readDex(speciesId: number, rootSpeciesId: number): DexEntry | null;
   listDex(): DexRow[];
   simulateDamage(a: number, t: number, m: number): number | null;

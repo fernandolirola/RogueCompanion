@@ -47,7 +47,7 @@ export function teamSection(t: TeamAnalysis | null | undefined, assets: { typeBa
     return `<span class="tp${ok ? " ok" : ""}" title="${esc(tip)}">${icon ? `<img src="${icon}" alt="">` : ""}${chip(p.type)}</span>`;
   }).join("")}</div>` : "";
   const card = `<div class="card">${evoRows}<h3 class="tm-h">Fraquezas em comum</h3>${shared}<h3 class="tm-h">Tipos sem golpe super efetivo</h3>${cover}${catchRow}${teraRow}</div>`;
-  return wrap ? `<section><h2>Seu time</h2>${card}</section>` : card;
+  return wrap ? `<details class="sec" data-fold="team" open><summary><h2>Seu time</h2></summary>${card}</details>` : card;
 }
 
 /** Natureza, habilidade e passiva para cada starter escolhido. Detalhes nos tooltips. */
@@ -73,10 +73,10 @@ export function buildSection(list: BuildAdvice[], assets: Assets): string {
     return `<div class="bd-row" title="${esc(b.finalName && b.finalName !== b.name ? `Para ${b.finalName}` : b.name)}">${icon ? `<img class="bd-ic" src="${icon}" alt="">` : `<b>${esc(b.name)}</b>`}`
       + `${nat}${ab}<span class="bd-p ${ps[0]}" title="${esc(ps[2])}">${ps[1]}</span></div>`;
   }).join("");
-  return `<section><h2>Ajustes do time</h2><div class="card bd">${rows}</div></section>`;
+  return `<details class="sec" data-fold="builds" open><summary><h2>Ajustes do time</h2></summary><div class="card bd">${rows}</div></details>`;
 }
 
-export function starterSection(t: TeamSuggestion | null | undefined, assets: Assets, ui: { max: number; type: number | null; pins?: number[]; eternatus?: boolean; hunt?: boolean; cheap?: boolean; canHunt?: boolean } = { max: 6, type: null }, tiers: TierRow[] | null = null): string {
+export function starterSection(t: TeamSuggestion | null | undefined, assets: Assets, ui: { max: number; type: number | null; pins?: number[]; eternatus?: boolean; hunt?: boolean; cheap?: boolean; canHunt?: boolean; style?: string | null } = { max: 6, type: null }, tiers: TierRow[] | null = null): string {
   if (t === undefined) return "";
   const chip = (x: number) => {
     const u = assets.typeBadge(x);
@@ -92,7 +92,9 @@ export function starterSection(t: TeamSuggestion | null | undefined, assets: Ass
   const tog = (k: string, on: boolean | undefined, label: string, tip: string) => `<button type="button" class="chipbtn sm" data-st-tog="${k}" aria-pressed="${!!on}" title="${tip}">${label}</button>`;
   const toggles = `<div class="st-togs">${tog("eternatus", ui.eternatus, "vs Eternatus", "Prioriza quem bate super efetivo ou resiste a Dragão e Veneno, o chefe final do Clássico")}`
     + (ui.canHunt ? tog("hunt", ui.hunt, "★ Caça", "Prioriza os Pokémon da sua lista de caça") : "")
-    + tog("cheap", ui.cheap, "Baratos", "Lista dos melhores de 1 a 2 pontos fora do time") + `</div>`;
+    + tog("cheap", ui.cheap, "Baratos", "Lista dos melhores de 1 a 2 pontos fora do time")
+    + [["offense", "Ofensivo", "Mais atacantes e rápidos"], ["bulk", "Robusto", "Tanques e menos fraquezas em comum"], ["star", "Estrela", "Um starter forte carrega, o resto completa"]]
+      .map(([k, l, tip]) => `<button type="button" class="chipbtn sm" data-st-style="${k}" aria-pressed="${ui.style === k}" title="${tip}">${l}</button>`).join("") + `</div>`;
   const head = (pts: string) => `<h2 class="h-env">Sugestão de time${pts ? `<span class="st-pts">${pts}</span>` : ""}</h2>${controls}${toggles}`;
   const roleChips = (p: StarterPick) => p.roles.map((r) => `<span class="st-role" title="${esc(ROLE_TIPS[r] ?? r)}">${esc(r.slice(0, 3))}</span>`).join("");
   const tierList = tiers && ui.type !== null
@@ -104,7 +106,7 @@ export function starterSection(t: TeamSuggestion | null | undefined, assets: Ass
     + `<div class="st-name">${p.locked ? '<span class="st-ok" title="Já no seu time">✓</span>' : p.pinned ? '<span class="st-ok" title="Fixado">📌</span>' : ""}<b>${esc(p.name)}</b>${p.final !== p.name ? `<small>→ ${esc(p.final)}</small>` : ""}${p.pokerus ? '<span class="pkrs">PKRS</span>' : ""}</div>`
     + `<div class="st-types">${p.types.map(chip).join("")}</div>`
     + (p.reasons.length || p.roles.length ? `<div class="st-tags">${roleChips(p)}${p.reasons.map((r) => `<span title="${esc(r.tip)}">${esc(r.tag)}</span>`).join("")}</div>` : "")
-    + (p.alt ? `<div class="st-alt" title="Alternativa de ${p.alt.cost} ${p.alt.cost === 1 ? "ponto" : "pontos"}">ou ${esc(p.alt.name)}</div>` : "")
+    + (p.alt ? `<div class="st-alt" title="${esc(p.alts.map((a) => `${a.p.name}${a.p.final !== a.p.name ? ` (${a.p.final})` : ""}: ${a.p.cost} pt, nota ${a.p.score}, time ${a.delta >= 0 ? "+" : ""}${a.delta}`).join("\n"))}">ou ${esc(p.alt.name)}</div>` : "")
     + `</div><div class="st-side"><span class="st-cost" title="Custo em pontos">${p.cost}</span><span class="st-score" title="Nota do starter">${p.score}</span>${p.locked ? "" : acts(p.id, p.name)}</div></div>`).join("");
   const shared = t.shared.length
     ? `<div class="st-foot" title="Fraquezas em comum no time">⚠ ${t.shared.slice(0, 3).map((s) => `<span class="st-w">${chip(s.type)} ×${s.count}</span>`).join(" ")}</div>` : "";
@@ -116,7 +118,7 @@ export function starterSection(t: TeamSuggestion | null | undefined, assets: Ass
   const banned = t.banned.length
     ? `<button type="button" class="st-foot st-unban" data-st-unban title="Excluídos: ${esc(t.banned.map((b) => b.name).join(", "))}. Clique para liberar todos">✕ ${t.banned.length}</button>` : "";
   return `<section>${head(`${t.spent}/${t.budget}${t.filter ? ` · ${esc(t.filter)}` : ""}`)}`
-    + `<div class="frame starters" title="Nota: força competitiva do estágio final (Smogon), lista da comunidade, IVs, passiva, golpes de ovo e Pokérus. ✓ = já no seu time; o resto completa.">${rows}`
+    + `<div class="frame starters" title="Nota: força no PokeRogue do estágio final (atributos, golpes com os de ovo, habilidade e passiva), lista da comunidade, IVs, passiva, golpes de ovo e Pokérus. ✓ = já no seu time; o resto completa.">${rows}`
     + `<div class="st-foot" title="Tipos que o time acerta super efetivo">Cobre ${t.covers.length}/18 tipos</div>${shared}${missing}${banned}</div>${tierList}${cheap}</section>`;
 }
 
@@ -160,18 +162,18 @@ export function gtsSection(rows: GtsRow[] | null, assets: Assets): string {
         + `<span class="gts-s"><span>${o.best ? `<i class="st">★</i>` : ""}<em class="${delta >= 0 ? "gp" : "gn"}">${delta >= 0 ? "+" : ""}${delta}</em>${nat}</span>`
         + `${o.ivSum !== null ? `<em class="iv">${o.ivSum}</em>` : ""}</span></span>`;
     }).join("") + `</div>`).join("");
-  return `<section><h2>GTS</h2><div class="card gts">${body}</div></section>`;
+  return `<details class="sec" data-fold="gts" open><summary><h2>GTS</h2></summary><div class="card gts">${body}</div></details>`;
 }
 
 export function nextBiomeSection(list: NextBiome[] | null | undefined): string {
   if (!list || !list.length) return "";
   const pct = (p: number) => `${p >= 0.1 ? Math.round(p * 100) : (p * 100).toFixed(1).replace(".", ",")}%`;
-  return `<section><h2>Próximo bioma</h2><div class="grid">${list.map((n) => {
+  return `<details class="sec" data-fold="next" open><summary><h2>Próximo bioma</h2></summary><div class="grid">${list.map((n) => {
     const tip = [n.catches.length ? `Bons pro time: ${n.catches.join(", ")}` : "Nenhuma captura que tape buraco do time", `Treinadores em ~${Math.round(n.trainer * 100)}% das ondas comuns`].join(". ");
     return `<div class="card nb${n.huntNames.length ? " hunt" : ""}${n.best ? " best" : ""}" title="${esc(tip)}"><div class="name">${n.best ? "★ " : ""}${esc(BIOME_NAMES[n.biome] ?? `Bioma ${n.biome}`)}<span class="lv">${pct(n.chanceNoMap)} sem Mapa</span></div>`
     + (n.huntNames.length ? `<ul class="reasons"><li>Caça: ${n.huntNames.map(esc).join(", ")}</li></ul>` : "")
     + (n.catches.length ? `<div class="meta nb-c">◎ ${esc(n.catches.slice(0, 2).join(", "))}</div>` : "")
     + `<div class="meta">${n.uncaught} ${n.uncaught === 1 ? "espécie que falta" : "espécies que faltam"} na sua Dex</div></div>`;
   }).join("")}</div>`
-    + `<p class="meta">Com Mapa você escolhe entre os que aparecerem.</p></section>`;
+    + `<p class="meta">Com Mapa você escolhe entre os que aparecerem.</p></details>`;
 }
