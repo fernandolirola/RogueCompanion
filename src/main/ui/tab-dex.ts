@@ -85,9 +85,9 @@ function card(r: DexRow, assets?: Assets, arts?: Map<number, CardArt | null> | n
   const iv = ivTotal(r);
   const nat = countNatures(r.natureAttr);
   const tip = got
-    ? [`${r.name} #${no}`, `IVs ${r.ivs.map((v, i) => `${STAT_LABELS[i]} ${v}`).join(", ")}`, `${nat} ${plural(nat, "natureza", "naturezas")}`, `Hab. ${abilities(r.abilityAttr)}`,
-      passiveUnlocked(r) ? "Passiva liberada" : `${r.candyCount}/${cost ?? "?"} doces para a passiva`].join(". ")
-    : `${r.name} #${no}. Não capturado`;
+    ? [`${r.name} #${no}`, `IVs ${r.ivs.map((v, i) => `${STAT_LABELS[i]} ${v}`).join(" ")}`, `${nat} ${plural(nat, "natureza", "naturezas")} · Hab. ${abilities(r.abilityAttr)}`,
+      passiveUnlocked(r) ? "Passiva liberada" : `Passiva: ${r.candyCount}/${cost ?? "?"} doces`].join("\n")
+    : `${r.name} #${no}\nNão capturado`;
 
   let foot = "";
   if (got) {

@@ -117,7 +117,7 @@ export function renderSheet(
       + `</details>`).join("")}</section>`
     : "";
 
-  const whereSec = `<section><h2 title="Chances sem contar a sorte (Luck). Em ondas altas ele pode vir já evoluído.">Onde encontrar</h2>${where}</section>`;
+  const whereSec = `<section><h2 title="Chances sem contar a sorte (Luck)\nEm ondas altas pode vir já evoluído">Onde encontrar</h2>${where}</section>`;
   const todoSec = `<section><h2>O que falta</h2>${progressHtml(d)}</section>`;
   h += caught ? todoSec + whereSec + routeHtml : whereSec + routeHtml + todoSec;
   return h + `</div>`;

@@ -25,10 +25,10 @@ function strip(r: RunRecord, assets?: Assets): string {
   const waves = r.waves.slice(-40);
   if (!waves.length) return "";
   const ball = assets?.item("pb") ?? "";
-  return `<div class="wstrip" aria-label="Ondas da run" title="Cor: HP do time no fim da onda. Bola: captura. ◆: item. Borda dourada: chefe.">${waves.map((w) => {
+  return `<div class="wstrip" aria-label="Ondas da run" title="Cor: HP do time no fim da onda\nBola: captura · ◆: item\nBorda dourada: chefe">${waves.map((w) => {
     const hp = avg(w.teamHpPct);
     const cls = hp > 50 ? "ok" : hp > 20 ? "meh" : "bad";
-    const tip = [`Onda ${w.wave}`, w.enemies.join(", "), w.captured.length ? `capturou ${w.captured.join(", ")}` : "", w.reward ? `pegou ${w.reward}` : "", `${hp}% de HP no fim`].filter(Boolean).join(". ");
+    const tip = [`Onda ${w.wave}`, w.enemies.join(", "), w.captured.length ? `capturou ${w.captured.join(", ")}` : "", w.reward ? `pegou ${w.reward}` : "", `${hp}% de HP no fim`].filter(Boolean).join("\n");
     return `<span class="wt ${cls}${w.wave % 10 === 0 ? " boss" : ""}" title="${esc(tip)}"><b>${w.wave}</b>`
       + (w.captured.length ? (ball ? `<img src="${ball}" alt="captura">` : `<i class="cap">●</i>`) : "")
       + (w.reward ? `<i class="gift">◆</i>` : "") + `</span>`;
@@ -71,7 +71,7 @@ export function luck(r: RunRecord): string {
   if (t.length < 3) return "";
   const exp = t.reduce((a, x) => a + x.chance, 0), got = t.filter((x) => x.caught).length;
   const diff = got - exp, cls = diff >= 1 ? "good" : diff <= -1 ? "bad" : "";
-  return `<div class="meta luck ${cls}" tabindex="0" title="${t.length} bolas. Pela chance mostrada, o esperado era ${exp.toFixed(1).replace(".", ",")} capturas; saíram ${got}.">🎲 ${got}/${exp.toFixed(1).replace(".", ",")}</div>`;
+  return `<div class="meta luck ${cls}" tabindex="0" title="${t.length} bolas\nEsperado ${exp.toFixed(1).replace(".", ",")} capturas, saíram ${got}">🎲 ${got}/${exp.toFixed(1).replace(".", ",")}</div>`;
 }
 
 function summary(r: RunRecord, title: string, past: RunRecord[] = [], chart = true): string {
@@ -98,7 +98,7 @@ export function renderRun(current: RunRecord | null, past: RunRecord[], assets?:
     if (!current) h += `<section><h2>Última run</h2>${summary(last, `Onda alcançada, ${esc(fmtDate(last.startedAt))}`, past.slice(0, -1))}</section>`;
     h += `<section><h2>Runs anteriores</h2>${history(past, current)}<details class="more fold" data-runs${tableOpen ? " open" : ""}><summary>Runs (${past.length})</summary><ul class="runl">`
       + [...past].reverse().map((r) => { const caps = r.waves.reduce((n, w) => n + w.captured.length, 0);
-        return `<li title="${esc([fmtDate(r.startedAt), MODE_NAMES[r.modeId ?? -1] ?? "", `${caps} ${plural(caps, "captura", "capturas")}`, r.defeat ? `Derrota para ${r.defeat.enemy}${r.defeat.move ? `, ${r.defeat.move}` : ""}` : ""].filter(Boolean).join(". "))}">`
+        return `<li title="${esc([fmtDate(r.startedAt), MODE_NAMES[r.modeId ?? -1] ?? "", `${caps} ${plural(caps, "captura", "capturas")}`, r.defeat ? `Derrota para ${r.defeat.enemy}${r.defeat.move ? `, ${r.defeat.move}` : ""}` : ""].filter(Boolean).join("\n"))}">`
           + `<b>${r.reachedWave}</b><span>${esc(MODE_NAMES[r.modeId ?? -1] ?? "")}</span><small>${esc(fmtDate(r.startedAt).split(" ")[0].replace(",", ""))}</small>${r.defeat ? `<em>✕ ${esc(r.defeat.enemy)}</em>` : ""}</li>`; }).join("")
       + `</ul></details><button type="button" class="btn" data-act="export-all">Exportar todas</button></section>`;
   }

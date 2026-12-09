@@ -33,7 +33,7 @@ export function teamSection(t: TeamAnalysis | null | undefined, assets: { typeBa
       + (t.suggest.length ? `<div class="tm-row cov">Cobrir com:${t.suggest.slice(0, 3).map((x) => `<span class="cv" title="Golpes de ${TYPE_LABELS[x.type] ?? "?"} acertam super efetivo ${x.covers.length} desses tipos">${chip(x.type)}<b>${x.covers.length}</b></span>`).join("")}</div>` : "")
     : `<div class="meta">Nenhum.</div>`;
   const names = (xs: number[]) => xs.map((x) => TYPE_LABELS[x] ?? "?").join(", ");
-  const catchRow = catches.length ? `<div class="tm-row cov catch">Capturar:${catches.map((c) => {
+  const catchRow = catches.length ? `<div class="tm-row cov tm-catch">Capturar:${catches.map((c) => {
     const tip = [c.stage !== c.name ? `Evolui para ${c.stage}` : "", c.covers.length ? `Cobre ${names(c.covers)}` : "", c.resists.length ? `Resiste a ${names(c.resists)}` : "",
       RARITY_LABELS[c.tier] ?? "", c.biome == null ? "Aparece aqui" : `Aparece em ${BIOME_NAMES[c.biome] ?? `Bioma ${c.biome}`}`].filter(Boolean).join(". ");
     const icon = assets.icon(c.iconKey, c.iconFrame);
@@ -146,24 +146,28 @@ export function encounterSection(a: EncounterAdvice | null): string {
   return `<section><h2>Evento</h2><div class="card me${a.warn ? " warn" : ""}" title="${esc(a.tip)}"><span class="me-t">${esc(a.name)}</span><span class="me-p">${n}<b>${esc(a.label)}</b></span></div></section>`;
 }
 
-/** GTS: uma linha por membro com 3 chips; detalhes no tooltip, "manter" quando nenhuma troca compensa. */
+/** GTS: uma linha por membro com 3 ofertas; o número é o total da forma final contra o seu, o resto vai no tooltip. */
 export function gtsSection(rows: GtsRow[] | null, assets: Assets): string {
   if (!rows || !rows.length) return "";
   const ic = (m: MonSnap) => { const u = assets.icon(m.iconKey, m.iconFrame); return u ? `<img src="${u}" alt="">` : ""; };
-  const body = rows.map((r) => `<div class="gts-row${r.keep ? " keep" : ""}"><span class="gts-mine" title="${esc(`Trocar ${r.mine.name} (Nv${r.mine.level}, forma final ${r.mineBst})${r.keep ? ". Nenhuma oferta compensa" : ""}`)}">${ic(r.mine)}${r.keep ? `<b class="kp">manter</b>` : ""}<i>→</i></span>`
+  const body = rows.map((r) => `<div class="gx-row${r.keep ? " keep" : ""}"><span class="gx-me" title="${esc(`${r.mine.name} Nv${r.mine.level}${r.keep ? "\nNenhuma oferta compensa" : ""}`)}">${ic(r.mine)}${r.keep ? `<b>manter</b>` : ""}</span><span class="gx-arr" aria-hidden="true">→</span><div class="gx-offers">`
     + r.offers.map((o, i) => {
       const e = o.mon.nature != null ? natureEffect(o.mon.nature) : null;
-      const tip = [`${o.mon.name} Nv${o.mon.level}`, o.finalName !== o.mon.name ? `vira ${o.finalName}` : "", `total ${o.finalBst} (o seu: ${r.mineBst})`,
-        o.ivSum !== null ? `IVs ${o.ivSum}/186` : "", o.mon.nature != null ? `${NATURE_NAMES[o.mon.nature]}${e ? ` +${STAT_LABELS[e.up]} −${STAT_LABELS[e.down]}` : ""}` : "",
-        o.mon.abilityName && o.mon.abilityName !== "?" ? o.mon.abilityName : "", o.fit ? `Bom pro time: ${o.fit}` : "", ...o.reasons].filter(Boolean).join(". ");
       const delta = o.finalBst - r.mineBst;
-      const nat = o.natureVerdict === "boa" ? `<u class="gp">▲</u>` : o.natureVerdict === "ruim" ? `<u class="gn">▼</u>` : "";
-      const dots = (o.reasons.length ? `<s class="dx"></s>` : "") + (o.strongFit ? `<s class="fit"></s>` : "");
-      return `<span class="gts-o${o.best ? " best" : i === 0 && o.score > 0 ? " top" : ""}" title="${esc(tip)}">${ic(o.mon)}`
-        + `${o.mon.shiny ? `<i class="sh">✦</i>` : ""}${dots ? `<span class="dots">${dots}</span>` : ""}`
-        + `<span class="gts-s"><span>${o.best ? `<i class="st">★</i>` : ""}<em class="${delta >= 0 ? "gp" : "gn"}">${delta >= 0 ? "+" : ""}${delta}</em>${nat}</span>`
-        + `${o.ivSum !== null ? `<em class="iv">${o.ivSum}</em>` : ""}</span></span>`;
-    }).join("") + `</div>`).join("");
+      // Uma informação por linha, na ordem em que se decide: o que vira, quanto ganha, IVs e natureza, e por que vale.
+      const nat = o.mon.nature != null ? `${NATURE_NAMES[o.mon.nature]}${e ? ` ▲${STAT_LABELS[e.up]} ▼${STAT_LABELS[e.down]}` : ""}${o.natureVerdict ? `, ${o.natureVerdict}` : ""}` : "";
+      const tip = [
+        `${o.best ? "★ " : ""}${o.mon.name} Nv${o.mon.level}${o.finalName !== o.mon.name ? ` → ${o.finalName}` : ""}`,
+        `Total ${delta >= 0 ? "+" : ""}${delta}${o.ivSum !== null ? ` · IVs ${o.ivSum}` : ""}`,
+        nat,
+        o.reasons.length ? `🔵 ${o.reasons.map((x) => x.split(" | ")[0]).join(", ")}` : "",
+        o.fit ? `🟢 ${o.fit}` : "",
+      ].filter(Boolean).join("\n");
+      const marks = (o.reasons.length ? `<i class="m-dex"></i>` : "") + (o.strongFit ? `<i class="m-fit"></i>` : "");
+      return `<span class="gx-o${o.best ? " best" : i === 0 && o.score > 0 ? " top" : ""}" tabindex="0" title="${esc(tip)}">${ic(o.mon)}`
+        + `${o.mon.shiny ? `<i class="gx-sh">✦</i>` : ""}${marks ? `<span class="gx-m">${marks}</span>` : ""}`
+        + `<span class="gx-n"><b class="${delta > 0 ? "pos" : ""}">${delta > 0 ? "+" : ""}${delta}</b>${o.ivSum !== null ? `<small>${o.ivSum}</small>` : ""}</span></span>`;
+    }).join("") + `</div></div>`).join("");
   return `<details class="sec" data-fold="gts" open><summary><h2>GTS</h2></summary><div class="card gts">${body}</div></details>`;
 }
 

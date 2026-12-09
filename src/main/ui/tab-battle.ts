@@ -51,8 +51,8 @@ function rarity(t: number | null | undefined, pct: number | null | undefined): s
   const lit = (t % 5) + 1 + (t >= 5 ? 1 : 0);
   const pips = Array.from({ length: 5 }, (_, i) => `<i${i < Math.min(5, lit) ? ' class="on"' : ""}></i>`).join("");
   const p = pct == null ? "" : pct >= 10 ? `${Math.round(pct)}%` : `${pct.toFixed(1).replace(".", ",")}%`;
-  const title = p ? `Chance de aparecer num encontro deste bioma agora: ${p}, sem contar a sorte` : "Raridade no bioma atual";
-  return `<span class="rar r${t}" title="${RARITY_LABELS[t]}. ${title}">${pips}<em>${RARITY_LABELS[t]}</em>${p ? `<b>${p}</b>` : ""}</span>`;
+  const title = p ? `\n${p} por encontro neste bioma` : "";
+  return `<span class="rar r${t}" title="${RARITY_LABELS[t]}${title}">${pips}<em>${RARITY_LABELS[t]}</em>${p ? `<b>${p}</b>` : ""}</span>`;
 }
 
 /** Última bola: cada rolagem do jogo contra o que precisava. Rolagem e limite em % para ler rápido; números exatos na dica. */
@@ -149,8 +149,8 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
       ? `${sw.moveName ?? "?"} ${Math.max(1, Math.round(sw.turns))}t · ${Math.round(sw.win * 100)}% vs ${Math.round(sw.nowWin * 100)}%`
       : `−${sw.takes}% vs −${sw.mineTakes}%`;
     const tip = sw.kind === "race"
-      ? `${me.name} perde a corrida (${Math.round(sw.nowWin * 100)}% de vencer). ${sw.name} entra levando até ${sw.takes}%, usa ${sw.moveName}: ${turnsText(sw.turns)} contando a troca e ${Math.round(sw.win * 100)}% de vencer`
-      : `${me.name} pode cair neste turno e ninguém vence a corrida. ${sw.name} leva até ${sw.takes}%; ${me.name} levaria ${sw.mineTakes}%`;
+      ? `${me.name} perde a corrida (${Math.round(sw.nowWin * 100)}%)\n${sw.name} entra levando até ${sw.takes}%\n${sw.moveName}: ${turnsText(sw.turns)}, ${Math.round(sw.win * 100)}% de vencer`
+      : `${me.name} pode cair neste turno\n${sw.name} leva até ${sw.takes}% (${me.name}: ${sw.mineTakes}%)`;
     return `<div class="ans pick swapc${flash ? " flash" : ""}" title="${esc(tip)}" tabindex="0"><div class="pk">${icon(to, "ic bob")}<div class="who">⚠ ${esc(me.name)} sai</div>`
       + `<div class="move">${esc(sw.name)}</div><span class="mult swp" aria-hidden="true">⇄</span></div>`
       + `<div class="hp2" role="img" aria-label="${esc(sw.name)} leva até ${sw.takes}%"><i class="keep" style="width:${Math.max(0, hpTo - sw.takes)}%"></i><i class="hit" style="width:${Math.min(sw.takes, hpTo)}%"></i></div>`
@@ -169,7 +169,7 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
       const planTxt = c.planPct != null ? `${Math.round(c.planPct * 100)}%` : c.ballPct != null ? `${Math.round(c.ballPct * 100)}%` : "";
       // Linha de baixo: a sequência do plano e a chance total; na bola, só a chance da bola.
       const sub = c.step === "hold" ? "Sem dano"
-        : c.step === "ball" ? (c.ballPct != null ? `${Math.round(c.ballPct * 100)}% por bola${c.planPct != null && Math.round(c.planPct * 100) > Math.round(c.ballPct * 100) ? ` · ${planTxt} até ${CATCH_TURNS}t` : ""}` : "")
+        : c.step === "ball" ? (c.ballPct != null ? `${Math.round(c.ballPct * 100)}% por bola${c.planPct != null && Math.round(c.planPct * 100) > Math.round(c.ballPct * 100) ? ` · ${planTxt} em ${c.throws ?? CATCH_TURNS} bolas` : ""}` : "")
         : [c.step === "switch" && c.moveName ? c.moveName : "", c.leave ? `sobra ${c.leave[0] === c.leave[1] ? c.leave[0] : `${c.leave[0]}–${c.leave[1]}`}%` : "", c.koChance > 0 ? `${Math.round(c.koChance * 100)}% KO` : "", planTxt ? `🎯 ${c.ball != null ? `${BALL_NAMES[c.ball] ?? "?"} ` : ""}${planTxt}` : ""].filter(Boolean).join(" · ");
       if (c.step === "weaken" && c.leave) { const cur = Math.round((byUid.get(c.targetUid)?.hpFraction ?? 1) * 100); preview.set(c.targetUid, [Math.max(0, cur - c.leave[1]), Math.max(0, cur - c.leave[0])]); }
       const who = c.step === "switch" ? byUid.get(c.switchTo?.uid ?? -1) ?? me : me;
@@ -202,7 +202,7 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
     const mine = v.mine ? (v.mine[0] === v.mine[1] ? `${v.mine[0]}` : `${v.mine[0]}–${v.mine[1]}`) : "?";
     const est = v.theirsEstimated ? "~" : "";
     const estTip = v.theirsEstimated ? "Nem todos os golpes dele foram vistos: conta também um STAB de 80 de poder" : "Pior golpe visto";
-    const raceTip = v.race ? `${Math.round(v.win * 100)}% de derrubar antes de cair (rolagem, erros e ordem de turno)` : "";
+    const raceTip = v.race ? `${Math.round(v.win * 100)}% de derrubar antes de cair` : "";
     const raceTag = v.race ? `<b class="race ${v.race}" title="${raceTip}">${v.race === "win" ? "✓" : v.race === "lose" ? "✕" : "≈"}</b>` : "";
     const hits = v.shieldAt !== null
       ? `<div class="hits"><span>🛡 <b>${mine}</b>${v.allHits ? ` <small title="Golpes até o nocaute, escudo por escudo">KO ~${v.allHits}</small>` : ""}</span><span title="${estTip}">Ele <b>${v.theirs === null ? "?" : est + v.theirs}</b></span></div>`
@@ -214,7 +214,7 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
     if (fightMatters && p.plan) extras.push(planLine(p.plan));
     if (sw && sw.kind === "faster") extras.push(`<div class="alt power" title="${esc(`${sw.name} usa ${sw.moveName}: ${turnsText(sw.turns)} contando a troca, contra ${turnsText(sw.now)} agora`)}">⇄ <b>${esc(sw.name)}</b> ${Math.max(1, Math.round(sw.turns))}t vs ${Math.max(1, Math.round(sw.now))}t</div>`);
     if (p.ppLeft !== undefined && p.ppLeft <= 3) extras.push(`<div class="alt"><span class="pp" title="PP restantes${p.alt ? `. Depois: ${esc(p.alt.moveName)} ${p.alt.damagePct}%` : ""}">⚠ PP ${p.ppLeft}</span></div>`);
-    const spdTip = `${p.actsFirst ? "Ataca primeiro" : "Ataca depois"}${me && target ? `. Velocidade ${speedOf(me, b)} vs ~${speedOf(target, b)}${b.trickRoom ? ". Trick Room" : ""}` : ""}${p.variable && !showHidden ? ". Poder variável, valor estimado" : ""}`;
+    const spdTip = `${p.actsFirst ? "Ataca primeiro" : "Ataca depois"}${me && target ? ` · Vel. ${speedOf(me, b)} vs ~${speedOf(target, b)}${b.trickRoom ? " (Trick Room)" : ""}` : ""}${p.variable && !showHidden ? "\nPoder variável, estimado" : ""}`;
     put(p.targetUid, `<div class="ans pick${changed ? " flash" : ""}"><div class="pk">${icon(me, "ic bob")}<div class="who">${esc(me?.name ?? "?")} →${abilityWarning(target) ? ` <span class="abw" tabindex="0" title="${esc(`${target!.abilityName}: ${abilityWarning(target)}`)}">⚠</span>` : ""}</div>`
       + `<div class="move">${esc(p.moveName)}${p.hits ? `<small class="mk" title="Acertos em média, já somados">×${String(Math.round(p.hits * 10) / 10).replace(".", ",")}</small>` : ""}${p.drawback ? `<small class="mk" title="${DRAWBACK[p.drawback][1]}">${DRAWBACK[p.drawback][0]}</small>` : ""}</div>${p.effectiveness === 1 ? "" : `<span class="mult ${m.cls}">${m.text}</span>`}</div>`
       + `<div class="stat"><div class="why"><span class="spd" tabindex="0" title="${esc(spdTip)}" aria-label="${p.actsFirst ? "ataca primeiro" : "ataca depois"}">${p.actsFirst ? "⚡" : "🐢"}</span>${dmgTxt}${dmgTxt && verdict ? " " : ""}${verdict}${hitTxt(v.hit)}${p.variable && !showHidden ? " ~" : ""}${v.lost ? ` <b class="slp" tabindex="0" title="${esc(`${me?.name ?? "?"} ${me?.statusEffect === 5 ? "está congelado" : "está dormindo"}: perde ~${lostN} ${lostN === 1 ? "turno" : "turnos"} antes de agir${showHidden ? "" : " (média; o contador do jogo é escondido)"}. A corrida já conta isso`)}">${me?.statusEffect === 5 ? "❄" : "💤"} ${lostN}t</b>` : ""}${v.para ? ` <b class="slp" tabindex="0" title="Paralisado: perde 1 turno em 4. A corrida já conta isso">⚡¼</b>` : ""}</div>${hits}</div>`
@@ -240,7 +240,7 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
     const dropped = !!kept && kept.uid !== f.uid && !input.keep!.has(f.uid);
     const verdictText = dropped ? "Derrubar" : f.shieldUp ? "Quebre o escudo" : f.catchLater ? "Capturar depois" : "Vale capturar";
     const why = reasons.map((r) => r.split(" | ").join(": ")).join(". ");
-    const verdictTip = dropped ? `Também vale capturar (${why}), mas a bola só funciona com um inimigo em campo. Fica ${kept!.name}, que vale mais` : why;
+    const verdictTip = dropped ? `Só um pode ser capturado: fica ${kept!.name}${why ? `\nEste também valia: ${why}` : ""}` : reasons.map((r) => r.split(" | ").join(": ")).join("\n");
     const verdict = canCatch && worth ? `<span class="verdict ${dropped ? "drop" : "yes"}${!dropped && (f.catchLater || f.shieldUp) ? " later" : ""}" tabindex="0" title="${esc(verdictTip)}">${verdictText}</span>` : "";
     const hpText = showHidden && Number.isFinite(f.hp) ? `${f.hp}/${f.maxHp}` : `${Math.round(f.hpFraction * 100)}%`;
     const info = [
@@ -258,8 +258,11 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
       + (answers.get(f.uid) ?? []).join("");
     if (worth && canCatch && !dropped) {
       const body = (f.shieldUp ? `<p class="foes-note" title="O jogo só aceita Poké Ball em chefe sem escudo">🛡 Bola depois de quebrar ${f.boss && f.boss.index > 1 ? `os ${f.boss.index} escudos` : "o escudo"}.</p>` : "")
-        + (input.catchCtx && !f.shieldUp && (f.catchRate ?? 0) > 0 ? ballRow(f, input.catchCtx, true) : "");
-      if (body) h += `<div class="catch">${body}</div>`;
+        + (input.catchCtx && !f.shieldUp && (f.catchRate ?? 0) > 0 ? ballRow(f, input.catchCtx, true, planBall(f.uid)) : "");
+      // Motivo curto à vista (até os dois-pontos); o texto inteiro fica na dica.
+      const chips = reasons.map((r) => { const [t, tip] = r.split(" | "); const i = t.indexOf(":"); const short = i > 0 ? t.slice(0, i) : t;
+        return `<li tabindex="0" title="${esc(tip ? `${t}\n${tip}` : t)}">${esc(short)}</li>`; }).join("");
+      h += `<div class="catch"><ul class="reasons">${chips}</ul>${body}</div>`;
     }
     const ivs = showHidden && f.ivs
       ? `<div class="ivs">${f.ivs.map((v, i) => `<div class="iv"><div class="bar"><i class="${v >= 28 ? "hi" : v <= 6 ? "lo" : ""}" style="height:${Math.round((v / 31) * 100)}%"></i>`
@@ -330,24 +333,30 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
     if (!t || t.pct <= 0) return "";
     const who = byUid.get(t.targetUid);
     const name = t.estimated ? `STAB ${TYPE_LABELS[t.type] ?? "?"}` : t.moveName;
-    const tip = `${t.estimated ? "Nenhum golpe dele visto: estimado com 80 de poder. " : `Golpe mais provável pela IA do jogo (${Math.round((t.chance ?? 1) * 100)}%). `}${name} tira até ${t.pct}% de ${who?.name ?? "?"}${t.tank ? `. Do banco, ${t.tank.name} leva só ${t.tank.pct}%` : ""}`;
+    const tip = `${name}: até ${t.pct}% em ${who?.name ?? "?"}\n${t.estimated ? "Nenhum golpe visto, estimado" : `${Math.round((t.chance ?? 1) * 100)}% de chance de usar`}${t.tank ? `\n⇄ ${t.tank.name} leva ${t.tank.pct}%` : ""}`;
     return `<div class="threat${t.estimated ? " est" : ""}" title="${esc(tip)}">⚔ <b>${esc(name)}</b> ${t.estimated ? "~" : ""}${t.pct}%${who ? ` em ${esc(who.name)}` : ""}${t.tank ? ` <span class="tank">⇄ ${icon(byUid.get(t.tank.uid), "ic xs")}${t.tank.pct}%</span>` : ""}${info ? ` <span class="ab">· ${info}</span>` : ""}</div>`;
   }
 
-  function ballRow(f: MonSnap, c: NonNullable<BattleInput["catchCtx"]>, compact = false): string {
+  /** Bola do plano de captura deste alvo, para o chip bater com o texto do plano. */
+  function planBall(uid: number): number | null {
+    for (const p of input.picks) if ("catchStep" in p && p.catchStep.targetUid === uid && p.catchStep.ball != null) return p.catchStep.ball;
+    return null;
+  }
+
+  function ballRow(f: MonSnap, c: NonNullable<BattleInput["catchCtx"]>, compact = false, planned: number | null = null): string {
     const owned = BALL_MULTIPLIERS.map((mult, i) => ({ i, p: catchChance(f, mult, c.dexCount, c.charm, c.daily, c.fresh) })).filter((x) => c.balls[x.i] > 0);
     if (c.balls[4] > 0) owned.push({ i: 4, p: 1 });
     if (!owned.length) return `<div class="balls"><span class="meta">Sem bolas no inventário.</span></div>`;
     // Mesma escolha do cartão de captura: raridade da bola contra o valor do alvo.
     const pick = pickBall(f, c);
-    const best = owned.find((x) => x.i === pick?.i) ?? owned[0];
+    const best = owned.find((x) => x.i === (planned ?? pick?.i)) ?? owned[0];
     // Na dupla só a bola sugerida cabe; as outras ficam na dica.
     const shown = compact ? owned.filter((x) => x.i === best.i) : owned;
     const rest = compact ? owned.filter((x) => x.i !== best.i).map(({ i, p }) => `${BALL_NAMES[i]} ${p >= 0.995 ? 100 : Math.round(p * 100)}%`).join(", ") : "";
     const cells = shown.map(({ i, p }) => {
       const u = assets.item(BALL_FRAMES[i]);
       const txt = p >= 0.995 ? "100%" : `${Math.round(p * 100)}%`;
-      return `<span class="ball${i === best.i ? " best" : ""}" title="${BALL_NAMES[i]} Ball: ${txt}, você tem ${c.balls[i]}${i === best.i ? ". Sugerida" : ""}${rest ? `. Outras: ${rest}` : ""}">${u ? `<img src="${u}" alt="${BALL_NAMES[i]}">` : `${BALL_NAMES[i]} `}${txt}<small>×${c.balls[i]}</small></span>`;
+      return `<span class="ball${i === best.i ? " best" : ""}" title="${i === best.i ? "★ " : ""}${BALL_NAMES[i]} Ball ${txt} · você tem ${c.balls[i]}${rest ? `\nOutras: ${rest}` : ""}">${u ? `<img src="${u}" alt="${BALL_NAMES[i]}">` : `${BALL_NAMES[i]} `}${txt}<small>×${c.balls[i]}</small></span>`;
     }).join("");
     return `<div class="balls" aria-label="Chance de captura por bola">${cells}</div>`;
   }

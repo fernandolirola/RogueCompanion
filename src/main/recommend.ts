@@ -63,6 +63,8 @@ export type CatchStep = {
   /** Bola sugerida (índice de BALL_NAMES) e a sequência do plano escolhido, curta (ex.: "↓ → ●"). */
   ball?: number | null; seq?: string;
   planPct?: number;
+  /** Bolas que cabem no plano (turnos que sobram ou bolas que você tem): o planPct é jogando todas. */
+  throws?: number;
   /** step "switch": quem entra para capturar. */
   switchTo?: { uid: number; name: string } | null;
 };
@@ -608,7 +610,7 @@ function planFor(me: MonSnap, best: Opt | null, b: BattleSnap, dmg: DmgFn, eff: 
       const after = evaluate(me, best.target, best.move, b, dmg, inc, atkMult(up) / atkMult(cur));
       if (after && after.turns + 1 < best.turns - 0.2 && hitsTaken >= Math.ceil(after.turns) + 1) {
         return { moveName: m.name, kind: "boost", text: `+${m.boost!.stages} ${BOOST_PT[stat]} → ${best.move.name} ×${Math.max(1, Math.ceil(after.turns - 0.05))}: ${shortTurns(after.turns + 1)} vs ${shortTurns(best.turns)}`,
-          tip: `+${m.boost!.stages} ${BOOST_PT[stat]}, depois ${best.move.name} em ${fmtTurns(after.turns)}. Contando este turno: ${fmtTurns(after.turns + 1)}, contra ${fmtTurns(best.turns)} atacando já` };
+          tip: `+${m.boost!.stages} ${BOOST_PT[stat]}, depois ${best.move.name}\n${fmtTurns(after.turns + 1)} com este turno, contra ${fmtTurns(best.turns)} atacando já` };
       }
     }
   }
@@ -809,7 +811,7 @@ function catchActions(me: MonSnap, foe: MonSnap, st: CState, b: BattleSnap, dmg:
   return out;
 }
 
-type CPlan = { score: number; p: number; first: CAction | null; seq: string; ball: { i: number; p: number } | null; turns: number; balls: number };
+type CPlan = { score: number; p: number; first: CAction | null; seq: string; ball: { i: number; p: number } | null; turns: number; balls: number; throws: number };
 
 /**
  * Melhor sequência para um Pokémon que fica em campo: até 2 preparos e depois bolas até o horizonte.
@@ -845,7 +847,7 @@ function planCatchFor(me: MonSnap, foe: MonSnap, b: BattleSnap, dmg: DmgFn, eff:
     const score = p - balls * ballCost(ball.i, ctx) / ballValue(foe, ctx) * 0.3 - turns * (0.02 + 0.3 * incPct / 100) - 0.5 * faint;
     if (!best || score > best.score) {
       const seq = [...pre.map((a) => (a.kind === "weaken" ? "↓" : "Zz")), "●"].join(" → ");
-      best = { score, p, first: pre[0] ?? null, seq, ball: chanceAt(end), turns, balls };
+      best = { score, p, first: pre[0] ?? null, seq, ball: chanceAt(end), turns, balls, throws: n };
     }
   };
   const s0: CState = { hp: currentHpOf(foe), status: foe.statusEffect ?? 0 };
@@ -880,14 +882,14 @@ function catchPlanner(b: BattleSnap, foe: MonSnap, dmg: DmgFn, eff: EffFn, ctx: 
   const { plan, switchTo, actor } = pick;
   const pct0 = Math.round(plan.p * 100);
   const ballName = plan.ball ? ["Poké", "Great", "Ultra", "Rogue", "Master"][plan.ball.i] : "";
-  const common = { ...base, ballPct: plan.ball?.p ?? null, ball: plan.ball?.i ?? null, seq: plan.seq, planPct: plan.p, danger: false };
-  const tipEnd = `${plan.seq.replace(/●/, `${ballName} Ball`)}: ${pct0}% em ${CATCH_H} turnos, ~${Math.max(1, Math.round(plan.balls * 10) / 10)} bola(s)`;
+  const common = { ...base, ballPct: plan.ball?.p ?? null, ball: plan.ball?.i ?? null, seq: plan.seq, planPct: plan.p, throws: plan.throws, danger: false };
+  const tipEnd = `${plan.seq.replace(/●/, `${ballName} Ball`)}\n${pct0}% jogando até ${plan.throws} ${plan.throws === 1 ? "bola" : "bolas"}, ~${String(Math.max(1, Math.round(plan.balls * 10) / 10)).replace(".", ",")} em média`;
   if (switchTo) {
-    return { actor, step: { ...common, step: "switch", moveName: plan.first?.label ?? null, leave: null, koChance: 0, switchTo: { uid: switchTo.uid, name: switchTo.name }, tip: `Troque para ${switchTo.name}, que prepara melhor ou apanha menos. Depois ${tipEnd}` } };
+    return { actor, step: { ...common, step: "switch", moveName: plan.first?.label ?? null, leave: null, koChance: 0, switchTo: { uid: switchTo.uid, name: switchTo.name }, tip: `Troque para ${switchTo.name}, que prepara melhor\nDepois ${tipEnd}` } };
   }
   const f = plan.first;
-  if (!f) return { actor, step: { ...common, step: "ball", moveName: null, leave: null, koChance: 0, tip: `Bola já. ${tipEnd}` } };
-  return { actor, step: { ...common, step: f.kind, moveName: f.label, leave: f.leave, koChance: f.ko, tip: `${f.label} primeiro. ${tipEnd}` } };
+  if (!f) return { actor, step: { ...common, step: "ball", moveName: null, leave: null, koChance: 0, tip: `Bola já\n${tipEnd}` } };
+  return { actor, step: { ...common, step: f.kind, moveName: f.label, leave: f.leave, koChance: f.ko, tip: `${f.label} primeiro\n${tipEnd}` } };
 }
 
 function verdictOf(o: Opt, inc: Incoming): Verdict {

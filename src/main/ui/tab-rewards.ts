@@ -11,7 +11,7 @@ function card(s: ScoredReward, badge: string | null, assets?: Assets): string {
     + `<div class="name">${esc(s.name)}${cost}${badge ? `<span class="verdict yes">${badge}</span>` : ""}</div>`
     + (s.tier !== undefined && TIER_LABELS[s.tier] ? `<div class="tier t${s.tier}">${assets && assets.item(TIER_BALLS[s.tier]) ? `<img src="${assets.item(TIER_BALLS[s.tier])}" alt="">` : ""}${TIER_LABELS[s.tier]}</div>` : "")
     + `<div class="rseg" role="img" aria-label="nota ${s.score} de 100" title="Nota ${s.score} de 100">${Array.from({ length: 5 }, (_, k) => `<i${k < Math.round(s.score / 20) ? ' class="on"' : ""}></i>`).join("")}</div>`
-    + `<div class="why" title="${esc(s.reason)}">${esc(short(s.reason))}</div></div></div></div>`;
+    + `<div class="why" title="${esc(s.reason.replace(/\. /g, "\n"))}">${esc(short(s.reason))}</div></div></div></div>`;
 }
 
 function short(r: string): string {
@@ -26,7 +26,7 @@ export type RerollInfo = { cost: number; money: number };
 function rerollAdvice(best: number, r: RerollInfo | null | undefined): string {
   if (!r || !(r.cost > 0)) return "";
   const cost = `₽${r.cost.toLocaleString("pt-BR")}`;
-  const line = (cls: string, text: string, tip: string) => `<div class="reroll${cls}" title="${esc(`${tip} Custa ${cost}, você tem ₽${r.money.toLocaleString("pt-BR")}.`)}"><strong>${text}</strong><span class="lv">${cost}</span></div>`;
+  const line = (cls: string, text: string, tip: string) => `<div class="reroll${cls}" title="${esc(`${tip}\nCusta ${cost}, você tem ₽${r.money.toLocaleString("pt-BR")}`)}"><strong>${text}</strong><span class="lv">${cost}</span></div>`;
   if (r.cost > r.money) return line("", "Reroll: sem dinheiro", "Você não tem o bastante para rerolar.");
   if (best >= 60) return line(" no", "Não rerolar", "Já tem uma boa opção.");
   if (best < 45 && r.cost <= r.money * 0.3) return line(" yes", "Vale rerolar", "Nenhuma opção ajuda muito e o custo é baixo.");

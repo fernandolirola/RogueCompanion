@@ -10,6 +10,8 @@ import { renderRun } from "../../src/main/ui/tab-run";
 import type { RunRecord, SpeciesDetail } from "../../src/main/types";
 import { renderDex, type DexRow } from "../../src/main/ui/tab-dex";
 import { renderSheet } from "../../src/main/ui/tab-dex-sheet";
+import { gtsSection } from "../../src/main/ui/sections";
+import type { GtsOffer, GtsRow } from "../../src/main/gts";
 
 const mv = (id: number, name: string, type: number, power = 80, category: 0 | 1 | 2 = 0): MoveSnap => ({ id, name, type, power, accuracy: 100, category, priority: 0 });
 let uid = 1;
@@ -79,7 +81,17 @@ export function scenes(): Record<string, string> {
     forms: [], malePercent: 50, hasAbility2: false, hasHidden: true, variants: [true, true, true], caughtAttr: 129n, natureAttr: 0n, ivs: [20, 31, 12, 25, 18, 31], abilityAttr: 1, passiveAttr: 0, eggMoves: 1, valueReduction: 0, candyCount: 22, cost: 4 };
   const sheet = renderSheet(sp, [{ group: "a", label: "x", done: true }, { group: "a", label: "y", done: false }], [
     { biome: 8, forms: [], pWild: 0.034, pBoss: 0, pPass: 0.21 }, { biome: 14, forms: [], pWild: 0.012, pBoss: 0.05, pPass: 0.09 }], [], assets, true);
+  const off = (name: string, delta: number, iv: number, o: Partial<GtsOffer> = {}): GtsOffer => ({ mon: mon({ name, nature: 3 }), score: delta, best: false, finalName: name, finalBst: 500 + delta, ivSum: iv, fit: null, strongFit: false, reasons: [], natureVerdict: null, ...o });
+  const grow = (name: string, offers: GtsOffer[], keep = false): GtsRow => ({ mine: mon({ name }), mineBst: 500, offers, keep });
+  const gts = gtsSection([
+    grow("Dialga", [off("Pawniard", -195, 115), off("Bidoof", -270, 83), off("Zigzagoon", -296, 62)], true),
+    grow("Duraludon", [off("Hatenna", -120, 89, { reasons: ["Espécie nova"], natureVerdict: "ruim" }), off("Combee", -60, 115, { strongFit: true }), off("Rufflet", -115, 110)]),
+    grow("Espeon", [off("Charcadet", -45, 94, { best: true, reasons: ["Espécie nova"], strongFit: true }), off("Stantler", -25, 106), off("Zeraora", -50, 95, { reasons: ["Habilidade nova"] })]),
+    grow("Eternatus", [off("Zeraora", 43, 105, { strongFit: true }), off("Ivysaur", 40, 96), off("Zeraora", -35, 126, { mon: mon({ name: "Zeraora", shiny: true }) })]),
+    grow("Hariyama", [off("Fletchinder", 31, 76, { reasons: ["Espécie nova"] }), off("Scraggy", -34, 83), off("Roserade", 9, 92, { reasons: ["Espécie nova"] })]),
+  ], assets);
   return {
+    gts,
     dex: renderDex(rows, "all", "", 0, "dex", assets, [{ hatchWaves: 3, speciesId: 147, tier: 2 }]), sheet,
     rewards, run: renderRun(cur, past, assets),
     single: renderBattle(base(single, singlePicks, { threats, risks, dex: new Map([[cop.uid, cmp(["Habilidade nova"])]]) })).html,
