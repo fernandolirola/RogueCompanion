@@ -17,6 +17,17 @@ const FRIEND_PER_BATTLE = 9;
 /** Nota PokeRogue a partir da qual o starter vale farmar (o quarto mais forte). */
 const STRONG = 75;
 
+/**
+ * Custo base (1..10) a partir do custo atual e das reduções. O jogo (getSpeciesStarterValue) tira 1 por redução,
+ * mas abaixo de 1 divide por 2: um starter de custo 1 reduzido vale 0,5. Desfaz na ordem inversa.
+ */
+export function baseCost(cost: number | null | undefined, red: number): number {
+  let v = Number(cost);
+  if (!Number.isFinite(v) || v <= 0) v = 1;
+  for (let i = 0; i < red; i++) v = v < 1 ? v * 2 : v + 1;
+  return Math.min(10, Math.max(1, Math.round(v)));
+}
+
 /** Força do starter: nota PokeRogue da melhor forma da linha, senão total de atributos / 8. */
 export function starterPower(id: number, lines: StarterInfo[] | null): number {
   const l = (lines ?? []).find((x) => x.id === id);
@@ -35,7 +46,7 @@ export function catchCandy(enemy: MonSnap, dex: DexEntry | null, lines: StarterI
   const l = (lines ?? []).find((x) => x.id === enemy.rootSpeciesId);
   if (!l || starterPower(l.id, lines) < STRONG) return null;
   const red = dex.valueReduction ?? 0;
-  const base = Math.min(10, Math.max(1, l.cost + red));
+  const base = baseCost(l.cost, red);
   const gain = (enemy.shiny ? 5 : 1) * (enemy.boss ? 2 : 1);
   const passive = !(dex.passiveAttr & PASSIVE_UNLOCKED_BIT);
   const [what, need] = passive ? ["a passiva", PASSIVE[base - 1]] : red < 2 ? ["reduzir o custo", REDUCTION[base - 1][red]] : ["um ovo", EGG[base - 1]];
@@ -53,7 +64,7 @@ export function candyPlan(rows: CandyRow[], lines: StarterInfo[] | null): CandyP
   for (const r of rows) {
     const red = r.valueReduction ?? 0;
     // O custo da lista já desconta as reduções; o custo base (que decide os preços) é o de antes.
-    const base = Math.min(10, Math.max(1, (r.cost ?? 1) + red));
+    const base = baseCost(r.cost, red);
     const p = power(r.speciesId);
     const add = (kind: CandyPick["kind"], need: number) => {
       if (r.candyCount >= need * 0.8) out.push({ id: r.speciesId, name: r.name, iconKey: r.iconKey ?? "", iconFrame: r.iconFrame ?? "", kind, have: r.candyCount, need, power: p });

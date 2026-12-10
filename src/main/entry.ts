@@ -10,8 +10,8 @@ import { createTracker } from "./run-tracker";
 import type { BattleSnap, BiomeTable, DexEntry, EggInfo, EvoInfo, MonSnap, RewardContext, RewardOption, SpeciesDetail } from "./types";
 import { adviseLearn } from "./learn";
 import { encounterChances, reachChanceWithoutMap, routeWithMap, routeWithoutMap, transitionsWithoutMap, type BiomeChance } from "./biomes";
-import { analyzeTeam, uncoveredTypes } from "./type-chart";
-import { biomeCatches, suggestCatches, teamFit } from "./catch-suggest";
+import { analyzeTeam } from "./type-chart";
+import { biomeCatches, suggestCatches, teamFit, upgradeFor } from "./catch-suggest";
 import { adviseBuilds, type BuildAdvice } from "./build-advice";
 import { teraPicks } from "./tera";
 import { candyPlan, catchCandy, starterPower, type CandyPick } from "./candy";
@@ -24,7 +24,7 @@ import { mountPanel } from "./ui/panel";
 import { suggestTeam, typeTierList, type TeamStyle, type TeamSuggestion, type TierRow } from "./starters";
 import { adviseEncounter } from "./encounter";
 import { renderBattle, emptyMemory, type RenderMemory } from "./ui/tab-battle";
-import { buildSection, encounterSection, gtsSection, learnSection, starterSection, nextBiomeSection, teamSection, type NextBiome, type UpcomingEvo } from "./ui/sections";
+import { buildSection, encounterSection, gtsSection, learnSection, starterSection, nextBiomeSection, swapLines, teamSection, type NextBiome, type UpcomingEvo } from "./ui/sections";
 import { renderDex, type DexFilter, type DexRow, type DexSort } from "./ui/tab-dex";
 import { renderRewards } from "./ui/tab-rewards";
 import { bindRunActions, heldSection, renderRun } from "./ui/tab-run";
@@ -140,6 +140,9 @@ function createLoop(deps: LoopDeps) {
     return suggestCatches(party, team, lines, adapter.readCurrentPool?.() ?? null, next, biomeTable);
   };
   const beeped = new Set<number>();
+  // Bolas que erraram, por onda e inimigo.
+  const missSeen = new WeakSet<object>();
+  const misses = new Map<string, number>();
 
   const draw = (tab: Tab, sig: string, html: () => string) => {
     if (lastSig[tab] === sig) return;
@@ -293,7 +296,7 @@ function createLoop(deps: LoopDeps) {
       starterUi.variant = 0;
     }
     else if (b.dataset.stTog) {
-      const k = b.dataset.stTog as "eternatus" | "hunt" | "cheap";
+      const k = b.dataset.stTog as "eternatus" | "hunt" | "cheap" | "pkrs";
       starterUi[k] = !starterUi[k];
       if (k !== "cheap") starterUi.variant = 0;
     }
@@ -335,7 +338,7 @@ function createLoop(deps: LoopDeps) {
   let wasOnStarters = false;
   let buildCache: { key: string; list: BuildAdvice[] } | null = null;
   let teamCache: { key: string; team: TeamSuggestion | null; tiers: TierRow[] | null } | null = null;
-  const starterUi = { max: 6, type: null as number | null, variant: 0, eternatus: false, hunt: false, cheap: false, style: null as TeamStyle | null };
+  const starterUi = { max: 6, type: null as number | null, variant: 0, eternatus: false, hunt: false, cheap: false, pkrs: false, style: null as TeamStyle | null };
   let lastWave = 0;
   let gtsCache: { key: string; rows: ReturnType<typeof rankGts> } | null = null;
   let clearedWave = 0;
@@ -387,7 +390,13 @@ function createLoop(deps: LoopDeps) {
 
       const ended = tracker.observe(phase, battle, reward, adapter.readFaint?.() ?? null);
       if (ended) { past.push(ended); deps.saveRun(ended); savedWaves = 0; }
-      const threw = tracker.noteCapture(adapter.watchCapture?.() ?? null);
+      const lastThrow = adapter.watchCapture?.() ?? null;
+      if (lastThrow && lastThrow.result === "failed" && !missSeen.has(lastThrow)) {
+        missSeen.add(lastThrow);
+        const k = `${lastThrow.wave}:${lastThrow.uid}`;
+        misses.set(k, (misses.get(k) ?? 0) + 1);
+      }
+      const threw = tracker.noteCapture(lastThrow);
       const cur = tracker.current();
       if (cur && (threw || cur.waves.length !== savedWaves)) { savedWaves = cur.waves.length; deps.saveRun(cur); }
 
@@ -422,7 +431,7 @@ function createLoop(deps: LoopDeps) {
           if (!teamCache || teamCache.key !== key) {
             if (!pokerus.length) pokerus = adapter.readPokerus?.() ?? [];
             const dex = new Map(dexRows.map((r) => [r.speciesId, r as DexEntry]));
-            const t = suggestTeam(screen, dex, pokerus, screen.modeId === 0, { max: starterUi.max, lockedIds: screen.party, pins, bans, variant: starterUi.variant, hunt: huntIds, eternatus: starterUi.eternatus, style: starterUi.style });
+            const t = suggestTeam(screen, dex, pokerus, screen.modeId === 0, { max: starterUi.max, lockedIds: screen.party, pins, bans, variant: starterUi.variant, hunt: huntIds, eternatus: starterUi.eternatus, style: starterUi.style, pkrs: starterUi.pkrs });
             const partyCost = screen.starters.filter((x) => screen.party.includes(x.id)).reduce((a, x) => a + x.cost, 0);
             const tiers = starterUi.type !== null ? typeTierList(screen, dex, pokerus, starterUi.type, partyCost, bans, huntIds) : null;
             teamCache = { key, team: t, tiers };
@@ -454,7 +463,7 @@ function createLoop(deps: LoopDeps) {
           }
           const enc = phase === "MysteryEncounterPhase" ? adapter.readEncounter?.() ?? null : null;
           const me = enc ? adviseEncounter(enc, adapter.readParty(), adapter.readRewardContext().money, (adapter.readCatchContext?.().balls ?? []).reduce((x, y) => x + y, 0)) : null;
-          draw("battle", JSON.stringify(["none", next, learn, team, tiers, starterUi, pins, builds, gts, me]), () => encounterSection(me) + gtsSection(gts, assets) + buildSection(builds, assets) + starterSection(team, assets, { ...starterUi, pins, canHunt: hunt.length > 0 }, tiers) + learnSection(learn) + nextBiomeSection(next)
+          draw("battle", JSON.stringify(["none", next, learn, team, tiers, starterUi, pins, builds, gts, me]), () => encounterSection(me) + gtsSection(gts, assets) + buildSection(builds, assets) + starterSection(team, assets, { ...starterUi, pins, canHunt: hunt.length > 0, canPkrs: pokerus.length > 0 }, tiers) + learnSection(learn) + nextBiomeSection(next)
             + (learn || team !== undefined || gts || me ? "" : emptyState(assets, "pb", "Nenhuma batalha agora. O painel atualiza sozinho quando um inimigo aparecer.")));
         } else {
           const eff = (def: MonSnap, type: number, atk: MonSnap) => adapter.effectiveness(def.uid, type, atk.uid, !allow);
@@ -483,20 +492,21 @@ function createLoop(deps: LoopDeps) {
             }
             if (tm && lines) {
               const party = adapter.readParty(true);
-              // Time cheio: sai quem menos cobre sozinho e tem o menor total de atributos.
-              const leaver = party.length >= 6 ? party.map((m) => {
-                const solo = uncoveredTypes(party.filter((o) => o !== m)).length - tm.uncovered.length;
-                return { m, v: solo * 3 + m.baseStats.reduce((a, x) => a + x, 0) / 120 };
-              }).sort((a, b) => a.v - b.v)[0]?.m : undefined;
               for (const f of battle.enemy) {
-                const fit = teamFit(f.speciesId, party, tm, lines);
-                // Só sugere quem fica forte: forma final com total alto e, se dá para ver, IVs e natureza decentes.
-                if (!fit || fit.bst < 420) continue;
                 if (f.ivs && f.ivs.reduce((a, v) => a + v, 0) < 90) continue;
                 if (dex.get(f.uid)?.nature?.rank.verdict === "ruim") continue;
+                // Time cheio: só vale se entra no lugar de alguém e o time fica melhor (atributos, IVs, cobertura, fraquezas).
+                if (party.length >= 6) {
+                  const up = upgradeFor(f, party, lines);
+                  if (up) fits.set(f.uid, `No lugar de ${up.out.name} | ${swapLines(up).slice(1).join("\n")}`);
+                  continue;
+                }
+                const fit = teamFit(f.speciesId, party, tm, lines);
+                // Só sugere quem fica forte: forma final com total alto.
+                if (!fit || fit.bst < 420) continue;
                 const names = (xs: number[]) => xs.map((x) => TYPE_LABELS[x] ?? "?").join(", ");
-                const what = [fit.covers.length ? `cobre ${names(fit.covers)}` : "", fit.resists.length ? `resiste a ${names(fit.resists)}` : ""].filter(Boolean).join(", ");
-                fits.set(f.uid, `Bom pro time${fit.stage !== f.name ? ` (${fit.stage})` : ""}: ${what}${leaver ? `. No lugar de ${leaver.name}` : ""}`);
+                const what = [fit.stage !== f.name ? `Evolui para ${fit.stage}` : "", fit.covers.length ? `Cobre ${names(fit.covers)}` : "", fit.resists.length ? `Resiste a ${names(fit.resists)}` : ""].filter(Boolean).join("\n");
+                fits.set(f.uid, `Bom pro time | ${what}`);
               }
             }
             // Bipe mais grave, uma vez por inimigo, para captura boa pro time ou da lista de caça.
@@ -512,7 +522,9 @@ function createLoop(deps: LoopDeps) {
               value[f.uid] = 6 + (d?.newSpecies ? 6 : 0) + (d?.newShiny ? 45 : f.shiny ? 10 : 0) + (hunt.includes(f.rootSpeciesId) ? 25 : 0)
                 + (fits.has(f.uid) ? 8 : 0) + (candy.has(f.uid) ? 4 : 0) + Math.max(0, (pw - 60) / 2) + (f.boss ? 6 : 0) + 2 * (d?.reasons.length ?? 0);
             }
-            const ballCtx = catchCtx ? { ...catchCtx, value } : undefined;
+            const thrown: Record<number, number> = {};
+            for (const f of battle.enemy) thrown[f.uid] = misses.get(`${battle.wave}:${f.uid}`) ?? 0;
+            const ballCtx = catchCtx ? { ...catchCtx, value, thrown } : undefined;
             const catchUids = new Set(battle.enemy.filter((f) => fits.has(f.uid) || hunt.includes(f.rootSpeciesId) || (dex.get(f.uid)?.reasons.length ?? 0) > 0).map((f) => f.uid));
             const out = renderBattle({
               battle, picks: recommend(battle, dmg, eff, catchUids, ballCtx), risks: risks(battle, dmg, eff), threats: threats(battle, dmg),

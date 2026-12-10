@@ -1,3 +1,4 @@
+import { natureEffect } from "./constants";
 import { TYPE_CHART, type TeamAnalysis } from "./type-chart";
 import type { BiomeTable, MonSnap, StarterInfo } from "./types";
 
@@ -9,6 +10,8 @@ export type CatchPick = {
   biome: number | null; tier: number;
   covers: number[]; resists: number[];
   score: number;
+  /** Time cheio: quem sai e por quê. */
+  swap?: Upgrade;
 };
 
 const TIER_W = [1, 0.85, 0.7, 0.5, 0.35, 0.6, 0.5, 0.4, 0.3];
@@ -73,13 +76,22 @@ export function suggestCatches(
   const consider = (id: number, tier: number, biome: number | null, avail: number) => {
     const line = idx.get(id);
     if (!line || owned.has(line.root.id)) return;
-    const f = lineFit(line, team);
-    if (!f) return;
-    const best: CatchPick = {
-      rootId: line.root.id, name: line.root.name, iconKey: line.root.iconKey, iconFrame: line.root.iconFrame,
-      stage: f.stage, types: f.types, biome, tier, covers: f.covers, resists: f.resists,
-      score: (f.fit + f.bst / 120) * (TIER_W[tier] ?? 0.3) * avail,
-    };
+    const w = (TIER_W[tier] ?? 0.3) * avail;
+    let best: CatchPick;
+    if (party.length >= 6) {
+      // Time cheio: só entra quem melhora o time no lugar de alguém.
+      const fin = finalStage(line)!;
+      if (fin.bst < 420) return;
+      const swap = bestSwap({ name: fin.name, atk: fin.types, def: fin.types, bst: fin.bst, ivSum: null, nature: 0, noStab: false, fewMoves: false }, party, idx);
+      if (!swap) return;
+      best = { rootId: line.root.id, name: line.root.name, iconKey: line.root.iconKey, iconFrame: line.root.iconFrame,
+        stage: fin.name, types: fin.types, biome, tier, covers: swap.why.covers, resists: swap.why.fixes, score: swap.gain * w, swap };
+    } else {
+      const f = lineFit(line, team);
+      if (!f) return;
+      best = { rootId: line.root.id, name: line.root.name, iconKey: line.root.iconKey, iconFrame: line.root.iconFrame,
+        stage: f.stage, types: f.types, biome, tier, covers: f.covers, resists: f.resists, score: (f.fit + f.bst / 120) * w };
+    }
     if (best && best.score > (seen.get(best.rootId)?.score ?? 0)) seen.set(best.rootId, best);
   };
 
@@ -110,4 +122,97 @@ export function biomeCatches(party: MonSnap[], team: TeamAnalysis, lines: Starte
   }
   const list = [...best.values()].sort((a, b) => b.score - a.score);
   return { score: list.slice(0, 3).reduce((a, x) => a + x.score, 0), names: list.slice(0, 3).map((x) => x.name) };
+}
+
+// Time cheio: um candidato só entra no lugar de alguém. Nota do time = força de cada membro + encaixe (cobertura e fraquezas em comum).
+const TYPES = 18;
+const POWER_MIN_GAIN = 0.8;
+
+type Member = { name: string; atk: number[]; def: number[]; bst: number; ivSum: number | null; nature: number; noStab: boolean; fewMoves: boolean; mon?: MonSnap };
+
+export type UpgradeWhy = { bst: [number, number]; iv: [number, number] | null; covers: number[]; loses: number[]; fixes: number[]; adds: number[]; outNoStab: boolean; outFewMoves: boolean };
+export type Upgrade = { out: MonSnap; gain: number; why: UpgradeWhy };
+
+const finalStage = (line: Line | undefined): Stage | undefined => line?.stages.reduce((a, b) => (b.bst > a.bst ? b : a));
+
+/** Natureza no atributo de ataque principal: +0,4 se sobe, −0,4 se baixa. */
+function natureBoost(nature: number | null | undefined, base: number[]): number {
+  if (nature == null) return 0;
+  const e = natureEffect(nature);
+  if (!e) return 0;
+  const main = (base[1] ?? 0) >= (base[3] ?? 0) ? 1 : 3;
+  return e.up === main ? 0.4 : e.down === main ? -0.4 : 0;
+}
+
+function memberOf(m: MonSnap, idx: Map<number, Line>): Member {
+  const fin = finalStage(idx.get(m.speciesId));
+  const dmg = m.moves.filter((mv) => mv.category !== 2 && mv.power > 0);
+  return {
+    name: m.name, atk: dmg.map((mv) => mv.type), def: m.types,
+    bst: Math.max(fin?.bst ?? 0, m.baseStats.reduce((a, x) => a + x, 0)),
+    ivSum: m.ivs ? m.ivs.reduce((a, x) => a + x, 0) : null, nature: natureBoost(m.nature, m.baseStats),
+    noStab: !dmg.some((mv) => m.types.includes(mv.type) && mv.power >= 60), fewMoves: dmg.length < 2, mon: m,
+  };
+}
+
+/** Força de um membro: total da forma final, IVs, natureza e golpes (sem STAB forte ou com menos de 2 golpes de dano perde). */
+function power(x: Member): number {
+  return x.bst / 100 + (x.ivSum === null ? 0 : (x.ivSum / 186 - 0.5) * 2) + x.nature - (x.noStab ? 0.6 : 0) - (x.fewMoves ? 0.4 : 0);
+}
+
+function uncoveredOf(ms: Member[]): number[] {
+  const atk = new Set(ms.flatMap((x) => x.atk));
+  return Array.from({ length: TYPES }, (_, d) => d).filter((d) => ![...atk].some((a) => (TYPE_CHART[a]?.[d] ?? 1) >= 2));
+}
+
+/** Tipos de ataque a que 3 ou mais são fracos e ninguém resiste. */
+function sharedOf(ms: Member[]): { type: number; weak: number }[] {
+  const out: { type: number; weak: number }[] = [];
+  for (let t = 0; t < TYPES; t++) {
+    const m = ms.map((x) => defMult(x.def, t));
+    const weak = m.filter((v) => v > 1).length;
+    if (weak >= 3 && !m.some((v) => v < 1)) out.push({ type: t, weak });
+  }
+  return out;
+}
+
+function teamScore(ms: Member[]): number {
+  return ms.reduce((a, x) => a + power(x), 0) - 0.5 * uncoveredOf(ms).length - sharedOf(ms).reduce((a, s) => a + 0.8 * (s.weak - 2), 0);
+}
+
+/** Melhor troca de um time cheio por este candidato; null se nenhuma troca ganha o bastante. */
+function bestSwap(cand: Member, party: MonSnap[], idx: Map<number, Line>): Upgrade | null {
+  const ms = party.map((m) => memberOf(m, idx));
+  const base = teamScore(ms);
+  let best: { i: number; gain: number } | null = null;
+  ms.forEach((_, i) => {
+    const gain = teamScore(ms.map((x, j) => (j === i ? cand : x))) - base;
+    if (!best || gain > best.gain) best = { i, gain };
+  });
+  const b = best as { i: number; gain: number } | null;
+  if (!b || b.gain < POWER_MIN_GAIN) return null;
+  const out = ms[b.i];
+  const after = ms.map((x, j) => (j === b.i ? cand : x));
+  const u0 = new Set(uncoveredOf(ms)), u1 = new Set(uncoveredOf(after));
+  const s0 = new Set(sharedOf(ms).map((s) => s.type)), s1 = new Set(sharedOf(after).map((s) => s.type));
+  return {
+    out: out.mon!, gain: b.gain,
+    why: {
+      bst: [cand.bst, out.bst], iv: cand.ivSum !== null && out.ivSum !== null ? [cand.ivSum, out.ivSum] : null,
+      covers: [...u0].filter((t) => !u1.has(t)), loses: [...u1].filter((t) => !u0.has(t)),
+      fixes: [...s0].filter((t) => !s1.has(t)), adds: [...s1].filter((t) => !s0.has(t)),
+      outNoStab: out.noStab, outFewMoves: out.fewMoves,
+    },
+  };
+}
+
+/** Inimigo visto em batalha contra um time cheio. Ataque do candidato = STAB da forma final (os golpes mudam ao evoluir). */
+export function upgradeFor(foe: MonSnap, party: MonSnap[], lines: StarterInfo[]): Upgrade | null {
+  if (party.length < 6) return null;
+  const idx = linesIndex(lines);
+  const line = idx.get(foe.speciesId);
+  if (!line || party.some((m) => (idx.get(m.speciesId)?.root.id ?? m.rootSpeciesId) === line.root.id)) return null;
+  const fin = finalStage(line)!;
+  return bestSwap({ name: foe.name, atk: fin.types, def: fin.types, bst: fin.bst, ivSum: foe.ivs ? foe.ivs.reduce((a, x) => a + x, 0) : null,
+    nature: natureBoost(foe.nature, foe.baseStats), noStab: false, fewMoves: false }, party, idx);
 }

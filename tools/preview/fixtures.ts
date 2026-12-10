@@ -10,7 +10,7 @@ import { renderRun } from "../../src/main/ui/tab-run";
 import type { RunRecord, SpeciesDetail } from "../../src/main/types";
 import { renderDex, type DexRow } from "../../src/main/ui/tab-dex";
 import { renderSheet } from "../../src/main/ui/tab-dex-sheet";
-import { gtsSection } from "../../src/main/ui/sections";
+import { gtsSection, swapLines, teamSection } from "../../src/main/ui/sections";
 import type { GtsOffer, GtsRow } from "../../src/main/gts";
 
 const mv = (id: number, name: string, type: number, power = 80, category: 0 | 1 | 2 = 0): MoveSnap => ({ id, name, type, power, accuracy: 100, category, priority: 0 });
@@ -60,7 +60,7 @@ export function scenes(): Record<string, string> {
   const gar = mon({ name: "Garchomp", level: 55, types: [15, 4], moves: [mv(41, "Earthquake", 4, 100)] });
   const sw: BattleSnap = { wave: 50, modeId: 0, weather: null, trainerLeft: { alive: 2, total: 4 }, player: [pika], enemy: [gar], bench: [blast] };
   const swPicks: MovePick[] = [{ attackerUid: pika.uid, moveName: "Thunderbolt", targetUid: gar.uid, targetName: "Garchomp", effectiveness: 0, damagePct: 0, kos: false, actsFirst: true, variable: false, koChance: 0, turns: 99, verdict: verdict({ range: [0, 0], mine: null, theirs: 1, win: 0, race: "lose" }),
-    switch: { kind: "race", uid: blast.uid, name: "Blastoise", moveName: "Ice Beam", targetName: "Garchomp", turns: 2, now: 99, win: 0.71, nowWin: 0, takes: 34, mineTakes: 100, survives: 1 } }];
+    switch: { kind: "race", uid: blast.uid, name: "Blastoise", moveName: "Ice Beam", targetName: "Garchomp", turns: 2, now: 99, win: 0.71, nowWin: 0, takes: 34, mineTakes: 100, survives: 1, lost: 34, nowLost: 100 } }];
 
   const rewards = renderRewards([
     { name: "Leftovers", score: 78, reason: "Cura 1/16 por turno no seu ativo. Boa para o Blastoise", source: "reward", cost: 0, tier: 2 },
@@ -90,12 +90,16 @@ export function scenes(): Record<string, string> {
     grow("Eternatus", [off("Zeraora", 43, 105, { strongFit: true }), off("Ivysaur", 40, 96), off("Zeraora", -35, 126, { mon: mon({ name: "Zeraora", shiny: true }) })]),
     grow("Hariyama", [off("Fletchinder", 31, 76, { reasons: ["Espécie nova"] }), off("Scraggy", -34, 83), off("Roserade", 9, 92, { reasons: ["Espécie nova"] })]),
   ], assets);
+  const up = { out: mon({ name: "Raticate" }), gain: 2.1, why: { bst: [600, 413] as [number, number], iv: [140, 92] as [number, number], covers: [15], loses: [], fixes: [12], adds: [], outNoStab: true, outFewMoves: false } };
+  const team = teamSection({ shared: [{ type: 12, weak: ["Gyarados", "Pelipper", "Corviknight"], resist: 0 }], uncovered: [15, 7], suggest: [{ type: 16, covers: [7] }] }, assets, true, [],
+    [{ rootId: 147, name: "Dratini", iconKey: "", iconFrame: "", stage: "Dragonite", types: [15, 2], biome: null, tier: 2, covers: [15], resists: [12], score: 2, swap: up },
+     { rootId: 246, name: "Larvitar", iconKey: "", iconFrame: "", stage: "Tyranitar", types: [5, 16], biome: 8, tier: 3, covers: [7], resists: [], score: 1.4, swap: { ...up, why: { ...up.why, bst: [600, 413] as [number, number], iv: null, covers: [7], fixes: [] } } }]);
   return {
-    gts,
+    team, gts,
     dex: renderDex(rows, "all", "", 0, "dex", assets, [{ hatchWaves: 3, speciesId: 147, tier: 2 }]), sheet,
     rewards, run: renderRun(cur, past, assets),
     single: renderBattle(base(single, singlePicks, { threats, risks, dex: new Map([[cop.uid, cmp(["Habilidade nova"])]]) })).html,
-    duo: renderBattle(base(duo, duoPicks, { threats: duoThreats, catchCtx, teamFit: new Map([[ex.uid, "Cobre fraqueza a Fogo"]]), dex: new Map([[cop2.uid, cmp(["Espécie nova"])]]), keep: new Set([ex.uid]) })).html,
+    duo: renderBattle(base(duo, duoPicks, { threats: duoThreats, catchCtx, teamFit: new Map([[ex.uid, `No lugar de ${up.out.name} | ${swapLines(up).slice(1).join("\n")}`]]), dex: new Map([[cop2.uid, cmp(["Espécie nova"])]]), keep: new Set([ex.uid]) })).html,
     switch: renderBattle(base(sw, swPicks, { threats: [{ foeUid: gar.uid, moveName: "Earthquake", type: 4, estimated: false, targetUid: pika.uid, pct: 100, tank: { uid: blast.uid, name: "Blastoise", pct: 34 } }] })).html,
   };
 }

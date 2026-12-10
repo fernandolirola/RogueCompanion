@@ -14,11 +14,11 @@ export type LearnAdvice = {
 /** Golpe novo vale a troca quando o conjunto de 4 rende pelo menos 10% a mais. */
 const MARGIN = 1.1;
 const STATUS_VALUE = 30;
-/** Segundo golpe do mesmo tipo e papel quase não soma: só serve de reserva (PP, precisão). */
-const DUP = 0.15;
-
-/** Papel do golpe de dano: prioridade e área ocupam vaga própria mesmo com o tipo repetido. */
-const role = (mv: MoveSnap, mixed: boolean) => `${mv.type}|${mv.priority > 0 ? "p" : mv.spread ? "s" : ""}|${mixed ? mv.category : ""}`;
+/** Golpe reserva contra o mesmo alvo quase não soma (imunidade, habilidade que absorve, PP). */
+const DUP = 0.1;
+/** Escala do ataque para ficar na mesma ordem de um golpe de status (o ataque é uma média por tipo de alvo). */
+const OFF_K = 2;
+const TYPES = 18;
 
 /** Custo de cada efeito colateral no valor do golpe. */
 const DRAWBACK_MULT: Record<NonNullable<MoveSnap["drawback"]>, number> = { selfKo: 0.4, recharge: 0.6, charge: 0.55, selfDrop: 0.85, recoil: 0.9 };
@@ -37,26 +37,30 @@ function moveValue(mon: MonSnap, mv: MoveSnap): number {
   return power * (mon.types.includes(mv.type) ? 1.5 : 1) * (w[mv.category === 0 ? 1 : 3] + 0.25) * acc * (1 + 0.4 * comp) * draw * (1 + fx);
 }
 
-/** Valor do conjunto de golpes: o melhor de cada tipo e papel conta inteiro, repetidos quase nada; cobertura nova soma. */
+/**
+ * Valor do conjunto de golpes. Ataque: para cada tipo de alvo conta o golpe que mais machuca ele (com a tabela de tipos),
+ * e um reserva de outro tipo quase nada. Assim um segundo golpe do mesmo tipo só soma se for mais forte,
+ * e um golpe de outro tipo soma pelos alvos em que ele passa a ser o melhor. Tipos que o resto do time não cobre pesam o dobro.
+ * Prioridade e área somam à parte, porque servem mesmo quando outro golpe bate mais forte.
+ */
 export function setValue(mon: MonSnap, moves: MoveSnap[], others: MonSnap[]): number {
-  // Atacante misto: golpe físico e especial do mesmo tipo ocupam vagas diferentes.
-  const w = statWeights(mon);
-  const mixed = Math.min(w[1], w[3]) / Math.max(w[1], w[3], 1e-9) >= 0.8;
-  const best = new Map<string, number[]>();
-  let status: number[] = [];
-  for (const mv of moves) {
-    const v = moveValue(mon, mv);
-    if (mv.category === 2) { status.push(v); continue; }
-    best.set(role(mv, mixed), [...(best.get(role(mv, mixed)) ?? []), v]);
+  const dmg = moves.filter((mv) => mv.category !== 2).map((mv) => ({ mv, v: moveValue(mon, mv) }));
+  const holes = new Set(uncoveredTypes(others));
+  let off = 0, wsum = 0;
+  for (let d = 0; d < TYPES; d++) {
+    const hits = dmg.map((x) => ({ t: x.mv.type, v: x.v * Math.min(2, TYPE_CHART[x.mv.type]?.[d] ?? 1) })).sort((a, b) => b.v - a.v);
+    // Reserva só conta se for de outro tipo: um segundo golpe do mesmo tipo esbarra na mesma resistência.
+    const backup = hits.find((h) => h.t !== hits[0]?.t)?.v ?? 0;
+    const w = holes.has(d) && others.length ? 2 : 1;
+    off += w * ((hits[0]?.v ?? 0) + DUP * backup);
+    wsum += w;
   }
-  let total = 0;
-  for (const vs of best.values()) { vs.sort((a, b) => b - a); total += vs[0] + DUP * vs.slice(1).reduce((a, b) => a + b, 0); }
-  status = status.sort((a, b) => b - a);
-  total += status.reduce((a, v, i) => a + v * (i < 2 ? 1 : 0.5), 0);
-  // Cada tipo que o time não acerta super efetivo e este conjunto passa a acertar.
-  const holes = uncoveredTypes(others);
-  const hit = holes.filter((d) => moves.some((mv) => mv.category !== 2 && TYPE_CHART[mv.type]?.[d] >= 2)).length;
-  return total + 12 * hit;
+  let total = OFF_K * off / wsum;
+  const extra = (f: (mv: MoveSnap) => boolean, k: number) => total += k * Math.max(0, ...dmg.filter((x) => f(x.mv)).map((x) => x.v));
+  extra((mv) => mv.priority > 0, 0.35);
+  extra((mv) => !!mv.spread, 0.15);
+  const status = moves.filter((mv) => mv.category === 2).map((mv) => moveValue(mon, mv)).sort((a, b) => b - a);
+  return total + status.reduce((a, v, i) => a + v * (i < 2 ? 1 : 0.5), 0);
 }
 
 /** Melhor troca para aprender o golpe: qual sai e quanto o conjunto ganha (0 se não vale). */

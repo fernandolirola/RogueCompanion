@@ -212,7 +212,7 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
     const extras: string[] = [];
     if (p.tera) extras.push(`<div class="plan tera" title="${esc(`Terastalizar em ${TYPE_LABELS[p.tera.type] ?? "?"} e usar ${p.tera.moveName} em ${p.tera.targetName}: ${Math.round(p.tera.win * 100)}% de vencer, contra ${Math.round(p.tera.nowWin * 100)}% sem. Uma Tera por bioma`)}">✦ <b>Tera ${esc(TYPE_LABELS[p.tera.type] ?? "?")}</b> ${Math.round(p.tera.nowWin * 100)}% → ${Math.round(p.tera.win * 100)}%</div>`);
     if (fightMatters && p.plan) extras.push(planLine(p.plan));
-    if (sw && sw.kind === "faster") extras.push(`<div class="alt power" title="${esc(`${sw.name} usa ${sw.moveName}: ${turnsText(sw.turns)} contando a troca, contra ${turnsText(sw.now)} agora`)}">⇄ <b>${esc(sw.name)}</b> ${Math.max(1, Math.round(sw.turns))}t vs ${Math.max(1, Math.round(sw.now))}t</div>`);
+    if (sw && sw.kind === "faster") extras.push(`<div class="alt power" title="${esc(`Trocar para ${sw.name}\n${sw.moveName}: ${turnsText(sw.turns)} contando a troca, contra ${Number.isFinite(sw.now) ? turnsText(sw.now) : "sem nocaute"} agora\nCusta ${sw.lost}% do HP de ${sw.name}, contra ${sw.nowLost}% de ${me?.name ?? "quem está em campo"}`)}">⇄ <b>${esc(sw.name)}</b> ${Math.max(1, Math.round(sw.turns))}t vs ${Number.isFinite(sw.now) ? `${Math.max(1, Math.round(sw.now))}t` : "∞"}${sw.lost < sw.nowLost ? ` · −${sw.lost}% vs −${sw.nowLost}%` : ""}</div>`);
     if (p.ppLeft !== undefined && p.ppLeft <= 3) extras.push(`<div class="alt"><span class="pp" title="PP restantes${p.alt ? `. Depois: ${esc(p.alt.moveName)} ${p.alt.damagePct}%` : ""}">⚠ PP ${p.ppLeft}</span></div>`);
     const spdTip = `${p.actsFirst ? "Ataca primeiro" : "Ataca depois"}${me && target ? ` · Vel. ${speedOf(me, b)} vs ~${speedOf(target, b)}${b.trickRoom ? " (Trick Room)" : ""}` : ""}${p.variable && !showHidden ? "\nPoder variável, estimado" : ""}`;
     put(p.targetUid, `<div class="ans pick${changed ? " flash" : ""}"><div class="pk">${icon(me, "ic bob")}<div class="who">${esc(me?.name ?? "?")} →${abilityWarning(target) ? ` <span class="abw" tabindex="0" title="${esc(`${target!.abilityName}: ${abilityWarning(target)}`)}">⚠</span>` : ""}</div>`
@@ -240,7 +240,7 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
     const dropped = !!kept && kept.uid !== f.uid && !input.keep!.has(f.uid);
     const verdictText = dropped ? "Derrubar" : f.shieldUp ? "Quebre o escudo" : f.catchLater ? "Capturar depois" : "Vale capturar";
     const why = reasons.map((r) => r.split(" | ").join(": ")).join(". ");
-    const verdictTip = dropped ? `Só um pode ser capturado: fica ${kept!.name}${why ? `\nEste também valia: ${why}` : ""}` : reasons.map((r) => r.split(" | ").join(": ")).join("\n");
+    const verdictTip = dropped ? `Só um pode ser capturado: fica ${kept!.name}${why ? `\nEste também valia: ${why}` : ""}` : reasons.map((r) => r.split(" | ").join(r.includes("\n") ? "\n" : ": ")).join("\n");
     const verdict = canCatch && worth ? `<span class="verdict ${dropped ? "drop" : "yes"}${!dropped && (f.catchLater || f.shieldUp) ? " later" : ""}" tabindex="0" title="${esc(verdictTip)}">${verdictText}</span>` : "";
     const hpText = showHidden && Number.isFinite(f.hp) ? `${f.hp}/${f.maxHp}` : `${Math.round(f.hpFraction * 100)}%`;
     const info = [

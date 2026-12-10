@@ -61,7 +61,9 @@ export type TeamSuggestion = {
   missing: string[]; cheap: StarterPick[];
 };
 
-export type TeamOpts = { max?: number; lockedIds?: number[]; pins?: number[]; bans?: number[]; variant?: number; hunt?: number[]; eternatus?: boolean; style?: TeamStyle | null };
+export type TeamOpts = { max?: number; lockedIds?: number[]; pins?: number[]; bans?: number[]; variant?: number; hunt?: number[]; eternatus?: boolean; style?: TeamStyle | null;
+  /** Garante um starter com Pokérus no time (o de nota mais alta que cabe), se nenhum já estiver. */
+  pkrs?: boolean };
 const ROLE_TIPS: Record<string, string> = { Físico: "Ataque alto", Especial: "Ataque especial alto", Rápido: "Velocidade 100 ou mais", Tanque: "HP e defesas altos" };
 
 function rolesOf(st: number[] | undefined): string[] {
@@ -232,6 +234,11 @@ export function suggestTeam(screen: StarterScreen, dex: Map<number, DexEntry>, p
     if (!p || party.includes(p) || p.cost > left || party.length + pinned.length >= Math.max(max, party.length)) continue;
     pinned.push(p); left -= p.cost;
   }
+  let pkPick: StarterPick | null = null;
+  if (o.pkrs && ![...party, ...pinned].some((p) => p.pokerus) && party.length + pinned.length < Math.max(max, party.length)) {
+    const p = pool.filter((x) => x.pokerus && !party.includes(x) && !pinned.includes(x) && x.cost <= left).sort((a, b) => b.score - a.score)[0];
+    if (p) { pinned.push(p); left -= p.cost; pkPick = p; }
+  }
   const locked = [...party, ...pinned];
   if (!pool.length && !locked.length) return null;
   // Candidatos: os melhores no geral e os melhores por ponto gasto, para a busca não ignorar os baratos.
@@ -256,7 +263,7 @@ export function suggestTeam(screen: StarterScreen, dex: Map<number, DexEntry>, p
       .filter((x) => x.delta > -25).sort((x, y) => y.rank - x.rank).slice(0, 8);
     const order = [...alts.filter((x) => !shown.has(x.p.id)), ...alts.filter((x) => shown.has(x.p.id))].slice(0, 3);
     if (order[0]) shown.add(order[0].p.id);
-    return { ...p, locked: party.includes(p), pinned: pinned.includes(p), alt: order[0]?.p ?? null, alts: order.map(({ p: c, delta }) => ({ p: c, delta })) };
+    return { ...p, locked: party.includes(p), pinned: pinned.includes(p) && p !== pkPick, alt: order[0]?.p ?? null, alts: order.map(({ p: c, delta }) => ({ p: c, delta })) };
   });
   const covered = new Set<number>();
   for (const p of team) for (const t of p.types) for (let d = 0; d < 18; d++) if ((TYPE_CHART[t]?.[d] ?? 1) >= 2) covered.add(d);

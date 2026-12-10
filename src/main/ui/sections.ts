@@ -1,7 +1,7 @@
 // Seções da aba Batalha fora da luta: time, starters, builds, golpe novo, encontro, GTS e próximo bioma.
 import { BIOME_NAMES, NATURE_NAMES, natureEffect } from "../constants";
 import type { TeamAnalysis } from "../type-chart";
-import type { CatchPick } from "../catch-suggest";
+import type { CatchPick, Upgrade } from "../catch-suggest";
 import type { TeraPick } from "../tera";
 import type { GtsRow } from "../gts";
 import type { EncounterAdvice } from "../encounter";
@@ -34,10 +34,10 @@ export function teamSection(t: TeamAnalysis | null | undefined, assets: { typeBa
     : `<div class="meta">Nenhum.</div>`;
   const names = (xs: number[]) => xs.map((x) => TYPE_LABELS[x] ?? "?").join(", ");
   const catchRow = catches.length ? `<div class="tm-row cov tm-catch">Capturar:${catches.map((c) => {
-    const tip = [c.stage !== c.name ? `Evolui para ${c.stage}` : "", c.covers.length ? `Cobre ${names(c.covers)}` : "", c.resists.length ? `Resiste a ${names(c.resists)}` : "",
-      RARITY_LABELS[c.tier] ?? "", c.biome == null ? "Aparece aqui" : `Aparece em ${BIOME_NAMES[c.biome] ?? `Bioma ${c.biome}`}`].filter(Boolean).join(". ");
+    const tip = [c.stage !== c.name ? `Evolui para ${c.stage}` : "", ...(c.swap ? swapLines(c.swap) : [c.covers.length ? `Cobre ${names(c.covers)}` : "", c.resists.length ? `Resiste a ${names(c.resists)}` : ""]),
+      `${RARITY_LABELS[c.tier] ?? ""}${c.biome == null ? ", aparece aqui" : `, aparece em ${BIOME_NAMES[c.biome] ?? `Bioma ${c.biome}`}`}`].filter(Boolean).join("\n");
     const icon = assets.icon(c.iconKey, c.iconFrame);
-    return `<span class="ct r${c.tier}${c.biome == null ? " here" : ""}" title="${esc(`${c.name}. ${tip}`)}">${icon ? `<img src="${icon}" alt="">` : `<b>${esc(c.name)}</b>`}${c.biome == null ? "" : "<i>→</i>"}</span>`;
+    return `<span class="ct r${c.tier}${c.biome == null ? " here" : ""}" title="${esc(`${c.name}\n${tip}`)}">${icon ? `<img src="${icon}" alt="">` : `<b>${esc(c.name)}</b>`}${c.biome == null ? "" : "<i>→</i>"}</span>`;
   }).join("")}</div>` : "";
   const teraRow = teras.length ? `<div class="tm-row cov tera">Tera:${teras.map((p) => {
     const ok = p.current === p.type;
@@ -78,7 +78,7 @@ export function buildSection(list: BuildAdvice[], assets: Assets): string {
 
 const PIN = "📌";
 
-export function starterSection(t: TeamSuggestion | null | undefined, assets: Assets, ui: { max: number; type: number | null; pins?: number[]; eternatus?: boolean; hunt?: boolean; cheap?: boolean; canHunt?: boolean; style?: string | null } = { max: 6, type: null }, tiers: TierRow[] | null = null): string {
+export function starterSection(t: TeamSuggestion | null | undefined, assets: Assets, ui: { max: number; type: number | null; pins?: number[]; eternatus?: boolean; hunt?: boolean; cheap?: boolean; canHunt?: boolean; pkrs?: boolean; canPkrs?: boolean; style?: string | null } = { max: 6, type: null }, tiers: TierRow[] | null = null): string {
   if (t === undefined) return "";
   const chip = (x: number) => {
     const u = assets.typeBadge(x);
@@ -94,6 +94,7 @@ export function starterSection(t: TeamSuggestion | null | undefined, assets: Ass
   const tog = (k: string, on: boolean | undefined, label: string, tip: string) => `<button type="button" class="chipbtn sm" data-st-tog="${k}" aria-pressed="${!!on}" title="${tip}">${label}</button>`;
   const toggles = `<div class="st-togs">${tog("eternatus", ui.eternatus, "vs Eternatus", "Prioriza quem bate super efetivo ou resiste a Dragão e Veneno, o chefe final do Clássico")}`
     + (ui.canHunt ? tog("hunt", ui.hunt, "★ Caça", "Prioriza os Pokémon da sua lista de caça") : "")
+    + (ui.canPkrs ? tog("pkrs", ui.pkrs, "PKRS", "Inclui o melhor starter com Pokérus hoje: ganha mais experiência na run") : "")
     + tog("cheap", ui.cheap, "Baratos", "Lista dos melhores de 1 a 2 pontos fora do time")
     + [["offense", "Ofensivo", "Mais atacantes e rápidos"], ["bulk", "Robusto", "Tanques e menos fraquezas em comum"], ["star", "Estrela", "Um starter forte carrega, o resto completa"]]
       .map(([k, l, tip]) => `<button type="button" class="chipbtn sm" data-st-style="${k}" aria-pressed="${ui.style === k}" title="${tip}">${l}</button>`).join("") + `</div>`;
@@ -144,6 +145,20 @@ export function encounterSection(a: EncounterAdvice | null): string {
   if (!a) return "";
   const n = a.pick !== null ? `<i class="me-n">${a.pick + 1}</i>` : "";
   return `<section><h2>Evento</h2><div class="card me${a.warn ? " warn" : ""}" title="${esc(a.tip)}"><span class="me-t">${esc(a.name)}</span><span class="me-p">${n}<b>${esc(a.label)}</b></span></div></section>`;
+}
+
+/** Por que trocar: uma linha por motivo, só o que muda. */
+export function swapLines(u: Upgrade): string[] {
+  const names = (xs: number[]) => xs.map((x) => TYPE_LABELS[x] ?? "?").join(", ");
+  const w = u.why;
+  return [
+    `No lugar de ${u.out.name}`,
+    w.bst[0] !== w.bst[1] ? `Total ${w.bst[0]} vs ${w.bst[1]}` : "",
+    w.iv && Math.abs(w.iv[0] - w.iv[1]) >= 10 ? `IVs ${w.iv[0]} vs ${w.iv[1]}` : "",
+    w.covers.length ? `Cobre ${names(w.covers)}` : "", w.loses.length ? `Perde cobertura de ${names(w.loses)}` : "",
+    w.fixes.length ? `Tira fraqueza a ${names(w.fixes)}` : "", w.adds.length ? `Cria fraqueza a ${names(w.adds)}` : "",
+    w.outNoStab ? `${u.out.name} não tem golpe STAB forte` : w.outFewMoves ? `${u.out.name} tem menos de 2 golpes de dano` : "",
+  ].filter(Boolean);
 }
 
 /** GTS: uma linha por membro com 3 ofertas; o número é o total da forma final contra o seu, o resto vai no tooltip. */

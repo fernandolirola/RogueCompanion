@@ -7,7 +7,9 @@ import { TYPE_CHART } from "./type-chart";
 export type DmgFn = (attacker: MonSnap, target: MonSnap, move: MoveSnap) => number;
 export type EffFn = (def: MonSnap, type: number, atk: MonSnap) => number;
 /** value: quanto vale capturar cada inimigo (uid), em "Poké Balls"; decide se vale gastar bola rara. */
-export type CatchCtx = { balls: number[]; dexCount: number; charm?: number; daily?: boolean; fresh?: boolean; value?: Record<number, number> };
+export type CatchCtx = { balls: number[]; dexCount: number; charm?: number; daily?: boolean; fresh?: boolean; value?: Record<number, number>;
+  /** Bolas que já erraram neste inimigo nesta onda: o plano de 4 bolas conta para baixo a partir da primeira. */
+  thrown?: Record<number, number> };
 
 export type Plan = { moveName: string; kind: "boost" | "status" | "heal"; text: string; tip: string };
 
@@ -20,6 +22,8 @@ export type Plan = { moveName: string; kind: "boost" | "status" | "heal"; text: 
 export type SwitchPlay = {
   kind: "race" | "tank" | "faster"; uid: number; name: string; moveName: string | null; targetName: string;
   turns: number; now: number; win: number; nowWin: number; takes: number; mineTakes: number; survives: number | null;
+  /** HP que a luta custa até o nocaute (% do máximo): quem entra, contra ficar. */
+  lost: number; nowLost: number;
 };
 
 export type Verdict = {
@@ -645,11 +649,28 @@ function entryHit(bm: MonSnap, me: MonSnap, b: BattleSnap, dmg: DmgFn): number {
   return w;
 }
 
-/** Um motor de troca: vence a corrida, segura o golpe quando o ativo cai, ou só termina mais rápido. */
+/**
+ * Custo de uma luta até o nocaute, para quem fica no lugar: HP perdido (fração do máximo, com o golpe de entrada),
+ * chance de cair antes de terminar e turnos gastos. Nota = vitória − custo; a troca já soma o turno dela.
+ */
+function fightScore(mon: MonSnap, r: Opt | null, inc: Incoming, entry: number, extraTurns: number): { score: number; lost: number; turns: number; win: number } {
+  const turns = Math.min(HORIZON + 2, r ? r.turns : HORIZON + 2) + extraTurns;
+  // Quem age primeiro nocauteia no último turno antes de apanhar.
+  const hits = Math.max(0, (r ? r.turns : HORIZON) - (r?.first ? 1 : 0));
+  const lost = Math.min(currentHpOf(mon), entry + inc.d * hits) / Math.max(1, maxHpOf(mon));
+  const faint = inc.down[Math.min(HORIZON, Math.max(1, Math.ceil(r ? r.turns : HORIZON))) - 1] ?? 0;
+  const win = r?.win ?? 0;
+  return { score: 3 * win - 1.2 * lost - 1.5 * faint - 0.12 * turns, lost, turns, win };
+}
+
+/** Troca só quando a nota da luta com quem entra supera a de ficar por uma margem (a previsão tem erro e a troca entrega um turno). */
+const SWITCH_MARGIN = 0.4;
+
+/** Troca: compara ficar com cada Pokémon do banco pela mesma conta (vencer, apanhar menos, terminar antes). */
 function switchFor(me: MonSnap, best: Opt | null, inc: Incoming, b: BattleSnap, dmg: DmgFn, used: Set<number>, spare: Set<number> = new Set()): SwitchPlay | undefined {
-  const nowWin = best?.win ?? 0;
-  const losing = nowWin < 0.35;
-  if (!losing && (!best || best.turns < 2.5)) return undefined;
+  // Nocaute garantido agora: não há o que ganhar trocando.
+  if (best && best.ko1 >= 0.9 && best.win >= 0.9) return undefined;
+  const stay = fightScore(me, best, inc, 0, 0);
   const fallsNow = inc.down[0] >= 0.5;
   // Mesma medida dos dois lados: o golpe que o inimigo escolheu para este lugar.
   const mineTakes = pct(entryHit(me, me, b, dmg), me);
@@ -662,18 +683,16 @@ function switchFor(me: MonSnap, best: Opt | null, inc: Incoming, b: BattleSnap, 
     const view = { ...b, player: b.player.map((p) => (p.uid === me.uid ? bm : p)) };
     const bInc = incoming(bm, b, dmg, after, me);
     const r = bestFor(bm, view, dmg, bInc, undefined, spare).best;
+    const sw = fightScore(bm, r, bInc, entry, 1);
+    const gain = sw.score - stay.score;
+    if (gain < SWITCH_MARGIN || (pick && gain <= pick.score)) continue;
     const takes = pct(entry, bm);
     const survives = entry > 0 ? Math.max(0, Math.floor((after - 1) / entry)) : null;
-    if (losing && r && r.win >= 0.65 && r.win - nowWin >= 0.3) {
-      const score = 10 + r.win * 5 - r.turns * 0.1;
-      if (!pick || score > pick.score) pick = { kind: "race", uid: bm.uid, name: bm.name, moveName: r.move.name, targetName: r.target.name, turns: r.turns + 1, now: best?.turns ?? Infinity, win: r.win, nowWin, takes, mineTakes, survives, score };
-    } else if (losing && fallsNow && takes <= mineTakes - 25 && (survives ?? 9) >= 1) {
-      const score = 5 - takes / 100;
-      if (!pick || score > pick.score) pick = { kind: "tank", uid: bm.uid, name: bm.name, moveName: r?.move.name ?? null, targetName: r?.target.name ?? b.enemy[0]?.name ?? "?", turns: r ? r.turns + 1 : Infinity, now: best?.turns ?? Infinity, win: r?.win ?? 0, nowWin, takes, mineTakes, survives, score };
-    } else if (!losing && best && r && r.target.uid === best.target.uid && r.win >= 0.8 && r.turns + 1 <= best.turns - 1) {
-      const score = 1 - (r.turns + 1) / 100;
-      if (!pick || score > pick.score) pick = { kind: "faster", uid: bm.uid, name: bm.name, moveName: r.move.name, targetName: r.target.name, turns: r.turns + 1, now: best.turns, win: r.win, nowWin, takes, mineTakes, survives, score };
-    }
+    // O que mais pesou define como a troca aparece: virar a corrida, segurar o golpe, ou terminar antes apanhando menos.
+    const kind: SwitchPlay["kind"] = sw.win - stay.win >= 0.25 ? "race" : fallsNow && takes <= mineTakes - 15 ? "tank" : "faster";
+    pick = { kind, uid: bm.uid, name: bm.name, moveName: r?.move.name ?? null, targetName: r?.target.name ?? b.enemy[0]?.name ?? "?",
+      turns: r ? r.turns + 1 : Infinity, now: best?.turns ?? Infinity, win: sw.win, nowWin: stay.win, takes, mineTakes, survives,
+      lost: Math.round(sw.lost * 100), nowLost: Math.round(stay.lost * 100), score: gain };
   }
   if (!pick) return undefined;
   used.add(pick.uid);
@@ -829,7 +848,7 @@ function planCatchFor(me: MonSnap, foe: MonSnap, b: BattleSnap, dmg: DmgFn, eff:
     if (!ball) return;
     // Bola sai mesmo dormindo; golpes de preparo esperam o Pokémon acordar.
     const k = startTurns + pre.length + (pre.length ? turnsLost(me) : 0);
-    const n = Math.min(CATCH_H - k, ctx.balls[ball.i]);
+    const n = Math.min(Math.max(1, CATCH_H - (ctx.thrown?.[foe.uid] ?? 0)) - k, ctx.balls[ball.i]);
     if (n <= 0) return;
     let ok = 1 - entryKo;
     for (const a of pre) ok *= (1 - a.ko);
@@ -844,7 +863,9 @@ function planCatchFor(me: MonSnap, foe: MonSnap, b: BattleSnap, dmg: DmgFn, eff:
     const faint = inc.down[Math.min(HORIZON, Math.max(1, Math.ceil(turns))) - 1] ?? 0;
     // Cada turno custa um pouco mesmo sem dano (o alvo pode subir atributo, curar ou fugir).
     // Bola rara custa mais em relação ao valor do alvo.
-    const score = p - balls * ballCost(ball.i, ctx) / ballValue(foe, ctx) * 0.3 - turns * (0.02 + 0.3 * incPct / 100) - 0.5 * faint;
+    // A chance de cada bola também conta, não só a do plano inteiro: com 4 bolas quase tudo passa de 95%,
+    // e sem esse termo o planejador nunca enfraquece. Bola gasta pesa mais por isso.
+    const score = p + 0.5 * pEff - balls * ballCost(ball.i, ctx) / ballValue(foe, ctx) * 0.6 - turns * (0.02 + 0.3 * incPct / 100) - 0.5 * faint;
     if (!best || score > best.score) {
       const seq = [...pre.map((a) => (a.kind === "weaken" ? "↓" : "Zz")), "●"].join(" → ");
       best = { score, p, first: pre[0] ?? null, seq, ball: chanceAt(end), turns, balls, throws: n };
@@ -938,7 +959,8 @@ export function recommend(b: BattleSnap, dmg: DmgFn, eff: EffFn, catchUids: Set<
   for (const me of order) {
     const inc = incoming(me, b, dmg);
     // Com alguém poupado, o foco é derrubar o outro: o poupado só entra se não houver golpe no outro.
-    const { opts, best } = bestFor(me, b, dmg, inc, new Set([...doomed, ...spare]), spare);
+    // O poupado também pode apanhar (sem nocautear) enquanto tem mais da metade do HP: chega na bola mais fraco.
+    const { opts, best } = bestFor(me, b, dmg, inc, new Set([...doomed, ...[...spare].filter((u) => (b.enemy.find((f) => f.uid === u)?.hpFraction ?? 0) <= 0.5)]), spare);
     const plan = planFor(me, best, b, dmg, eff, inc);
     const sw = switchFor(me, best, inc, b, dmg, usedBench, spare);
     ctx.set(me.uid, { inc, opts, best, plan, sw });
@@ -1025,7 +1047,8 @@ function pairSpares(x: Opt, y: Opt, b: BattleSnap, dmg: DmgFn, spare: Set<number
   return b.enemy.every((f) => {
     if (!spare.has(f.uid)) return true;
     const d = [x, y].reduce((a, o) => a + (o.target.uid === f.uid ? o.d : o.move.spread ? dmg(o.me, f, o.move) * (o.move.hits ?? 1) : 0), 0);
-    return d * 1.5 < currentHpOf(f);
+    // Margem para crítico menor que 1,5×: enfraquecer bem vale um risco pequeno de derrubar.
+    return d * 1.2 < currentHpOf(f);
   });
 }
 
