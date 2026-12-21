@@ -24,7 +24,8 @@ function rankNature(n: number, mon: MonSnap): NatureRank {
   return { value, rank, verdict: value >= 0.05 ? "boa" : value > -0.02 ? "neutra" : "ruim" };
 }
 
-export function compareWithDex(enemy: MonSnap, dex: DexEntry | null): DexCompare {
+/** wild: inimigo em campo, onde um shiny que você já tem ainda é captura (doces extras, sorte no time). */
+export function compareWithDex(enemy: MonSnap, dex: DexEntry | null, wild = false): DexCompare {
   const newSpecies = !dex || dex.caughtAttr === 0n;
   const newShiny = enemy.shiny && (!dex || (dex.caughtAttr & DEX_SHINY_BIT) === 0n);
 
@@ -56,6 +57,7 @@ export function compareWithDex(enemy: MonSnap, dex: DexEntry | null): DexCompare
     newForm ? (enemy.formName ? `Forma nova: ${enemy.formName}` : "Forma nova") : "",
     newGender ? ((missing & 8n) ? "Fêmea nova" : "Macho novo") : "",
     newVariant ? "Variante shiny nova" : "",
+    wild && enemy.shiny && !newShiny && !newVariant ? "Shiny" : "",
     !newSpecies && ability.isNew ? `Habilidade ${ability.name}` : "",
     perfectIvs.length ? `IV 31 em ${perfectIvs.map((s) => STAT_LABELS[s]).join(", ")}` : "",
     goodNewNature ? `Natureza ${NATURE_NAMES[nature!.id]}` : "",

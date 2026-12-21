@@ -14,7 +14,10 @@ export function abilityBit(abilityIndex: number, hasAbility2 = true): number {
 export const PASSIVE_UNLOCKED_BIT = 1;
 
 /** Doces para liberar a passiva, por custo de starter (1..10). */
-export const PASSIVE_CANDY_COST: readonly number[] = [40, 40, 35, 30, 25, 20, 15, 10, 10, 10];
+const PASSIVE_CANDY_COST: readonly number[] = [40, 40, 35, 30, 25, 20, 15, 10, 10, 10];
+export const passiveCandyCost = (cost: number): number => PASSIVE_CANDY_COST[Math.min(10, Math.max(1, Math.ceil(cost))) - 1];
+
+export const sum = (xs: number[]): number => xs.reduce((a, x) => a + x, 0);
 
 export const TYPE_NAMES: readonly string[] = [
   "normal", "fighting", "flying", "poison", "ground", "rock", "bug", "ghost", "steel",
@@ -35,15 +38,10 @@ export function natureEffect(n: number): { up: number; down: number } | null {
   return up === down ? null : { up, down };
 }
 
-/** DexAttr (src/enums/dex-attr.ts): SHINY = 2n em caughtAttr. */
-export const DEX_SHINY_BIT = 2n;
-/** Outros bits de DexAttr: gênero (MALE 4, FEMALE 8), variantes 2 e 3 (32, 64) e formas (128 << índice). */
-export const DEX_GENDER_BITS = 4n | 8n;
-export const DEX_VARIANT_BITS = 32n | 64n;
-export const DEX_FORM_FIRST_BIT = 128n;
-
-export const SIMULATED_DAMAGE_IS_SAFE = true;
-export const SIMULATED_ROLL: "min" | "max" | "fixed-other" = "max";
+/** DexAttr (src/enums/dex-attr.ts), os bits de caughtAttr. As formas são 128 << índice. */
+export const DEX_SHINY_BIT = 2n, DEX_MALE_BIT = 4n, DEX_FEMALE_BIT = 8n, DEX_VARIANT2_BIT = 32n, DEX_VARIANT3_BIT = 64n, DEX_FORM_FIRST_BIT = 128n;
+export const DEX_GENDER_BITS = DEX_MALE_BIT | DEX_FEMALE_BIT;
+export const DEX_VARIANT_BITS = DEX_VARIANT2_BIT | DEX_VARIANT3_BIT;
 
 export const PHASE = {
   waveStart: "NewBattlePhase",
@@ -61,5 +59,6 @@ export const BIOME_NAMES: Record<number, string> = {
   25: "Space", 26: "Construction Site", 27: "Jungle", 28: "Fairy Cave", 29: "Temple", 30: "Slum", 31: "Snowy Forest",
   40: "Island", 41: "Laboratory", 50: "End",
 };
+export const biomeName = (id: number): string => BIOME_NAMES[id] ?? `Bioma ${id}`;
 export const BIOME_TOWN = 0;
 export const BIOME_END = 50;

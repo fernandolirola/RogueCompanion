@@ -16,6 +16,28 @@ export const artVars = (types: number[] | undefined): string => {
   return `--t1:${a};--t2:${b}`;
 };
 
+export const typeNames = (types: number[]): string => types.map((t) => TYPE_LABELS[t] ?? "?").join(", ");
+
+export const turnsText = (t: number): string => { const n = Math.max(1, Math.round(t)); return `${n} ${plural(n, "turno", "turnos")}`; };
+
+/** Tipo pela imagem do jogo, ou por etiqueta colorida se ela não carregou. */
+export function typeTag(assets: { typeBadge(t: number): string }, t: number, cls = "tbadge sm"): string {
+  const u = assets.typeBadge(t), label = TYPE_LABELS[t] ?? "?";
+  return u ? `<img class="${cls}" src="${u}" alt="${label}">` : `<span class="type" style="background:${TYPE_COLORS[t] ?? "#888"}">${label}</span>`;
+}
+
+/** Pontos acesos até lit. */
+export const pips = (lit: number, total = 5): string => Array.from({ length: total }, (_, i) => `<i${i < lit ? ' class="on"' : ""}></i>`).join("");
+
+export function download(filename: string, text: string, type: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export const TYPE_COLORS = [
   "#A8A878", "#C03028", "#A890F0", "#A040A0", "#E0C068", "#B8A038", "#A8B820", "#705898", "#B8B8D0",
   "#F08030", "#6890F0", "#78C850", "#F8D030", "#F85888", "#98D8D8", "#7038F8", "#705848", "#EE99AC",

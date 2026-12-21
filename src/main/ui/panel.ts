@@ -1,7 +1,8 @@
 import { clearArtCache } from "../bridge-client";
 import type { Settings, Tab } from "../redact";
 import { CSS } from "./styles";
-import { HIDDEN_STATE_TEXT, esc } from "./text";
+import { HIDDEN_STATE_TEXT, esc, download } from "./text";
+import { miniMessage } from "./mini";
 import { applyLayout } from "./layout";
 
 const CHEAT_TITLE = "Mostrar informação escondida?";
@@ -36,6 +37,7 @@ export function parseBackup(raw: unknown): Partial<Settings> | null {
   if (TABS.some((t) => t.id === v.tab)) out.tab = v.tab as Tab;
   if (typeof v.shinySound === "boolean") out.shinySound = v.shinySound;
   if (typeof v.catchSound === "boolean") out.catchSound = v.catchSound;
+  if (typeof v.compact === "boolean") out.compact = v.compact;
   if (typeof v.cardArt === "boolean") out.cardArt = v.cardArt;
   if (v.sideWidth === null || isNum(v.sideWidth)) out.sideWidth = v.sideWidth as number | null;
   const r = v.floatRect as Record<string, unknown> | null | undefined;
@@ -68,10 +70,6 @@ export function mountPanel(opts: PanelOpts) {
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) e.stopPropagation();
     });
   }
-  if (opts.theme) {
-    host.style.cssText = `--win-img:url(${opts.theme.windowImage});--win-e:${opts.theme.colors.edge};--win-i:${opts.theme.colors.inner};--win-c:${opts.theme.colors.center}`;
-  }
-
   root.innerHTML = `<style>${CSS}</style>
 <aside class="rc" aria-label="RogueCompanion">
   <div class="grip" aria-hidden="true"></div>
@@ -83,7 +81,8 @@ export function mountPanel(opts: PanelOpts) {
         <div class="seg" role="group" aria-label="Posição do painel">
           <button type="button" data-mode="side" title="Lateral" aria-label="Lateral">▮</button><button type="button" data-mode="float" title="Flutuante" aria-label="Flutuante">❐</button>
         </div>
-        <button type="button" class="gear" aria-label="Opções" aria-expanded="false" aria-controls="rc-opts">⚙</button>
+        <button type="button" class="gear cmp" data-act="compact" title="Modo compacto: só a jogada (Alt+C)" aria-label="Modo compacto">▁</button>
+        <button type="button" class="gear" data-act="opts" aria-label="Opções" aria-expanded="false" aria-controls="rc-opts">⚙</button>
       </div>
     </header>
     <div class="opts" id="rc-opts" hidden>
@@ -94,11 +93,12 @@ export function mountPanel(opts: PanelOpts) {
       <span class="chip hidden-state off">${HIDDEN_STATE_TEXT.off}</span>
       <div class="bk"><button type="button" class="btn" data-act="export-settings">Exportar configurações</button><button type="button" class="btn" data-act="import-settings">Importar</button><button type="button" class="btn" data-act="clear-art" title="Apaga as artes guardadas; elas são baixadas de novo quando aparecerem">Limpar artes</button><input type="file" accept="application/json,.json" id="rc-import" hidden></div>
       <span class="meta bk-msg" role="status"></span>
-      <span class="meta">Alt+R mostra ou esconde o painel. Alt+1 a Alt+4 trocam a aba.</span>
+      <span class="meta">Alt+R mostra ou esconde o painel. Alt+1 a Alt+4 trocam a aba. Alt+C liga o modo compacto.</span>
     </div>
     <nav role="tablist">${TABS.map((t) => `<button type="button" role="tab" data-tab="${t.id}" id="rc-tab-${t.id}" aria-controls="rc-body-${t.id}">${t.label}<span class="badge" hidden></span></button>`).join("")}</nav>
   </div>
   ${TABS.map((t) => `<div role="tabpanel" id="rc-body-${t.id}" aria-labelledby="rc-tab-${t.id}" hidden></div>`).join("")}
+  <div class="mini-bar" hidden><div class="mini-list" role="status"></div><span class="health" tabindex="0" hidden>⚠</span><button type="button" class="gear" data-act="expand" title="Abrir o painel (Alt+C)" aria-label="Abrir o painel">▣</button></div>
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="rc-dlg-title" hidden tabindex="-1">
     <div class="box">
       <h3 id="rc-dlg-title">${CHEAT_TITLE}</h3>
@@ -129,7 +129,7 @@ export function mountPanel(opts: PanelOpts) {
   const dlg = $<HTMLElement>("[role=dialog]");
   const chip = $<HTMLElement>(".hidden-state");
   const dot = $<HTMLElement>(".dot");
-  const gear = $<HTMLElement>(".gear");
+  const gear = $<HTMLElement>("[data-act=opts]");
   const optsBox = $<HTMLElement>("#rc-opts");
   gear.addEventListener("click", () => {
     optsBox.hidden = !optsBox.hidden;
@@ -143,20 +143,24 @@ export function mountPanel(opts: PanelOpts) {
     opts.onSettings?.({ ...settings });
   };
   const sound = $<HTMLInputElement>("#rc-sound");
-  sound.checked = settings.shinySound !== false;
   sound.addEventListener("change", () => update({ shinySound: sound.checked }));
   const csound = $<HTMLInputElement>("#rc-csound");
-  csound.checked = settings.catchSound !== false;
   csound.addEventListener("change", () => update({ catchSound: csound.checked }));
   const cards = $<HTMLInputElement>("#rc-cards");
-  cards.checked = !!settings.cardArt;
   cards.addEventListener("change", () => update({ cardArt: cards.checked }));
+
+  const syncSwitches = () => {
+    sound.checked = settings.shinySound !== false;
+    csound.checked = settings.catchSound !== false;
+    cards.checked = !!settings.cardArt;
+  };
+  syncSwitches();
 
   let hiddenPanel = false;
   const relayout = () => {
     if (!opts.app) return;
     // Escondido, o jogo volta ao layout do modo flutuante, que não reserva espaço.
-    applyLayout(hiddenPanel ? "float" : settings.mode, opts.app, rc, opts.game, settings.sideWidth);
+    applyLayout(hiddenPanel ? "float" : settings.compact && settings.mode === "side" ? "strip" : settings.mode, opts.app, rc, opts.game, settings.sideWidth);
   };
   const onKey = (e: KeyboardEvent) => {
     if (!e.altKey || e.ctrlKey || e.metaKey) return;
@@ -168,11 +172,11 @@ export function mountPanel(opts: PanelOpts) {
       e.preventDefault();
       const tab = TABS[Number(n[1]) - 1].id;
       if (hiddenPanel) { hiddenPanel = false; rc.hidden = false; relayout(); }
-      setTab(tab);
-      update({ tab });
-      opts.onTab?.(tab);
+      if (settings.compact) setCompact(false);
+      pickTab(tab);
       return;
     }
+    if (e.code === "KeyC" && !hiddenPanel) { e.preventDefault(); setCompact(!settings.compact); return; }
     if (e.key.toLowerCase() !== "r") return;
     e.preventDefault();
     hiddenPanel = !hiddenPanel;
@@ -185,8 +189,11 @@ export function mountPanel(opts: PanelOpts) {
     const d = e.target as HTMLDetailsElement;
     const key = d?.dataset?.fold;
     if (!key) return;
+    // Aberta por padrão: guarda a chave ao fechar. Recolhida por padrão (data-shut): guarda "+chave" ao abrir.
+    const shut = d.dataset.shut !== undefined, mark = shut ? `+${key}` : key;
     const set = new Set(settings.folded ?? []);
-    if (d.open) set.delete(key); else set.add(key);
+    if (set.has(mark) === (d.open === shut)) return;
+    if (d.open === shut) set.add(mark); else set.delete(mark);
     update({ folded: [...set] });
   }, true);
 
@@ -198,12 +205,7 @@ export function mountPanel(opts: PanelOpts) {
   });
   $<HTMLElement>("[data-act=export-settings]").addEventListener("click", () => {
     const { showHidden: _s, cheatWarningAccepted: _c, ...rest } = settings;
-    const url = URL.createObjectURL(new Blob([JSON.stringify({ roguecompanion: 1, settings: rest }, null, 2)], { type: "application/json" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "roguecompanion-configuracoes.json";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    download("roguecompanion-configuracoes.json", JSON.stringify({ roguecompanion: 1, settings: rest }, null, 2), "application/json");
     bkMsg.textContent = "Configurações exportadas.";
   });
   $<HTMLElement>("[data-act=import-settings]").addEventListener("click", () => fileIn.click());
@@ -215,29 +217,43 @@ export function mountPanel(opts: PanelOpts) {
       const p = parseBackup(JSON.parse(await f.text()));
       if (!p) { bkMsg.textContent = "Arquivo não é um backup do RogueCompanion."; return; }
       update(p);
-      sound.checked = settings.shinySound !== false;
-      csound.checked = settings.catchSound !== false;
-      cards.checked = !!settings.cardArt;
-      setMode(settings.mode);
+      syncSwitches();
+      applyMode();
       setTab(settings.tab);
       opts.onTab?.(settings.tab);
-      relayout();
       bkMsg.textContent = `Importado. Lista de caça: ${settings.hunt.length} Pokémon.`;
     } catch {
       bkMsg.textContent = "Não consegui ler o arquivo.";
     }
   });
 
-  const setMode = (mode: "side" | "float") => {
+  const miniBar = $<HTMLElement>(".mini-bar");
+  /** Aplica modo e modo compacto das configurações: classes, posição da janela e espaço do jogo. */
+  const applyMode = () => {
+    const { mode } = settings, compact = !!settings.compact;
     rc.classList.toggle("float", mode === "float");
+    rc.classList.toggle("mini", compact);
+    miniBar.hidden = !compact;
     root.querySelectorAll<HTMLElement>("[data-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === mode)));
     if (mode === "float" && settings.floatRect) {
       const r = settings.floatRect;
-      Object.assign(rc.style, { left: `${r.x}px`, top: `${r.y}px`, right: "auto", width: `${r.w}px`, height: `${r.h}px` });
+      Object.assign(rc.style, { left: `${r.x}px`, top: `${r.y}px`, right: "auto", width: `${r.w}px`, height: compact ? "" : `${r.h}px` });
     } else {
       Object.assign(rc.style, { left: "", top: "", right: "", height: "" });
     }
+    relayout();
   };
+
+  const setCompact = (on: boolean) => {
+    // Antes de encolher, para o tamanho da janela flutuante não se perder.
+    if (on) saveFloatRect();
+    update({ compact: on });
+    applyMode();
+    $<HTMLElement>(on ? "[data-act=expand]" : "[data-act=compact]").focus({ preventScroll: true });
+    opts.onTab?.(current);
+  };
+  $<HTMLElement>("[data-act=compact]").addEventListener("click", () => setCompact(true));
+  $<HTMLElement>("[data-act=expand]").addEventListener("click", () => setCompact(false));
 
   const setTab = (tab: Tab) => {
     current = tab;
@@ -245,6 +261,13 @@ export function mountPanel(opts: PanelOpts) {
       $<HTMLElement>(`[data-tab=${t.id}]`).setAttribute("aria-selected", String(t.id === tab));
       $<HTMLElement>(`#rc-body-${t.id}`).hidden = t.id !== tab;
     }
+  };
+
+  /** Troca feita pelo usuário: vale para a próxima visita e avisa o laço. */
+  const pickTab = (tab: Tab) => {
+    setTab(tab);
+    update({ tab });
+    opts.onTab?.(tab);
   };
 
   const closeDialog = () => {
@@ -255,9 +278,7 @@ export function mountPanel(opts: PanelOpts) {
   root.querySelectorAll<HTMLElement>("[data-tab]").forEach((b) =>
     b.addEventListener("click", () => {
       const tab = b.dataset.tab as Tab;
-      setTab(tab);
-      update({ tab });
-      opts.onTab?.(tab);
+      pickTab(tab);
     }),
   );
 
@@ -266,8 +287,7 @@ export function mountPanel(opts: PanelOpts) {
       const mode = b.dataset.mode as "side" | "float";
       if (mode === settings.mode) return;
       update({ mode });
-      setMode(mode);
-      relayout();
+      applyMode();
     }),
   );
 
@@ -293,7 +313,7 @@ export function mountPanel(opts: PanelOpts) {
 
   let drag: { dx: number; dy: number } | null = null;
   let grip: { x: number; w: number } | null = null;
-  $<HTMLElement>("header").addEventListener("pointerdown", (e) => {
+  for (const bar of [$<HTMLElement>("header"), miniBar]) bar.addEventListener("pointerdown", (e) => {
     if (settings.mode !== "float" || (e.target as HTMLElement).closest("button")) return;
     const r = rc.getBoundingClientRect();
     drag = { dx: e.clientX - r.left, dy: e.clientY - r.top };
@@ -310,16 +330,16 @@ export function mountPanel(opts: PanelOpts) {
     }
   };
   const saveFloatRect = () => {
-    const r = rc.getBoundingClientRect();
-    if (settings.mode === "float" && r.width > 0) {
+    const r = rc.getBoundingClientRect(), old = settings.floatRect;
+    if (settings.mode === "float" && settings.compact) {
+      // Compacto só muda a posição; o tamanho do painel aberto fica guardado.
+      if (drag && r.width > 0) update({ floatRect: { x: Math.round(r.left), y: Math.round(r.top), w: old?.w ?? 380, h: old?.h ?? 560 } });
+    } else if (settings.mode === "float" && r.width > 0) {
       update({ floatRect: { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) } });
     }
   };
   let resizeTimer: ReturnType<typeof setTimeout> | undefined;
-  const ro = typeof ResizeObserver !== "undefined"
-    ? new ResizeObserver(() => { clearTimeout(resizeTimer); resizeTimer = setTimeout(saveFloatRect, 400); })
-    : null;
-  ro?.observe(rc);
+  new ResizeObserver(() => { clearTimeout(resizeTimer); resizeTimer = setTimeout(saveFloatRect, 400); }).observe(rc);
   const onUp = () => {
     if (drag) saveFloatRect();
     if (grip) update({ sideWidth: settings.sideWidth });
@@ -331,23 +351,30 @@ export function mountPanel(opts: PanelOpts) {
   addEventListener("resize", relayout);
 
   sw.checked = settings.showHidden;
-  setMode(settings.mode);
+  applyMode();
   setTab(current);
-  relayout();
+
+  // O laço chama estes a cada tick: só mexe na página quando o valor muda.
+  const shown = new Map<string, unknown>();
+  const changed = (key: string, value: unknown) => shown.get(key) !== value && !!shown.set(key, value);
+  const setMini = (html: string) => { if (changed("mini", html)) $<HTMLElement>(".mini-list").innerHTML = html; };
 
   return {
     root,
-    host,
     setTab,
     currentTab: () => current,
     setBody(tab: Tab, html: string) {
       const el = $<HTMLElement>(`#rc-body-${tab}`);
       el.innerHTML = html;
-      for (const d of el.querySelectorAll<HTMLDetailsElement>("details[data-fold]")) d.open = !(settings.folded ?? []).includes(d.dataset.fold!);
+      for (const d of el.querySelectorAll<HTMLDetailsElement>("details[data-fold]")) {
+        const f = settings.folded ?? [];
+        d.open = d.dataset.shut !== undefined ? f.includes(`+${d.dataset.fold}`) : !f.includes(d.dataset.fold!);
+      }
       focusableTips(el);
     },
     body(tab: Tab): HTMLElement { return $<HTMLElement>(`#rc-body-${tab}`); },
     setHiddenState(state: "on" | "off" | "daily") {
+      if (!changed("hidden", state)) return;
       chip.className = `chip hidden-state ${state}`;
       chip.textContent = HIDDEN_STATE_TEXT[state];
       dot.className = `dot ${state}`;
@@ -355,11 +382,11 @@ export function mountPanel(opts: PanelOpts) {
     },
     /** Aviso quando leituras do jogo falham seguidas (o jogo pode ter mudado). */
     setHealth(problem: string | null) {
-      const h = $<HTMLElement>(".health");
-      h.hidden = !problem;
-      h.title = problem ?? "";
+      if (!changed("health", problem)) return;
+      root.querySelectorAll<HTMLElement>(".health").forEach((h) => { h.hidden = !problem; h.title = problem ?? ""; });
     },
     setBadge(tab: Tab, text: string | null) {
+      if (!changed(`badge-${tab}`, text)) return;
       const b = $<HTMLElement>(`[data-tab=${tab}] .badge`);
       b.hidden = !text;
       b.textContent = text ?? "";
@@ -369,17 +396,12 @@ export function mountPanel(opts: PanelOpts) {
       if (ctx.theme) host.style.cssText = `--win-img:url(${ctx.theme.windowImage});--win-e:${ctx.theme.colors.edge};--win-i:${ctx.theme.colors.inner};--win-c:${ctx.theme.colors.center}`;
       relayout();
     },
-    showMessage(text: string) { $<HTMLElement>(`#rc-body-${current}`).innerHTML = `<div class="msg" role="status">${esc(text)}</div>`; },
+    setMini,
+    showMessage(text: string) {
+      setMini(miniMessage(text));
+      $<HTMLElement>(`#rc-body-${current}`).innerHTML = `<div class="msg" role="status">${esc(text)}</div>`;
+    },
     settings: () => ({ ...settings }),
     updateSettings: (p: Partial<Settings>) => update(p),
-    destroy() {
-      removeEventListener("pointermove", onMove);
-      removeEventListener("pointerup", onUp);
-      removeEventListener("resize", relayout);
-      removeEventListener("keydown", onKey, true);
-      ro?.disconnect();
-      clearTimeout(resizeTimer);
-      host.remove();
-    },
   };
 }

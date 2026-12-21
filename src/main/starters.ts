@@ -1,6 +1,6 @@
-import { PASSIVE_CANDY_COST, PASSIVE_UNLOCKED_BIT } from "./constants";
+import { passiveCandyCost, sum, PASSIVE_UNLOCKED_BIT } from "./constants";
 import { guideFor, strengthOf, type GuideRole } from "./guide";
-import { TYPE_CHART } from "./type-chart";
+import { TYPE_CHART, typeEff } from "./type-chart";
 import type { DexEntry, StarterInfo, StarterScreen } from "./types";
 import { TYPE_LABELS } from "./ui/text";
 
@@ -53,8 +53,6 @@ function rolesOf(st: number[] | undefined): string[] {
 }
 const VARIANTS = 5;
 
-const mult = (atk: number, def: number[]) => def.reduce((m, d) => m * (TYPE_CHART[atk]?.[d] ?? 1), 1);
-const ivSum = (ivs: number[]) => ivs.reduce((a, b) => a + b, 0);
 
 function scoreStarter(st: StarterInfo, dex: DexEntry, pokerus: boolean, hunted = false): StarterPick {
   const eggBits = st.eggBits ?? (1 << Math.min(4, st.eggMoves)) - 1;
@@ -82,7 +80,7 @@ function scoreStarter(st: StarterInfo, dex: DexEntry, pokerus: boolean, hunted =
     if (guide.ready) reasons.push({ tag: `Guia ${guide.tier}`, tip: `DexBattler ${guide.tier}${what}` });
     else reasons.push({ tag: `Guia ${guide.tier}*`, tip: `DexBattler ${guide.tier}${what}. Falta liberar parte disso` });
   }
-  const ivs = ivSum(dex.ivs);
+  const ivs = sum(dex.ivs);
   score += (ivs / 186) * 8;
   if (ivs >= 150) reasons.push({ tag: `IV ${ivs}`, tip: `IVs ${ivs}/186` });
   if (unlocks.passive) { score += 3; reasons.push({ tag: "Passiva", tip: "Passiva liberada" }); }
@@ -91,7 +89,7 @@ function scoreStarter(st: StarterInfo, dex: DexEntry, pokerus: boolean, hunted =
   if (st.eggMoves >= 2) reasons.push({ tag: `Ovo ${st.eggMoves}`, tip: `${st.eggMoves} golpes de ovo liberados` });
   if (pokerus) score += 3;
   // Perto da passiva: usar na run rende os doces que faltam.
-  const pCost = PASSIVE_CANDY_COST[Math.min(10, Math.max(1, Math.ceil(st.cost))) - 1];
+  const pCost = passiveCandyCost(st.cost);
   if (!(dex.passiveAttr & PASSIVE_UNLOCKED_BIT) && dex.candyCount >= pCost * 0.7) {
     score += 2;
     reasons.push({ tag: dex.candyCount >= pCost ? "Liberar P" : "Quase P", tip: `${dex.candyCount}/${pCost} doces para a passiva` });
@@ -101,27 +99,32 @@ function scoreStarter(st: StarterInfo, dex: DexEntry, pokerus: boolean, hunted =
     final: final.name, types: final.types, reasons, pokerus, roles };
 }
 
-/** 0 = normal; com o foco em Eternatus o bônus do chefe final pesa bem mais. */
-let eternatusFocus = false;
-let style: TeamStyle | null = null;
+/** Tipos que o STAB do time acerta super efetivo. */
+function coveredBy(team: StarterPick[]): Set<number> {
+  const out = new Set<number>();
+  for (const p of team) for (const t of p.types) for (let d = 0; d < 18; d++) if ((TYPE_CHART[t]?.[d] ?? 1) >= 2) out.add(d);
+  return out;
+}
 
-function teamValue(team: StarterPick[], classic: boolean): number {
+/** eternatus: com o foco nele, o bônus do chefe final pesa bem mais. */
+type Goal = { classic: boolean; eternatus: boolean; style: TeamStyle | null };
+
+function teamValue(team: StarterPick[], { classic, eternatus, style }: Goal): number {
   const w = style === "star" ? STAR_WEIGHT : SLOT_WEIGHT;
   const base = [...team].sort((a, b) => b.score - a.score).reduce((s, p, i) => s + p.score * w[i], 0);
-  const covered = new Set<number>();
-  for (const p of team) for (const t of p.types) for (let d = 0; d < 18; d++) if ((TYPE_CHART[t]?.[d] ?? 1) >= 2) covered.add(d);
+  const covered = coveredBy(team);
   let v = base + covered.size * 1.5;
   for (let atk = 0; atk < 18; atk++) {
-    const weak = team.filter((p) => mult(atk, p.types) >= 2).length;
-    const resist = team.filter((p) => mult(atk, p.types) < 1).length;
+    const weak = team.filter((p) => typeEff(atk, p.types) >= 2).length;
+    const resist = team.filter((p) => typeEff(atk, p.types) < 1).length;
     if (weak >= 2 && weak > resist) v -= (style === "bulk" ? 8 : 4) * (weak - Math.max(1, resist));
   }
-  if (eternatusFocus) {
-    v += 6 * team.filter((p) => p.types.some((t) => mult(t, ETERNATUS) >= 2)).length;
-    v += 5 * team.filter((p) => mult(15, p.types) < 1 && mult(3, p.types) < 1).length;
+  if (eternatus) {
+    v += 6 * team.filter((p) => p.types.some((t) => typeEff(t, ETERNATUS) >= 2)).length;
+    v += 5 * team.filter((p) => typeEff(15, p.types) < 1 && typeEff(3, p.types) < 1).length;
   } else if (classic) {
-    if (team.some((p) => p.types.some((t) => mult(t, ETERNATUS) >= 2))) v += 4;
-    if (team.some((p) => mult(15, p.types) < 1 && mult(3, p.types) < 1)) v += 3;
+    if (team.some((p) => p.types.some((t) => typeEff(t, ETERNATUS) >= 2))) v += 4;
+    if (team.some((p) => typeEff(15, p.types) < 1 && typeEff(3, p.types) < 1)) v += 3;
   }
   // Papéis cobertos: alguém que bata forte, alguém rápido, alguém que aguente.
   const roles = new Set(team.flatMap((p) => p.roles));
@@ -142,11 +145,11 @@ function teamValue(team: StarterPick[], classic: boolean): number {
 }
 
 /** Os melhores times distintos, do melhor para o pior. Cada um troca ao menos dois membros livres dos anteriores. */
-function bestTeams(cands: StarterPick[], locked: StarterPick[], budget: number, max: number, classic: boolean, n: number): StarterPick[][] {
+function bestTeams(cands: StarterPick[], locked: StarterPick[], budget: number, max: number, goal: Goal, n: number): StarterPick[][] {
   type Node = { team: StarterPick[]; cost: number; last: number };
   const lockedCost = locked.reduce((s, p) => s + p.cost, 0);
   let beam: Node[] = [{ team: locked, cost: lockedCost, last: -1 }];
-  const seen: { team: StarterPick[]; v: number }[] = locked.length ? [{ team: locked, v: teamValue(locked, classic) }] : [];
+  const seen: { team: StarterPick[]; v: number }[] = locked.length ? [{ team: locked, v: teamValue(locked, goal) }] : [];
   for (let size = locked.length; size < max; size++) {
     const next: (Node & { v: number })[] = [];
     for (const n of beam) {
@@ -154,7 +157,7 @@ function bestTeams(cands: StarterPick[], locked: StarterPick[], budget: number, 
         const c = cands[i];
         if (n.cost + c.cost > budget || n.team.includes(c)) continue;
         const team = [...n.team, c];
-        next.push({ team, cost: n.cost + c.cost, last: i, v: teamValue(team, classic) });
+        next.push({ team, cost: n.cost + c.cost, last: i, v: teamValue(team, goal) });
       }
     }
     if (!next.length) break;
@@ -207,8 +210,7 @@ function buildPool(screen: StarterScreen, dex: Map<number, DexEntry>, o: PoolOpt
  */
 export function suggestTeam(screen: StarterScreen, dex: Map<number, DexEntry>, pokerus: number[], classic: boolean, o: TeamOpts = {}): TeamSuggestion | null {
   const max = o.max ?? MAX_PARTY, lockedIds = o.lockedIds ?? [], bans = o.bans ?? [];
-  eternatusFocus = !!o.eternatus;
-  style = o.style ?? null;
+  const goal: Goal = { classic, eternatus: !!o.eternatus, style: o.style ?? null };
   const built = buildPool(screen, dex, { pokerus, hunt: o.hunt });
   const filter = built.filter;
   const pool = built.pool.filter((p) => !bans.includes(p.id) || lockedIds.includes(p.id));
@@ -235,11 +237,11 @@ export function suggestTeam(screen: StarterScreen, dex: Map<number, DexEntry>, p
   const byScore = [...free].sort((a, b) => b.score - a.score).slice(0, 30);
   const byValue = [...free].sort((a, b) => b.score / b.cost - a.score / a.cost).slice(0, 15);
   const cands = [...new Map([...byScore, ...byValue].map((p) => [p.id, p])).values()].sort((a, b) => b.score - a.score);
-  const teams = bestTeams(cands, locked, screen.budget, Math.max(max, locked.length), classic, VARIANTS);
+  const teams = bestTeams(cands, locked, screen.budget, Math.max(max, locked.length), goal, VARIANTS);
   const variant = (o.variant ?? 0) % teams.length;
   const team = teams[variant];
   const spent = team.reduce((s, p) => s + p.cost, 0);
-  const base = teamValue(team, classic);
+  const base = teamValue(team, goal);
   // Alternativas de cada vaga: troca que cabe nos pontos, com papel ou tipo parecido à frente, sem repetir a mesma em várias vagas.
   const shown = new Set<number>();
   const picks = team.map((p) => {
@@ -247,18 +249,17 @@ export function suggestTeam(screen: StarterScreen, dex: Map<number, DexEntry>, p
     const alts = locked.includes(p) ? [] : free.filter((c) => !team.includes(c) && spent - p.cost + c.cost <= screen.budget)
       .map((c) => {
         const like = (c.roles.some((r) => p.roles.includes(r)) ? 4 : 0) + (c.types.some((t) => p.types.includes(t)) ? 2 : 0);
-        return { p: c, delta: Math.round(teamValue([...rest, c], classic) - base), rank: teamValue([...rest, c], classic) + like };
+        return { p: c, delta: Math.round(teamValue([...rest, c], goal) - base), rank: teamValue([...rest, c], goal) + like };
       })
       .filter((x) => x.delta > -25).sort((x, y) => y.rank - x.rank).slice(0, 8);
     const order = [...alts.filter((x) => !shown.has(x.p.id)), ...alts.filter((x) => shown.has(x.p.id))].slice(0, 3);
     if (order[0]) shown.add(order[0].p.id);
     return { ...p, locked: party.includes(p), pinned: pinned.includes(p) && p !== pkPick, alt: order[0]?.p ?? null, alts: order.map(({ p: c, delta }) => ({ p: c, delta })) };
   });
-  const covered = new Set<number>();
-  for (const p of team) for (const t of p.types) for (let d = 0; d < 18; d++) if ((TYPE_CHART[t]?.[d] ?? 1) >= 2) covered.add(d);
+  const covered = coveredBy(team);
   const shared: { type: number; count: number }[] = [];
   for (let atk = 0; atk < 18; atk++) {
-    const count = team.filter((p) => mult(atk, p.types) >= 2).length;
+    const count = team.filter((p) => typeEff(atk, p.types) >= 2).length;
     if (count >= 2) shared.push({ type: atk, count });
   }
   const banned = bans.map((id) => ({ id, name: screen.starters.find((x) => x.id === id)?.name ?? `#${id}` }));
@@ -267,8 +268,6 @@ export function suggestTeam(screen: StarterScreen, dex: Map<number, DexEntry>, p
   const missing = !anyRoles ? [] : [!have.has("Físico") && !have.has("Especial") ? "Atacante" : "", !have.has("Rápido") ? "Rápido" : "", !have.has("Tanque") ? "Tanque" : "",
     !have.has("Suporte") && pool.some((p) => p.roles.includes("Suporte")) ? "Suporte" : ""].filter(Boolean);
   const cheap = pool.filter((p) => p.cost <= 2 && !team.includes(p)).sort((a, b) => b.score - a.score).slice(0, 5);
-  eternatusFocus = false;
-  style = null;
   return { budget: screen.budget, spent, max, picks, covers: [...covered], shared: shared.sort((a, b) => b.count - a.count), filter,
     variant, variants: teams.length, banned, missing, cheap };
 }

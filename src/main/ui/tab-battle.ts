@@ -7,7 +7,7 @@ import { abilityWarning } from "../ability-warn";
 import type { BattleSnap, MonSnap } from "../types";
 import type { Assets } from "./assets";
 import { nextBiomeSection, type NextBiome } from "./sections";
-import { RARITY_LABELS, STAGE_LABELS, STAT_LABELS, TERRAIN, TYPE_COLORS, TYPE_LABELS, WEATHER, esc, multLabel, plural } from "./text";
+import { RARITY_LABELS, STAGE_LABELS, STAT_LABELS, TERRAIN, TYPE_COLORS, TYPE_LABELS, WEATHER, esc, multLabel, pips, plural, turnsText, typeTag } from "./text";
 
 export type RenderMemory = { picks: Record<number, string>; seen: number[]; hp: Record<number, number>; open: number[] };
 export const emptyMemory = (): RenderMemory => ({ picks: {}, seen: [], hp: {}, open: [] });
@@ -35,7 +35,6 @@ export type BattleInput = {
 };
 
 const DRAWBACK = { charge: ["⏳", "Carrega um turno antes"], recharge: ["💤", "Precisa recarregar depois"], selfKo: ["💀", "Você desmaia ao usar"], selfDrop: ["▼", "Baixa seus atributos"], recoil: ["↩", "Você leva dano de volta"] } as const;
-const turnsText = (t: number) => { const n = Math.max(1, Math.round(t)); return `${n} ${n === 1 ? "turno" : "turnos"}`; };
 function planLine(p: Plan | undefined): string {
   return p ? `<div class="plan" title="${esc(p.tip)}">${p.kind === "heal" ? "✚" : p.kind === "boost" ? "▲" : "◎"} <b>${esc(p.moveName)}</b> ${esc(p.text)}</div>` : "";
 }
@@ -49,10 +48,9 @@ const STATUS = ["", "Envenenado", "Tóxico", "Paralisado", "Dormindo", "Congelad
 function rarity(t: number | null | undefined, pct: number | null | undefined): string {
   if (t == null || !RARITY_LABELS[t]) return "";
   const lit = (t % 5) + 1 + (t >= 5 ? 1 : 0);
-  const pips = Array.from({ length: 5 }, (_, i) => `<i${i < Math.min(5, lit) ? ' class="on"' : ""}></i>`).join("");
   const p = pct == null ? "" : pct >= 10 ? `${Math.round(pct)}%` : `${pct.toFixed(1).replace(".", ",")}%`;
   const title = p ? `\n${p} por encontro neste bioma` : "";
-  return `<span class="rar r${t}" title="${RARITY_LABELS[t]}${title}">${pips}<em>${RARITY_LABELS[t]}</em>${p ? `<b>${p}</b>` : ""}</span>`;
+  return `<span class="rar r${t}" title="${RARITY_LABELS[t]}${title}">${pips(lit)}${p ? `<b>${p}</b>` : ""}</span>`;
 }
 
 /** Última bola: cada rolagem do jogo contra o que precisava. Rolagem e limite em % para ler rápido; números exatos na dica. */
@@ -80,7 +78,7 @@ export function captureSection(l: CaptureLog | null, assets: Assets): string {
   return `<section><div class="card capl"><div class="cap-h">${head}${verdict}${mismatch}</div><div class="rolls">${chips.join("")}${need}</div></div></section>`;
 }
 
-export function renderBattle(input: BattleInput): { html: string; memory: RenderMemory } {
+export function renderBattle(input: BattleInput): { html: string; memory: RenderMemory; mini: string } {
   const { battle: b, assets, prev } = input;
   const memory: RenderMemory = { picks: {}, seen: [...prev.seen], hp: { ...prev.hp }, open: [...prev.open] };
   const showHidden = input.hidden === "on";
@@ -90,18 +88,14 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
     const u = m ? assets.icon(m.iconKey, m.iconFrame) : "";
     return u ? `<img class="${cls}" src="${u}" alt="">` : "";
   };
-  const typeChip = (t: number) => {
-    const u = assets.typeBadge(t);
-    const label = TYPE_LABELS[t] ?? "?";
-    return u ? `<img class="tbadge" src="${u}" alt="${label}">` : `<span class="type" style="background:${TYPE_COLORS[t] ?? "#888"}">${label}</span>`;
-  };
+  const typeChip = (t: number) => typeTag(assets, t, "tbadge");
   const hpBar = (m: MonSnap, boss?: MonSnap["boss"], pv?: [number, number]) => {
     const to = Math.round(m.hpFraction * 100);
     const from = prev.hp[m.uid] ?? to;
     memory.hp[m.uid] = to;
-    // Jogada sugerida na barra do alvo: claro = dano garantido, listrado = o que depende da rolagem.
+    // Jogada sugerida na barra do alvo: vermelho = dano garantido, listrado = o que depende da rolagem.
     const lo = pv ? Math.min(to, pv[0]) : 0, hi = pv ? Math.min(to, pv[1]) : 0;
-    const tip = pv ? `A jogada sugerida tira ${pv[0] === pv[1] ? pv[1] : `${pv[0]}–${pv[1]}`}%` : "";
+    const tip = pv ? `A jogada sugerida tira ${pv[0] === pv[1] ? pv[1] : `${pv[0]} a ${pv[1]}`}%` : "";
     const ghost = hi > 0 ? `<i class="pv sure" style="left:${to - lo}%;width:${lo}%" title="${tip}"></i><i class="pv" style="left:${to - hi}%;width:${hi - lo}%" title="${tip}"></i>` : "";
     const color = to > 50 ? "var(--good)" : to > 20 ? "var(--meh)" : "var(--bad)";
     const ticks = boss && boss.segments > 1 ? Array.from({ length: boss.segments - 1 }, (_, k) => `<b class="tick" style="left:${Math.round(((k + 1) / boss.segments) * 100)}%"></b>`).join("") : "";
@@ -122,14 +116,14 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
   const left = (n: number | undefined) => (n && n > 0 ? ` ${n}t` : "");
   const env = [[wx, ft?.weather], [tr, ft?.terrain]].filter(([x]) => x).map(([x, n]) => {
     const [ic, name] = x as [string, string];
-    return `<span class="env" title="${name}${n ? `: ${n} ${n === 1 ? "turno" : "turnos"}` : ""}">${ic} ${name}${left(n as number)}</span>`;
+    return `<span class="env" title="${name}${n ? `: ${n} ${plural(n as number, "turno", "turnos")}` : ""}">${ic} ${name}${left(n as number)}</span>`;
   }).join("") + (ft?.tags ?? []).filter((t) => FIELD_TAGS[t.tag]).map((t) => {
     const [ic, name] = FIELD_TAGS[t.tag];
     const who = t.side === 1 ? "seu lado" : t.side === 2 ? "lado inimigo" : "campo todo";
-    return `<span class="env${t.side === 2 ? " foe" : ""}" title="${name}, ${who}${t.turns ? `: ${t.turns} ${t.turns === 1 ? "turno" : "turnos"}` : ""}">${ic}${left(t.turns)}</span>`;
+    return `<span class="env${t.side === 2 ? " foe" : ""}" title="${name}, ${who}${t.turns ? `: ${t.turns} ${plural(t.turns, "turno", "turnos")}` : ""}">${ic}${left(t.turns)}</span>`;
   }).join("");
   const tl = b.trainerLeft;
-  const trainerBalls = tl && tl.total > 1 ? `<span class="tballs" title="Pokémon do treinador: ${tl.alive} de ${tl.total} de pé">${Array.from({ length: tl.total }, (_, k) => `<i${k < tl.alive ? ' class="on"' : ""}></i>`).join("")}</span>` : "";
+  const trainerBalls = tl && tl.total > 1 ? `<span class="tballs" title="Pokémon do treinador: ${tl.alive} de ${tl.total} de pé">${pips(tl.alive, tl.total)}</span>` : "";
   if (env || trainerBalls) h += `<div class="envbar">${env}${trainerBalls}</div>`;
   // Cada jogada vai para a janela do inimigo que ela mira; sem alvo, fica acima das janelas.
   const answers = new Map<number, string[]>();
@@ -138,27 +132,36 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
   // Plano só onde a luta importa: chefe, treinador ou inimigo que vale capturar.
   const worthUids = new Set(b.enemy.filter((f) => input.hunt?.includes(f.rootSpeciesId) || input.teamFit?.has(f.uid) || (input.dex.get(f.uid)?.reasons.length ?? 0) > 0).map((f) => f.uid));
   const fightMatters = !!b.trainerLeft || b.enemy.some((f) => f.boss) || worthUids.size > 0;
-  const pctTxt = (r: [number, number]) => (r[0] === r[1] ? `${r[1]}%` : `${r[0]}–${r[1]}%`);
-  const hitTxt = (h: number) => (h < 0.995 ? ` <small class="acc" title="Chance de acertar">${Math.round(h * 100)}%🎯</small>` : "");
+  const span = (r: [number, number]) => (r[0] === r[1] ? `${r[1]}` : `${r[0]} a ${r[1]}`);
+  const pctTxt = (r: [number, number]) => `${span(r)}%`;
+  // Modo compacto: uma linha por jogada.
+  const minis: string[] = [];
+  const mini = (mon: MonSnap | undefined, who: string, move: string, kind: string, end: string, tip: string) =>
+    minis.push(`<div class="mini-p ${kind}" title="${esc(tip)}">${icon(mon)}<div class="mini-t"><small>${esc(who)}</small><span class="move">${esc(move)}</span></div><b class="mini-e">${end}</b></div>`);
+  const hitTxt = (h: number) => (h < 0.995 ? ` · <span class="acc" title="Chance de acertar">${Math.round(h * 100)}% 🎯</span>` : "");
 
   /** Cartão de troca (vence a corrida ou segura o golpe); o ataque vira a linha de alternativa. */
   const switchCard = (me: MonSnap, sw: SwitchPlay, alt: string, flash: boolean): string => {
     const to = byUid.get(sw.uid);
     const hpTo = Math.round((to?.hpFraction ?? 1) * 100);
+    const turns = Math.max(1, Math.round(sw.turns));
     const why = sw.kind === "race"
-      ? `${sw.moveName ?? "?"} ${Math.max(1, Math.round(sw.turns))}t · ${Math.round(sw.win * 100)}% vs ${Math.round(sw.nowWin * 100)}%`
-      : `−${sw.takes}% vs −${sw.mineTakes}%`;
+      ? `<b class="lead">${Math.round(sw.win * 100)}% de vencer</b>, contra ${Math.round(sw.nowWin * 100)}% ficando<small>${esc(sw.moveName ?? "?")} derruba em ${turnsText(turns)}</small>`
+      : `<b class="lead">Leva até ${sw.takes}%</b><small>${esc(me.name)} levaria ${sw.mineTakes}%</small>`;
     const tip = sw.kind === "race"
       ? `${me.name} perde a corrida (${Math.round(sw.nowWin * 100)}%)\n${sw.name} entra levando até ${sw.takes}%\n${sw.moveName}: ${turnsText(sw.turns)}, ${Math.round(sw.win * 100)}% de vencer`
       : `${me.name} pode cair neste turno\n${sw.name} leva até ${sw.takes}% (${me.name}: ${sw.mineTakes}%)`;
-    return `<div class="ans pick swapc${flash ? " flash" : ""}" title="${esc(tip)}" tabindex="0"><div class="pk">${icon(to, "ic bob")}<div class="who">⚠ ${esc(me.name)} sai</div>`
+    mini(to, `${me.name} sai, entra`, sw.name, "sw", sw.kind === "race" ? `${Math.round(sw.win * 100)}%` : `−${sw.takes}%`, tip);
+    return `<div class="ans pick swapc${flash ? " flash" : ""}" title="${esc(tip)}" tabindex="0"><div class="pk">${icon(to, "ic bob")}<div class="who">${esc(me.name)} sai, entra</div>`
       + `<div class="move">${esc(sw.name)}</div><span class="mult swp" aria-hidden="true">⇄</span></div>`
       + `<div class="hp2" role="img" aria-label="${esc(sw.name)} leva até ${sw.takes}%"><i class="keep" style="width:${Math.max(0, hpTo - sw.takes)}%"></i><i class="hit" style="width:${Math.min(sw.takes, hpTo)}%"></i></div>`
-      + `<div class="why">${esc(why)}</div>${alt ? `<div class="alt">${alt}</div>` : ""}</div>`;
+      + `<div class="say">${why}</div>${alt ? `<div class="alt">${alt}</div>` : ""}</div>`;
   };
 
   // Prévia na barra de HP do inimigo: o que a jogada sugerida tira dele (faixa da rolagem).
   const preview = new Map<number, [number, number]>();
+  /** Inimigos que caem antes de agir neste turno: não há golpe deles para aguentar. */
+  const fallsFirst = new Set<number>();
   for (const p of input.picks) {
     const me = byUid.get(p.attackerUid);
     if ("catchStep" in p) {
@@ -167,16 +170,27 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
       const label = c.step === "ball" ? ballName : c.step === "hold" ? "Espere" : c.step === "switch" ? `⇄ ${c.switchTo?.name ?? "?"}` : c.moveName ?? "?";
       const ballImg = c.ball != null ? assets.item(BALL_FRAMES[c.ball] ?? "pb") : "";
       const planTxt = c.planPct != null ? `${Math.round(c.planPct * 100)}%` : c.ballPct != null ? `${Math.round(c.ballPct * 100)}%` : "";
-      // Linha de baixo: a sequência do plano e a chance total; na bola, só a chance da bola.
-      const sub = c.step === "hold" ? "Sem dano"
-        : c.step === "ball" ? (c.ballPct != null ? `${Math.round(c.ballPct * 100)}% por bola${c.planPct != null && Math.round(c.planPct * 100) > Math.round(c.ballPct * 100) ? ` · ${planTxt} em ${c.throws ?? CATCH_TURNS} bolas` : ""}` : "")
-        : [c.step === "switch" && c.moveName ? c.moveName : "", c.leave ? `sobra ${c.leave[0] === c.leave[1] ? c.leave[0] : `${c.leave[0]}–${c.leave[1]}`}%` : "", c.koChance > 0 ? `${Math.round(c.koChance * 100)}% KO` : "", planTxt ? `🎯 ${c.ball != null ? `${BALL_NAMES[c.ball] ?? "?"} ` : ""}${planTxt}` : ""].filter(Boolean).join(" · ");
+      const leave = c.leave ? `sobra ${pctTxt(c.leave)}` : "";
+      // Uma frase com o que a jogada faz e, embaixo, o que vem depois.
+      const say = c.step === "hold" ? "<b>Espere</b> ou use um golpe sem dano"
+        : c.step === "ball" ? (c.ballPct != null ? `<b class="lead">🎯 ${Math.round(c.ballPct * 100)}% por bola</b>` : "")
+        : `<b class="lead">Prepara a captura</b>${leave ? `: ${leave}` : ""}`;
+      const next = [
+        c.step === "ball" && c.planPct != null && c.ballPct != null && Math.round(c.planPct * 100) > Math.round(c.ballPct * 100) ? `${planTxt} jogando ${c.throws ?? CATCH_TURNS} bolas` : "",
+        c.step === "switch" && c.moveName ? `Depois, ${c.moveName}` : "",
+        c.step !== "ball" && c.step !== "hold" && planTxt ? `🎯 ${c.ball != null ? `${BALL_NAMES[c.ball] ?? "?"} Ball` : "Bola"}: ${planTxt} no plano` : "",
+        c.koChance > 0 ? `⚠ ${Math.round(c.koChance * 100)}% de nocautear` : "",
+        c.danger ? "⚠ Você pode cair neste turno" : "",
+      ].filter(Boolean).join(" · ");
       if (c.step === "weaken" && c.leave) { const cur = Math.round((byUid.get(c.targetUid)?.hpFraction ?? 1) * 100); preview.set(c.targetUid, [Math.max(0, cur - c.leave[1]), Math.max(0, cur - c.leave[0])]); }
       const who = c.step === "switch" ? byUid.get(c.switchTo?.uid ?? -1) ?? me : me;
       const badge = c.step === "ball" && ballImg ? `<img class="ballc" src="${ballImg}" alt="">` : c.step === "ball" ? "●" : c.step === "status" ? "Zz" : c.step === "hold" ? "…" : c.step === "switch" ? "⇄" : "";
-      put(c.targetUid, `<div class="ans pick catchc" title="${esc(c.tip + (c.danger ? ". Cuidado: você pode cair neste turno" : ""))}" tabindex="0"><div class="pk">${icon(who, "ic bob")}<div class="who">◎ ${esc(who?.name ?? "?")} captura${c.danger ? ` <span class="abw">⚠</span>` : ""}</div>`
-        + `<div class="move">${esc(label)}</div>${badge ? `<span class="mult cap" aria-hidden="true">${badge}</span>` : ""}</div>`
-        + (sub ? `<div class="why${c.koChance > 0 || c.danger ? " warn" : ""}">${esc(sub)}</div>` : "") + `</div>`);
+      const whoTxt = c.step === "switch" ? `${me?.name ?? "?"} sai, entra` : `${who?.name ?? "?"} → ${c.targetName}`;
+      const big = c.step === "switch" ? c.switchTo?.name ?? "?" : label;
+      if (c.step !== "hold") mini(who, whoTxt, big, "cat", planTxt ? `🎯 ${planTxt}` : "", c.tip);
+      put(c.targetUid, `<div class="ans pick catchc" title="${esc(c.tip + (c.danger ? ". Cuidado: você pode cair neste turno" : ""))}" tabindex="0"><div class="pk">${icon(who, "ic bob")}<div class="who">${esc(whoTxt)}</div>`
+        + `<div class="move">${esc(big)}</div>${badge ? `<span class="mult cap" aria-hidden="true">${badge}</span>` : ""}</div>`
+        + `<div class="say">${say}${next ? `<small${c.koChance > 0 || c.danger ? ' class="warn"' : ""}>${esc(next)}</small>` : ""}</div>` + `</div>`);
       continue;
     }
     const sw = p.switch;
@@ -199,14 +213,22 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
       put(p.targetUid, switchCard(me, sw, v.range[1] > 0 ? `Ou <b>${esc(p.moveName)}</b> ${dmgTxt}${verdict ? ` ${verdict}` : ""}` : "", changed));
       continue;
     }
-    const mine = v.mine ? (v.mine[0] === v.mine[1] ? `${v.mine[0]}` : `${v.mine[0]}–${v.mine[1]}`) : "?";
+    if (p.actsFirst && v.koNow === "always" && v.hit >= 0.995 && !v.lost && !v.para) fallsFirst.add(p.targetUid);
+    const mine = v.mine ? span(v.mine) : null;
+    const one = (n: string) => (n === "1" ? "agora" : `em ${n}`);
+    const inTurns = (n: string) => (n === "1" ? "agora" : `em ${n} turnos`);
     const est = v.theirsEstimated ? "~" : "";
     const estTip = v.theirsEstimated ? "Nem todos os golpes dele foram vistos: conta também um STAB de 80 de poder" : "Pior golpe visto";
-    const raceTip = v.race ? `${Math.round(v.win * 100)}% de derrubar antes de cair` : "";
-    const raceTag = v.race ? `<b class="race ${v.race}" title="${raceTip}">${v.race === "win" ? "✓" : v.race === "lose" ? "✕" : "≈"}</b>` : "";
-    const hits = v.shieldAt !== null
-      ? `<div class="hits"><span>🛡 <b>${mine}</b>${v.allHits ? ` <small title="Golpes até o nocaute, escudo por escudo">KO ~${v.allHits}</small>` : ""}</span><span title="${estTip}">Ele <b>${v.theirs === null ? "?" : est + v.theirs}</b></span></div>`
-      : `<div class="hits${v.race ? ` ${v.race}` : ""}"><span title="Seus golpes até o nocaute">Você <b>${mine}</b></span><span title="${estTip}">Ele <b>${v.theirs === null ? "?" : est + v.theirs}</b></span>${raceTag}</div>`;
+    // "turnos" aparece uma vez na frase: aqui só quando a parte dele não disse.
+    const said = !v.koNow && mine !== null && mine !== "1";
+    const theirs = v.theirs === null ? "" : `você em ${est}${v.theirs}${said ? "" : ` ${plural(v.theirs, "turno", "turnos")}`}`;
+    const raceTip = [v.race ? `${Math.round(v.win * 100)}% de derrubar antes de cair` : "", mine ? `Seus golpes até o nocaute: ${mine}` : "", v.theirs === null ? "" : `Golpes dele até você cair: ${est}${v.theirs}. ${estTip}`].filter(Boolean).join("\n");
+    const falls = v.koNow === "always" ? `<b class="ko" title="Nocaute garantido se acertar">KO</b> neste turno` : v.koNow === "maybe" ? `<b class="ko maybe" title="${koTip}">${Math.round(v.koRoll * 100)}% de KO</b> agora` : mine ? `ele cai ${inTurns(mine)}` : "sem nocaute";
+    const RACE = { win: ["✓", "Você vence"], lose: ["✕", "Você perde"], close: ["≈", "Disputado"] } as const;
+    const say = v.shieldAt !== null
+      ? `<b>🛡 ${mine === "1" ? "Quebra o escudo agora" : `Quebra o escudo ${mine ? inTurns(mine) : "em ? turnos"}`}</b>${theirs ? `, ${theirs}` : ""}`
+      : v.race ? `<b class="race ${v.race}">${RACE[v.race][0]} ${RACE[v.race][1]}:</b> ${falls}${theirs && v.koNow !== "always" ? `, ${theirs}` : ""}`
+      : `${v.koNow ? falls : falls[0].toUpperCase() + falls.slice(1)}${theirs && v.koNow !== "always" ? `, ${theirs}` : ""}`;
     // Uma linha extra no máximo: plano, troca mais rápida ou PP; o resto vai na dica do cartão.
     const lostN = Math.max(1, Math.round(v.lost));
     const extras: string[] = [];
@@ -214,10 +236,11 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
     if (fightMatters && p.plan) extras.push(planLine(p.plan));
     if (sw && sw.kind === "faster") extras.push(`<div class="alt power" title="${esc(`Trocar para ${sw.name}\n${sw.moveName}: ${turnsText(sw.turns)} contando a troca, contra ${Number.isFinite(sw.now) ? turnsText(sw.now) : "sem nocaute"} agora\nCusta ${sw.lost}% do HP de ${sw.name}, contra ${sw.nowLost}% de ${me?.name ?? "quem está em campo"}`)}">⇄ <b>${esc(sw.name)}</b> ${Math.max(1, Math.round(sw.turns))}t vs ${Number.isFinite(sw.now) ? `${Math.max(1, Math.round(sw.now))}t` : "∞"}${sw.lost < sw.nowLost ? ` · −${sw.lost}% vs −${sw.nowLost}%` : ""}</div>`);
     if (p.ppLeft !== undefined && p.ppLeft <= 3) extras.push(`<div class="alt"><span class="pp" title="PP restantes${p.alt ? `. Depois: ${esc(p.alt.moveName)} ${p.alt.damagePct}%` : ""}">⚠ PP ${p.ppLeft}</span></div>`);
-    const spdTip = `${p.actsFirst ? "Ataca primeiro" : "Ataca depois"}${me && target ? ` · Vel. ${speedOf(me, b)} vs ~${speedOf(target, b)}${b.trickRoom ? " (Trick Room)" : ""}` : ""}${p.variable && !showHidden ? "\nPoder variável, estimado" : ""}`;
-    put(p.targetUid, `<div class="ans pick${changed ? " flash" : ""}"><div class="pk">${icon(me, "ic bob")}<div class="who">${esc(me?.name ?? "?")} →${abilityWarning(target) ? ` <span class="abw" tabindex="0" title="${esc(`${target!.abilityName}: ${abilityWarning(target)}`)}">⚠</span>` : ""}</div>`
-      + `<div class="move">${esc(p.moveName)}${p.hits ? `<small class="mk" title="Acertos em média, já somados">×${String(Math.round(p.hits * 10) / 10).replace(".", ",")}</small>` : ""}${p.drawback ? `<small class="mk" title="${DRAWBACK[p.drawback][1]}">${DRAWBACK[p.drawback][0]}</small>` : ""}</div>${p.effectiveness === 1 ? "" : `<span class="mult ${m.cls}">${m.text}</span>`}</div>`
-      + `<div class="stat"><div class="why"><span class="spd" tabindex="0" title="${esc(spdTip)}" aria-label="${p.actsFirst ? "ataca primeiro" : "ataca depois"}">${p.actsFirst ? "⚡" : "🐢"}</span>${dmgTxt}${dmgTxt && verdict ? " " : ""}${verdict}${hitTxt(v.hit)}${p.variable && !showHidden ? " ~" : ""}${v.lost ? ` <b class="slp" tabindex="0" title="${esc(`${me?.name ?? "?"} ${me?.statusEffect === 5 ? "está congelado" : "está dormindo"}: perde ~${lostN} ${lostN === 1 ? "turno" : "turnos"} antes de agir${showHidden ? "" : " (média; o contador do jogo é escondido)"}. A corrida já conta isso`)}">${me?.statusEffect === 5 ? "❄" : "💤"} ${lostN}t</b>` : ""}${v.para ? ` <b class="slp" tabindex="0" title="Paralisado: perde 1 turno em 4. A corrida já conta isso">⚡¼</b>` : ""}</div>${hits}</div>`
+    const spdTip = `${p.actsFirst ? "Você ataca primeiro" : "Você ataca depois"}${me && target ? ` · Vel. ${speedOf(me, b)} vs ~${speedOf(target, b)}${b.trickRoom ? " (Trick Room)" : ""}` : ""}${p.variable && !showHidden ? "\nPoder variável, estimado" : ""}`;
+    mini(me, `${me?.name ?? "?"} → ${p.targetName}`, p.moveName, v.race ?? "", v.koNow === "always" ? "KO" : v.koNow === "maybe" ? `${Math.round(v.koRoll * 100)}% KO` : `${v.race ? `${RACE[v.race][0]} ` : ""}${mine ? one(mine) : ""}`, raceTip);
+    put(p.targetUid, `<div class="ans pick${changed ? " flash" : ""}"><div class="pk">${icon(me, "ic bob")}<div class="who">${esc(me?.name ?? "?")} → ${esc(p.targetName)}${abilityWarning(target) ? ` <span class="abw" tabindex="0" title="${esc(`${target!.abilityName}: ${abilityWarning(target)}`)}">⚠</span>` : ""}</div>`
+      + `<div class="move">${esc(p.moveName)}${p.hits ? `<small class="mk" title="${String(Math.round(p.hits * 10) / 10).replace(".", ",")} acertos em média, já somados no dano">${Number.isInteger(p.hits) ? "" : "~"}${Math.round(p.hits)} golpes</small>` : ""}${p.drawback ? `<small class="mk" title="${DRAWBACK[p.drawback][1]}">${DRAWBACK[p.drawback][0]}</small>` : ""}</div>${p.effectiveness === 1 ? "" : `<span class="mult ${m.cls}">${m.text}</span>`}</div>`
+      + `<div class="say"><span tabindex="0" title="${esc(raceTip)}">${say}</span>${v.shieldAt !== null && v.allHits ? ` <span title="Golpes até o nocaute, escudo por escudo">(KO em ~${v.allHits})</span>` : ""}<small><span class="spd" tabindex="0" title="${esc(spdTip)}" aria-label="${p.actsFirst ? "ataca primeiro" : "ataca depois"}">${p.actsFirst ? "⚡ Age antes" : "🐢 Age depois"}</span>${v.range[1] > 0 && dmgTxt ? ` · tira ${dmgTxt}` : ""}${hitTxt(v.hit)}${p.variable && !showHidden ? " ~" : ""}${v.lost ? ` <b class="slp" tabindex="0" title="${esc(`${me?.name ?? "?"} ${me?.statusEffect === 5 ? "está congelado" : "está dormindo"}: perde ~${turnsText(lostN)} antes de agir${showHidden ? "" : " (média; o contador do jogo é escondido)"}. A corrida já conta isso`)}">${me?.statusEffect === 5 ? "❄" : "💤"} ${lostN}t</b>` : ""}${v.para ? ` <b class="slp" tabindex="0" title="Paralisado: perde 1 turno em 4. A corrida já conta isso">⚡¼</b>` : ""}</small></div>`
       + (extras[0] ?? "") + `</div>`);
   }
 
@@ -249,16 +272,15 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
       f.teraType !== null ? `Tera ${TYPE_LABELS[f.teraType] ?? "?"}` : "",
     ].filter(Boolean).join(", ");
     const chips = statusBadge(f) + stages(f);
-    h += `<article class="frame foe${isNew ? " enter" : ""}"><div class="row">${icon(f)}<div class="grow">`
+    h += `<article class="frame foe${isNew ? " enter" : ""}">${(answers.get(f.uid) ?? []).join("")}<div class="foe-b"><div class="row">${icon(f)}<div class="grow">`
       + `<div class="foe-top"><span class="nm">${esc(f.name)}</span><span class="lv">Nv${f.level}</span>${verdict}</div>`
       + `<div class="types">${f.types.map(typeChip).join("")}${rarity(f.rarity, f.rarityPct)}</div></div></div>`
       + `<div class="hprow">${hpBar(f, f.boss, preview.get(f.uid))}${lastHit(f)}<span class="hpn">${f.boss && f.boss.index > 0 ? `<span class="shield" title="Escudos restantes">🛡${f.boss.index}</span> ` : ""}${hpText}</span></div>`
       + (chips ? `<div class="chips">${chips}</div>` : "")
-      + (threatLine(f, info) || (info ? `<div class="foe-info">${info}</div>` : ""))
-      + (answers.get(f.uid) ?? []).join("");
+      + threatLine(f);
     if (worth && canCatch && !dropped) {
       const body = (f.shieldUp ? `<p class="foes-note" title="O jogo só aceita Poké Ball em chefe sem escudo">🛡 Bola depois de quebrar ${f.boss && f.boss.index > 1 ? `os ${f.boss.index} escudos` : "o escudo"}.</p>` : "")
-        + (input.catchCtx && !f.shieldUp && (f.catchRate ?? 0) > 0 ? ballRow(f, input.catchCtx, true, planBall(f.uid)) : "");
+        + (input.catchCtx && !f.shieldUp && (f.catchRate ?? 0) > 0 ? ballRow(f, input.catchCtx, planBall(f.uid)) : "");
       // Motivo curto à vista (até os dois-pontos); o texto inteiro fica na dica.
       const chips = reasons.map((r) => { const [t, tip] = r.split(" | "); const i = t.indexOf(":"); const short = i > 0 ? t.slice(0, i) : t;
         return `<li tabindex="0" title="${esc(tip ? `${t}\n${tip}` : t)}">${esc(short)}</li>`; }).join("");
@@ -269,32 +291,22 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
         + `<em style="bottom:${Math.round(((yours[i] ?? 0) / 31) * 100)}%"></em></div><b class="${v === 31 && (yours[i] ?? 0) < 31 ? "perf" : v > (yours[i] ?? 0) ? "up" : ""}"${v === 31 && (yours[i] ?? 0) < 31 ? ' title="31 que você não tem"' : ""}>${v}</b><span>${STAT_LABELS[i]}</span></div>`).join("")}</div>`
       : "";
     const mvs = f.moves.length ? `<div class="mvs">${f.moves.map((mv) => moveChip(f, mv)).join("")}</div>` : "";
-    if (ivs || cmp || mvs) {
+    if (ivs || cmp || mvs || info) {
       const what = [mvs ? "Golpes" : "", ivs ? "IVs" : "", cmp ? "Dex" : ""].filter(Boolean);
-      h += `<details class="more" data-uid="${f.uid}"${prev.open.includes(f.uid) ? " open" : ""}><summary>${what.length > 1 ? `${what.slice(0, -1).join(", ")} e ${what[what.length - 1]}` : what[0]}</summary>${mvs}${ivs}${cmp ? dexBlock(cmp, showHidden) : ""}</details>`;
+      h += `<details class="more" data-uid="${f.uid}"${prev.open.includes(f.uid) ? " open" : ""}><summary>${!what.length ? "Detalhes" : what.length > 1 ? `${what.slice(0, -1).join(", ")} e ${what[what.length - 1]}` : what[0]}</summary>${info ? `<div class="foe-info">${info}</div>` : ""}${mvs}${ivs}${cmp ? dexBlock(cmp, showHidden) : ""}</details>`;
     }
-    h += `</article>`;
+    h += `</div></article>`;
   }
   h += `</div></section>`;
 
-  const mine = b.player.filter((m) => m.moves.some((mv) => mv.category !== 2));
-  let movesHtml = "";
-  if (mine.length) {
-    let h = `<div class="grid">`;
-    for (const me of mine) {
-      const notable = me.moves.filter((x) => x.category !== 2 && b.enemy.some((f) => { const e = input.effectiveness(f, x.type, me); return e >= 2 || e === 0; }));
-      if (!notable.length) continue;
-      h += `<div class="card"><div class="who">${esc(me.name)}</div><ul class="mvlist">`;
-      for (const mv of notable) {
-        h += `<li><span class="mvname">${esc(mv.name)}</span><span class="effs">${b.enemy.map((f) => {
-          const e = multLabel(input.effectiveness(f, mv.type, me));
-          return `<span class="eff ${e.cls}" title="${esc(f.name)}">${b.enemy.length > 1 ? icon(f, "ic xs") : ""}${e.text}</span>`;
-        }).join("")}</span></li>`;
-      }
-      h += `</ul></div>`;
-    }
-    movesHtml = h.includes("mvlist") ? h + `</div>` : "";
-  }
+  const moveCards = b.player.map((me) => {
+    const notable = me.moves.filter((x) => x.category !== 2 && b.enemy.some((f) => { const e = input.effectiveness(f, x.type, me); return e >= 2 || e === 0; }));
+    return notable.length ? `<div class="card"><div class="who">${esc(me.name)}</div><ul class="mvlist">${notable.map((mv) => `<li><span class="mvname">${esc(mv.name)}</span><span class="effs">${b.enemy.map((f) => {
+      const e = multLabel(input.effectiveness(f, mv.type, me));
+      return `<span class="eff ${e.cls}" title="${esc(f.name)}">${b.enemy.length > 1 ? icon(f, "ic xs") : ""}${e.text}</span>`;
+    }).join("")}</span></li>`).join("")}</ul></div>` : "";
+  }).join("");
+  const movesHtml = moveCards ? `<div class="grid">${moveCards}</div>` : "";
 
   const sorted = [...input.risks].sort((x, y) => (y.byMove?.pct ?? y.byType?.mult ?? 0) - (x.byMove?.pct ?? x.byType?.mult ?? 0));
   let risksHtml = `<div class="risks">`;
@@ -318,7 +330,7 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
   // Troca só aparece na jogada; a linha ⚔ de cada inimigo já mostra quem do banco aguenta.
   h += fold(-2, "Dano que seu time pode levar", risksHtml + `</div>`);
   h += fold(-1, "Golpes super efetivos ou sem efeito", movesHtml);
-  return { html: h, memory };
+  return { html: h, memory, mini: minis.join("") };
 
   /** Quanto o inimigo perdeu desde o último desenho (o turno anterior). */
   function lastHit(f: MonSnap): string {
@@ -328,36 +340,33 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
   }
 
   /** Golpe mais perigoso dele contra o seu ativo e quem do banco aguenta melhor. */
-  function threatLine(f: MonSnap, info = ""): string {
+  function threatLine(f: MonSnap): string {
     const t = input.threats?.find((x) => x.foeUid === f.uid);
     if (!t || t.pct <= 0) return "";
-    const who = byUid.get(t.targetUid);
+    const who = byUid.get(t.targetUid), tank = fallsFirst.has(f.uid) ? null : t.tank;
     const name = t.estimated ? `STAB ${TYPE_LABELS[t.type] ?? "?"}` : t.moveName;
-    const tip = `${name}: até ${t.pct}% em ${who?.name ?? "?"}\n${t.estimated ? "Nenhum golpe visto, estimado" : `${Math.round((t.chance ?? 1) * 100)}% de chance de usar`}${t.tank ? `\n⇄ ${t.tank.name} leva ${t.tank.pct}%` : ""}`;
-    return `<div class="threat${t.estimated ? " est" : ""}" title="${esc(tip)}">⚔ <b>${esc(name)}</b> ${t.estimated ? "~" : ""}${t.pct}%${who ? ` em ${esc(who.name)}` : ""}${t.tank ? ` <span class="tank">⇄ ${icon(byUid.get(t.tank.uid), "ic xs")}${t.tank.pct}%</span>` : ""}${info ? ` <span class="ab">· ${info}</span>` : ""}</div>`;
+    const tip = `${name}: até ${t.pct}% em ${who?.name ?? "?"}\n${t.estimated ? "Nenhum golpe visto, estimado" : `${Math.round((t.chance ?? 1) * 100)}% de chance de usar`}${tank ? `\n⇄ ${tank.name} leva ${tank.pct}%` : ""}`;
+    return `<div class="threat${t.estimated ? " est" : ""}" title="${esc(tip)}">⚔ <b>${esc(name)}</b> ${t.estimated ? "~" : ""}${t.pct}%${who ? ` em ${esc(who.name)}` : ""}${tank ? `<span class="tank">⇄ ${esc(tank.name)} leva ${tank.pct}%</span>` : ""}</div>`;
   }
 
-  /** Bola do plano de captura deste alvo, para o chip bater com o texto do plano. */
-  function planBall(uid: number): number | null {
-    for (const p of input.picks) if ("catchStep" in p && p.catchStep.targetUid === uid && p.catchStep.ball != null) return p.catchStep.ball;
-    return null;
+  /** Plano de captura deste alvo: a bola, para o chip bater com o texto, e se é para jogar já. */
+  function planBall(uid: number): { ball: number | null; now: boolean } {
+    const steps = input.picks.flatMap((p) => ("catchStep" in p && p.catchStep.targetUid === uid ? [p.catchStep] : []));
+    return { ball: steps.find((c) => c.ball != null)?.ball ?? null, now: steps.some((c) => c.step === "ball") };
   }
 
-  function ballRow(f: MonSnap, c: NonNullable<BattleInput["catchCtx"]>, compact = false, planned: number | null = null): string {
+  function ballRow(f: MonSnap, c: NonNullable<BattleInput["catchCtx"]>, plan: { ball: number | null; now: boolean }): string {
     const owned = BALL_MULTIPLIERS.map((mult, i) => ({ i, p: catchChance(f, mult, c.dexCount, c.charm, c.daily, c.fresh) })).filter((x) => c.balls[x.i] > 0);
     if (c.balls[4] > 0) owned.push({ i: 4, p: 1 });
     if (!owned.length) return `<div class="balls"><span class="meta">Sem bolas no inventário.</span></div>`;
     // Mesma escolha do cartão de captura: raridade da bola contra o valor do alvo.
     const pick = pickBall(f, c);
-    const best = owned.find((x) => x.i === (planned ?? pick?.i)) ?? owned[0];
-    // Na dupla só a bola sugerida cabe; as outras ficam na dica.
-    const shown = compact ? owned.filter((x) => x.i === best.i) : owned;
-    const rest = compact ? owned.filter((x) => x.i !== best.i).map(({ i, p }) => `${BALL_NAMES[i]} ${p >= 0.995 ? 100 : Math.round(p * 100)}%`).join(", ") : "";
-    const cells = shown.map(({ i, p }) => {
-      const u = assets.item(BALL_FRAMES[i]);
-      const txt = p >= 0.995 ? "100%" : `${Math.round(p * 100)}%`;
-      return `<span class="ball${i === best.i ? " best" : ""}" title="${i === best.i ? "★ " : ""}${BALL_NAMES[i]} Ball ${txt} · você tem ${c.balls[i]}${rest ? `\nOutras: ${rest}` : ""}">${u ? `<img src="${u}" alt="${BALL_NAMES[i]}">` : `${BALL_NAMES[i]} `}${txt}<small>×${c.balls[i]}</small></span>`;
-    }).join("");
+    const best = owned.find((x) => x.i === (plan.ball ?? pick?.i)) ?? owned[0];
+    // Só a bola sugerida cabe; as outras ficam na dica.
+    const pct = (p: number) => (p >= 0.995 ? "100%" : `${Math.round(p * 100)}%`);
+    const rest = owned.filter((x) => x !== best).map(({ i, p }) => `${BALL_NAMES[i]} ${pct(p)}`).join(", ");
+    const u = assets.item(BALL_FRAMES[best.i]), txt = pct(best.p);
+    const cells = `<span class="ball${plan.now ? " best" : ""}" title="${plan.now ? "★ Jogue agora: " : ""}${BALL_NAMES[best.i]} Ball ${txt} · você tem ${c.balls[best.i]}${rest ? `\nOutras: ${rest}` : ""}">${u ? `<img src="${u}" alt="${BALL_NAMES[best.i]}">` : `${BALL_NAMES[best.i]} `}${txt}<small>×${c.balls[best.i]}</small></span>`;
     return `<div class="balls" aria-label="Chance de captura por bola">${cells}</div>`;
   }
 
@@ -387,8 +396,8 @@ function dexBlock(c: DexCompare, showHidden: boolean): string {
     const e = natureEffect(n);
     const mods = e ? `<i class="nup">▲${STAT_LABELS[e.up]}</i><i class="ndn">▼${STAT_LABELS[e.down]}</i>` : "";
     const lit = r.rank <= 3 ? 5 : r.rank <= 8 ? 4 : r.rank <= 15 ? 3 : r.rank <= 20 ? 2 : 1;
-    const pips = `<span class="grade ${r.verdict === "boa" ? "g" : r.verdict === "ruim" ? "b" : ""}" title="Posição ${r.rank} de 25 para esta espécie">${Array.from({ length: 5 }, (_, k) => `<i${k < lit ? ' class="on"' : ""}></i>`).join("")}</span>`;
-    rows.push(row("Natureza", `${NATURE_NAMES[n] ?? "?"}${mods}`, pips + tag(c.nature.isNew)));
+    const grade = `<span class="grade ${r.verdict === "boa" ? "g" : r.verdict === "ruim" ? "b" : ""}" title="Posição ${r.rank} de 25 para esta espécie">${pips(lit)}</span>`;
+    rows.push(row("Natureza", `${NATURE_NAMES[n] ?? "?"}${mods}`, grade + tag(c.nature.isNew)));
   }
   rows.push(row("Habilidade", esc(c.ability.name), tag(c.ability.isNew)));
   rows.push(row("Passiva", c.passive.unlocked ? "Liberada" : `<span title="Doces do starter">🔒 ${c.passive.candies} ${plural(c.passive.candies, "doce", "doces")}</span>`));

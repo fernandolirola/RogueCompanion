@@ -1,4 +1,4 @@
-import { DEX_SHINY_BIT, PASSIVE_CANDY_COST, PASSIVE_UNLOCKED_BIT } from "../constants";
+import { DEX_SHINY_BIT, passiveCandyCost, sum, PASSIVE_UNLOCKED_BIT } from "../constants";
 import type { CandyPick } from "../candy";
 import type { CardArt } from "../bridge-client";
 import type { DexEntry, EggInfo } from "../types";
@@ -31,12 +31,8 @@ const PAGE = 60;
 const caught = (r: DexRow) => r.caughtAttr !== 0n;
 const shiny = (r: DexRow) => (r.caughtAttr & DEX_SHINY_BIT) !== 0n;
 const passiveUnlocked = (r: DexRow) => (r.passiveAttr & PASSIVE_UNLOCKED_BIT) !== 0;
-export const passiveCost = (r: DexRow): number | null => {
-  if (r.cost === null) return null;
-  const idx = Math.min(PASSIVE_CANDY_COST.length, Math.max(1, Math.ceil(r.cost))) - 1;
-  return PASSIVE_CANDY_COST[idx];
-};
-const ivTotal = (r: DexRow) => r.ivs.reduce((a, b) => a + b, 0);
+export const passiveCost = (r: DexRow): number | null => (r.cost === null ? null : passiveCandyCost(r.cost));
+const ivTotal = (r: DexRow) => sum(r.ivs);
 const passiveProgress = (r: DexRow) => {
   if (passiveUnlocked(r) || !caught(r)) return -1;
   const c = passiveCost(r);

@@ -1,4 +1,5 @@
 import { PHASE } from "./constants";
+import { noteFoes } from "./fights";
 import type { CaptureLog } from "./catch";
 import type { BattleSnap, FaintEvent, RunRecord, WaveRecord } from "./types";
 import { MODE_NAMES } from "./ui/text";
@@ -37,7 +38,7 @@ export function createTracker() {
       }
       if (outside && !run) return null;
       if (battle && !run && resumable && resumable.modeId === battle.modeId && battle.wave >= resumable.reachedWave) {
-        run = { ...resumable, waves: resumable.waves.map((w) => ({ ...w })) };
+        run = { ...resumable, waves: resumable.waves.map((w) => ({ ...w })), seen: resumable.seen ? { trainers: { ...resumable.seen.trainers }, rival: [...resumable.seen.rival] } : undefined, acc: resumable.acc ? structuredClone(resumable.acc) : undefined };
       }
       resumable = null;
       if (battle && !run) {
@@ -57,6 +58,10 @@ export function createTracker() {
         run.reachedWave = Math.max(run.reachedWave, battle.wave);
         for (const e of battle.enemy) if (!w.enemies.includes(e.name)) w.enemies.push(e.name);
         w.teamHpPct = [...battle.player, ...battle.bench].map((m) => Math.round(m.hpFraction * 100));
+        if (battle.modeId === 0) {
+          const seen = run.seen ?? { trainers: {}, rival: [] };
+          if (noteFoes(seen, battle.wave, battle.trainerType, battle.enemy.map((e) => e.speciesId))) run.seen = seen;
+        }
         teamAlive = battle.player.length + battle.bench.length > 0;
         const foe = battle.enemy[0];
         if (foe) {

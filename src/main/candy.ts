@@ -1,11 +1,10 @@
 // Onde gastar doces: passiva e redução de custo, com as contas de src/data/balance/starters.ts do PokeRogue.
 import data from "./data/grades.json";
-import { PASSIVE_UNLOCKED_BIT } from "./constants";
+import { PASSIVE_UNLOCKED_BIT, passiveCandyCost } from "./constants";
 import type { DexEntry, MonSnap, StarterInfo } from "./types";
 
 const strength = (data as unknown as { t: Record<string, number> }).t;
 const REDUCTION: readonly (readonly [number, number])[] = [[25, 60], [25, 60], [20, 50], [15, 40], [12, 35], [10, 30], [8, 20], [5, 15], [5, 15], [5, 15]];
-const PASSIVE: readonly number[] = [40, 40, 35, 30, 25, 20, 15, 10, 10, 10];
 
 export type CandyRow = { speciesId: number; name: string; iconKey?: string; iconFrame?: string; candyCount: number; passiveAttr: number; valueReduction?: number; cost: number | null };
 export type CandyPick = { id: number; name: string; iconKey: string; iconFrame: string; kind: "passive" | "cost"; have: number; need: number; power: number };
@@ -49,7 +48,7 @@ export function catchCandy(enemy: MonSnap, dex: DexEntry | null, lines: StarterI
   const base = baseCost(l.cost, red);
   const gain = (enemy.shiny ? 5 : 1) * (enemy.boss ? 2 : 1);
   const passive = !(dex.passiveAttr & PASSIVE_UNLOCKED_BIT);
-  const [what, need] = passive ? ["a passiva", PASSIVE[base - 1]] : red < 2 ? ["reduzir o custo", REDUCTION[base - 1][red]] : ["um ovo", EGG[base - 1]];
+  const [what, need] = passive ? ["a passiva", passiveCandyCost(base)] : red < 2 ? ["reduzir o custo", REDUCTION[base - 1][red]] : ["um ovo", EGG[base - 1]];
   const battles = Math.ceil(FRIEND_CAP[base - 1] / FRIEND_PER_BATTLE);
   return {
     text: `+${gain} 🍬 ${dex.candyCount}/${need}`,
@@ -69,7 +68,7 @@ export function candyPlan(rows: CandyRow[], lines: StarterInfo[] | null): CandyP
     const add = (kind: CandyPick["kind"], need: number) => {
       if (r.candyCount >= need * 0.8) out.push({ id: r.speciesId, name: r.name, iconKey: r.iconKey ?? "", iconFrame: r.iconFrame ?? "", kind, have: r.candyCount, need, power: p });
     };
-    if (!(r.passiveAttr & PASSIVE_UNLOCKED_BIT)) add("passive", PASSIVE[base - 1]);
+    if (!(r.passiveAttr & PASSIVE_UNLOCKED_BIT)) add("passive", passiveCandyCost(base));
     else if (red < 2) add("cost", REDUCTION[base - 1][red]);
   }
   return out.sort((a, b) => Number(b.have >= b.need) - Number(a.have >= a.need) || b.power - a.power).slice(0, 8);

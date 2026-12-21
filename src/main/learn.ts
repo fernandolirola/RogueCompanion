@@ -1,4 +1,5 @@
 import { moveTier, tierTip, type MoveTier } from "./movesets";
+import { DELAYED } from "./move-facts";
 import { MIN_GAIN, prepare, setScore, whyDrop, whyMove, type RunCtx, type SetSim } from "./moveset";
 import type { MonSnap, MoveSnap } from "./types";
 
@@ -29,7 +30,28 @@ export function bestSwap(mon: MonSnap, move: MoveSnap, others: MonSnap[], ctx: R
   return out;
 }
 
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+/** Quanto a simulação pode discordar de um golpe claramente mais forte (o recuo de Bite, por exemplo). */
+const SLACK = 0.3;
+
+/** Mesmo golpe, mais forte: tipo, categoria e atributo iguais, 10% a mais de poder com a precisão, sem custo nem condição nova. */
+function outclasses(a: MoveSnap, b: MoveSnap): boolean {
+  const val = (m: MoveSnap) => m.power * (m.hits ?? 1) * (m.accuracy < 0 ? 1 : m.accuracy / 100);
+  const plain = (m: MoveSnap) => m.category !== 2 && m.power > 0 && !m.scale && !m.cond && !m.variable && !DELAYED.includes(m.id);
+  return plain(a) && plain(b) && a.type === b.type && a.category === b.category && a.atkFrom === b.atkFrom && val(a) >= 1.1 * val(b)
+    && (!a.drawback || a.drawback === b.drawback) && a.priority >= b.priority && (a.spread !== "all" || b.spread === "all");
+}
+
+/** O golpe do conjunto que o novo supera direto, quando trocar não custa nada na simulação. */
+function directSwap(sim: SetSim, mon: MonSnap, move: MoveSnap): Swap | null {
+  const now = setScore(sim, mon.moves);
+  let out: Swap | null = null;
+  for (const d of mon.moves.filter((m) => outclasses(move, m))) {
+    const set = mon.moves.map((m) => (m === d ? move : m));
+    const gain = setScore(sim, set) - now;
+    if (gain >= -SLACK && (!out || gain > out.gain)) out = { drop: d, gain, why: whyMove(sim, move, set), whyOut: "mesmo tipo, com menos poder" };
+  }
+  return out;
+}
 
 export function adviseLearn(mon: MonSnap, move: MoveSnap, party: MonSnap[], ctx: RunCtx = {}): LearnAdvice | null {
   // Com vaga livre o jogo aprende direto, sem perguntar.
@@ -43,9 +65,11 @@ export function adviseLearn(mon: MonSnap, move: MoveSnap, party: MonSnap[], ctx:
     const t = moveTier(mon.speciesId, mv.id);
     return { name: mv.name, value: Math.max(0, Math.round((all - setScore(sim, set.filter((o) => o !== mv))) * 10)), isNew: mv === move, tier: t.tier, tierTip: tierTip(t, mon.name) };
   });
-  const swap = bestSwap(mon, move, others, ctx, sim);
-  // Ganho menor que isso é ruído da simulação.
-  if (!swap.drop || swap.gain < MIN_GAIN) {
+  const best = bestSwap(mon, move, others, ctx, sim), direct = directSwap(sim, mon, move);
+  // Com ganhos parecidos sai a versão mais fraca do mesmo golpe, e os outros tipos ficam.
+  const swap = direct && (best.gain < MIN_GAIN || direct.gain >= best.gain - SLACK) ? direct : best;
+  // Fora isso, ganho menor que MIN_GAIN é ruído da simulação.
+  if (!swap.drop || (swap !== direct && swap.gain < MIN_GAIN)) {
     return { mon: mon.name, rows, replace: null, reason: `${move.name} não melhora os golpes de ${mon.name}.` };
   }
   return { mon: mon.name, rows, replace: swap.drop.name, reason: `${move.name}: ${swap.why}. ${swap.drop.name}: ${swap.whyOut}.` };

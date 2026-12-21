@@ -1,6 +1,6 @@
 // Natureza, habilidade e passiva para cada starter escolhido. Uso da Smogon (tools/make_movesets.py) com o que está liberado.
 import data from "./data/movesets.json";
-import { NATURE_NAMES, PASSIVE_CANDY_COST, natureBit } from "./constants";
+import { NATURE_NAMES, passiveCandyCost, natureBit } from "./constants";
 import { natureValue, statWeights } from "./roles";
 import type { StarterBuild } from "./types";
 
@@ -49,7 +49,7 @@ function pickAbility(b: StarterBuild): BuildAdvice["ability"] {
 
 export function adviseBuilds(builds: StarterBuild[]): BuildAdvice[] {
   return builds.map((b) => {
-    const need = PASSIVE_CANDY_COST[Math.min(9, Math.max(0, b.cost - 1))] ?? 40;
+    const need = passiveCandyCost(b.cost);
     const bad = b.passive.id != null && BAD_PASSIVE.has(b.passive.id);
     const state = bad ? "bad" : !b.passive.unlocked ? "locked" : b.passive.enabled ? "on" : "enable";
     return {

@@ -1,5 +1,7 @@
 // Seções da aba Batalha fora da luta: time, starters, builds, golpe novo, encontro, GTS e próximo bioma.
-import { BIOME_NAMES, NATURE_NAMES, natureEffect } from "../constants";
+import { NATURE_NAMES, biomeName, natureEffect, sum } from "../constants";
+import { biases } from "../accuracy";
+import type { FightPlan } from "../fights";
 import type { IdealSet } from "../moveset";
 import type { TeamAnalysis } from "../type-chart";
 import type { CatchPick, Upgrade } from "../catch-suggest";
@@ -9,46 +11,77 @@ import type { EncounterAdvice } from "../encounter";
 import { abilityName, type BuildAdvice } from "../build-advice";
 import type { LearnAdvice } from "../learn";
 import { ROLE_TIPS, type StarterPick, type TeamSuggestion, type TierRow } from "../starters";
-import type { MonSnap } from "../types";
+import type { Accuracy, MonSnap } from "../types";
 import type { Assets } from "./assets";
-import { RARITY_LABELS, STAT_LABELS, TYPE_COLORS, TYPE_LABELS, esc } from "./text";
+import { RARITY_LABELS, STAT_LABELS, TYPE_LABELS, esc, pips, typeNames, typeTag } from "./text";
 
 export type UpcomingEvo = { name: string; into: string | null; level: number; left: number; conditional: boolean };
 
 export type NextBiome = { biome: number; chanceNoMap: number; huntNames: string[]; uncaught: number; catches: string[]; catchScore: number; trainer: number; best?: boolean };
 
-export function teamSection(t: TeamAnalysis | null | undefined, assets: { typeBadge(t: number): string; icon(key: string, frame: string): string }, wrap = true, evos: UpcomingEvo[] = [], catches: CatchPick[] = [], teras: TeraPick[] = []): string {
-  if (!t) return "";
-  const evoRows = evos.length
-    ? `<h3 class="tm-h">Evoluções chegando</h3>${evos.map((e) => `<div class="tm-row evo"><b>${esc(e.name)}</b><span>${e.into ? `vira ${esc(e.into)} ` : ""}no Nv${e.level}</span>`
-      + `<span class="left">${e.left === 1 ? "falta 1 nível" : `faltam ${e.left} níveis`}${e.conditional ? ", com condição" : ""}</span></div>`).join("")}` : "";
-  const chip = (x: number) => {
-    const u = assets.typeBadge(x);
-    return u ? `<img class="tbadge" src="${u}" alt="${TYPE_LABELS[x] ?? "?"}">` : `<span class="type" style="background:${TYPE_COLORS[x] ?? "#888"}">${TYPE_LABELS[x] ?? "?"}</span>`;
-  };
-  const shared = t.shared.length
-    ? t.shared.map((w) => `<div class="tm-row" title="${w.weak.length} fracos e ninguém resiste">${chip(w.type)}<span>${w.weak.map(esc).join(", ")}</span></div>`).join("")
-    : `<div class="meta">Nenhuma.</div>`;
-  const cover = t.uncovered.length
-    ? `<div class="tm-types">${t.uncovered.map(chip).join("")}</div>`
-      + (t.suggest.length ? `<div class="tm-row cov">Cobrir com:${t.suggest.slice(0, 3).map((x) => `<span class="cv" title="Golpes de ${TYPE_LABELS[x.type] ?? "?"} acertam super efetivo ${x.covers.length} desses tipos">${chip(x.type)}<b>${x.covers.length}</b></span>`).join("")}</div>` : "")
-    : `<div class="meta">Nenhum.</div>`;
-  const names = (xs: number[]) => xs.map((x) => TYPE_LABELS[x] ?? "?").join(", ");
-  const catchRow = catches.length ? `<div class="tm-row cov tm-catch">Capturar:${catches.map((c) => {
-    const tip = [c.stage !== c.name ? `Evolui para ${c.stage}` : "", ...(c.swap ? swapLines(c.swap) : [c.role ? `O time precisa: ${c.role}` : "", c.covers.length ? `Cobre ${names(c.covers)}` : "", c.resists.length ? `Resiste a ${names(c.resists)}` : ""]),
-      `${RARITY_LABELS[c.tier] ?? ""}${c.biome == null ? ", aparece aqui" : `, aparece em ${BIOME_NAMES[c.biome] ?? `Bioma ${c.biome}`}`}`].filter(Boolean).join("\n");
-    const icon = assets.icon(c.iconKey, c.iconFrame);
-    return `<span class="ct r${c.tier}${c.biome == null ? " here" : ""}" title="${esc(`${c.name}\n${tip}`)}">${icon ? `<img src="${icon}" alt="">` : `<b>${esc(c.name)}</b>`}${c.biome == null ? "" : "<i>→</i>"}</span>`;
+const line = (label: string, body: string, tip = "") => `<div class="ln"${tip ? ` title="${esc(tip)}"` : ""}><i>${label}</i><div>${body}</div></div>`;
+
+export type TeamExtras = {
+  party?: MonSnap[]; kos?: Record<string, number>; faints?: Record<string, number>; warns?: Map<number, string[]>;
+  evos?: UpcomingEvo[]; catches?: CatchPick[]; teras?: TeraPick[];
+};
+
+/** Time numa tira só (ícone, nocautes, alerta) e, embaixo, uma linha por assunto. Detalhes nas dicas. */
+export function teamSection(t: TeamAnalysis | null | undefined, assets: { typeBadge(t: number): string; icon(key: string, frame: string): string }, x: TeamExtras = {}): string {
+  const party = x.party ?? [];
+  if (!t && !party.length) return "";
+  const chip = (n: number) => typeTag(assets, n);
+  const top = Math.max(0, ...party.map((m) => x.kos?.[m.name] ?? 0));
+  const tiles = party.length ? `<div class="tm">${party.map((m) => {
+    const ko = x.kos?.[m.name] ?? 0, down = x.faints?.[m.name] ?? 0, warn = x.warns?.get(m.uid) ?? [], ic = assets.icon(m.iconKey, m.iconFrame);
+    const tip = [`${m.name} Nv${m.level}`, `${ko} ${ko === 1 ? "nocaute" : "nocautes"}, desmaiou ${down} ${down === 1 ? "vez" : "vezes"}`, ...warn.map((w) => `⚠ ${w}`)].join("\n");
+    return `<div class="${warn.length ? "al" : ""}${ko > 0 && ko === top ? " top" : ""}" tabindex="0" title="${esc(tip)}">${ic ? `<img src="${ic}" alt="${esc(m.name)}">` : `<b>${esc(m.name.slice(0, 5))}</b>`}${warn.length ? "<em>⚠</em>" : ""}<span>${ko} KO</span></div>`;
   }).join("")}</div>` : "";
-  const teraRow = teras.length ? `<div class="tm-row cov tera">Tera:${teras.map((p) => {
+  const rows: string[] = [];
+  if (t) {
+    for (const w of t.shared) rows.push(line("Fraco a", `${chip(w.type)}<span class="dim">${w.weak.length} do time</span>`, `${w.weak.join(", ")}\nNinguém resiste`));
+    if (t.uncovered.length) rows.push(line("Sem golpe", t.uncovered.map(chip).join(""), "Tipos que nenhum golpe do time acerta super efetivo"));
+    if (t.uncovered.length && t.suggest.length) rows.push(line("Cubra com", t.suggest.slice(0, 3).map((s) => `<span title="Golpes de ${TYPE_LABELS[s.type] ?? "?"} acertam super efetivo ${s.covers.length} desses tipos">${chip(s.type)}</span>`).join("")));
+  }
+  if (x.catches?.length) rows.push(line("Capture", x.catches.map((k) => {
+    const tip = [k.stage !== k.name ? `Evolui para ${k.stage}` : "", ...(k.swap ? swapLines(k.swap) : [k.role ? `O time precisa: ${k.role}` : "", k.covers.length ? `Cobre ${typeNames(k.covers)}` : "", k.resists.length ? `Resiste a ${typeNames(k.resists)}` : ""]),
+      `${RARITY_LABELS[k.tier] ?? ""}${k.biome == null ? ", aparece aqui" : `, aparece em ${biomeName(k.biome)}`}`].filter(Boolean).join("\n");
+    const icon = assets.icon(k.iconKey, k.iconFrame);
+    return `<span class="ct r${k.tier}${k.biome == null ? " here" : ""}" title="${esc(`${k.name}\n${tip}`)}">${icon ? `<img src="${icon}" alt="${esc(k.name)}">` : `<b>${esc(k.name)}</b>`}${k.biome == null ? "" : "<i>→</i>"}</span>`;
+  }).join("")));
+  if (x.teras?.length) rows.push(line("Tera", x.teras.map((p) => {
     const ok = p.current === p.type;
     const tip = [`${p.name}: Tera ${TYPE_LABELS[p.type] ?? "?"}`, ok ? "já é o atual" : p.current != null ? `atual ${TYPE_LABELS[p.current] ?? "?"}` : "",
-      p.offense ? `+${p.offense}% de dano nos golpes` : "", p.defense.length ? `resiste a ${p.defense.map((x) => TYPE_LABELS[x] ?? "?").join(", ")}` : ""].filter(Boolean).join(". ");
+      p.offense ? `+${p.offense}% de dano nos golpes` : "", p.defense.length ? `resiste a ${typeNames(p.defense)}` : ""].filter(Boolean).join(". ");
     const icon = assets.icon(p.iconKey, p.iconFrame);
-    return `<span class="tp${ok ? " ok" : ""}" title="${esc(tip)}">${icon ? `<img src="${icon}" alt="">` : ""}${chip(p.type)}</span>`;
-  }).join("")}</div>` : "";
-  const card = `<div class="card">${evoRows}<h3 class="tm-h">Fraquezas em comum</h3>${shared}<h3 class="tm-h">Tipos sem golpe super efetivo</h3>${cover}${catchRow}${teraRow}</div>`;
-  return wrap ? `<details class="sec" data-fold="team" open><summary><h2>Seu time</h2></summary>${card}</details>` : card;
+    return `<span class="tp${ok ? " ok" : ""}" title="${esc(tip)}">${icon ? `<img src="${icon}" alt="${esc(p.name)}">` : ""}${chip(p.type)}</span>`;
+  }).join("")));
+  for (const e of x.evos ?? []) rows.push(line("Evolui", `<b>${esc(e.name)}</b><span class="dim">no Nv${e.level}, ${e.left === 1 ? "falta 1" : `faltam ${e.left}`}${e.conditional ? ", com condição" : ""}</span>`, e.into ? `Vira ${e.into}` : ""));
+  return `<section><h2>Seu time</h2>${tiles}${rows.join("")}</section>`;
+}
+
+export type Todo = { icon: string; name: string; act: string; why: string; tip: string };
+
+/** O que dá para resolver agora, do mais urgente ao menos: golpe para reaprender, item inútil e captura deste bioma. */
+export function runTodos(assets: { icon(key: string, frame: string): string }, sets: IdealSet[], warns: { mon: MonSnap; item: string; warn: string }[], catches: CatchPick[]): Todo[] {
+  const swaps = sets.filter((s) => s.swaps.length).sort((a, b) => b.swaps[0].gain - a.swaps[0].gain).slice(0, 2).map((s): Todo => {
+    const w = s.swaps[0];
+    return { icon: assets.icon(s.iconKey, s.iconFrame), name: s.name, act: w.in.name, why: `no lugar de <s>${esc(w.out.name)}</s>`, tip: `${s.name}\n${w.in.name}: ${w.why}\n${w.out.name}: ${w.whyOut}\nCusta um Memory Mushroom` };
+  });
+  const items = warns.slice(0, 2).map((w): Todo => ({ icon: assets.icon(w.mon.iconKey, w.mon.iconFrame), name: w.mon.name, act: `Tire ${w.item}`, why: esc(w.warn), tip: `${w.mon.name}: ${w.item}\n${w.warn}` }));
+  const here = catches.filter((k) => k.biome == null).slice(0, 1).map((k): Todo => ({ icon: assets.icon(k.iconKey, k.iconFrame), name: k.name, act: `Capture ${k.name}`,
+    why: k.swap ? `no lugar de ${esc(k.swap.out.name)}` : k.role ? `o time precisa: ${esc(k.role)}` : "aparece neste bioma", tip: [k.name, ...(k.swap ? swapLines(k.swap) : []), "Aparece neste bioma"].join("\n") }));
+  return [...swaps, ...items, ...here];
+}
+
+export function todoSection(list: Todo[], pending = false): string {
+  if (!list.length) return pending ? `<section><h2>Faça agora</h2><div class="why">Calculando golpes…</div></section>` : "";
+  return `<section><h2>Faça agora</h2><div class="frame todo">${list.map((t) => `<div tabindex="0" title="${esc(t.tip)}">${t.icon ? `<img src="${t.icon}" alt="${esc(t.name)}">` : ""}<span><b>${esc(t.act)}</b><small>${t.icon ? "" : `${esc(t.name)}: `}${t.why}</small></span></div>`).join("")}</div></section>`;
+}
+
+/** Seção de consulta: começa recolhida e lembra se você abriu. */
+export function shutFold(key: string, title: string, end: string, body: string, tip = ""): string {
+  return body ? `<details class="sec shut" data-fold="${key}" data-shut><summary><h2${tip ? ` title="${esc(tip)}"` : ""}>${title}</h2>${end ? `<span>${end}</span>` : ""}</summary>${body}</details>` : "";
 }
 
 /** Natureza, habilidade e passiva para cada starter escolhido. Detalhes nos tooltips. */
@@ -81,10 +114,7 @@ const PIN = "📌";
 
 export function starterSection(t: TeamSuggestion | null | undefined, assets: Assets, ui: { max: number; type: number | null; pins?: number[]; eternatus?: boolean; hunt?: boolean; cheap?: boolean; canHunt?: boolean; pkrs?: boolean; canPkrs?: boolean; style?: string | null } = { max: 6, type: null }, tiers: TierRow[] | null = null): string {
   if (t === undefined) return "";
-  const chip = (x: number) => {
-    const u = assets.typeBadge(x);
-    return u ? `<img class="tbadge sm" src="${u}" alt="${TYPE_LABELS[x] ?? "?"}">` : `<span class="type" style="background:${TYPE_COLORS[x] ?? "#888"}">${TYPE_LABELS[x] ?? "?"}</span>`;
-  };
+  const chip = (x: number) => typeTag(assets, x);
   const ic = (k: string, f: string) => { const src = k ? assets.icon(k, f) : ""; return src ? `<img class="ic" src="${src}" alt="">` : '<span class="ic"></span>'; };
   const pins = ui.pins ?? [];
   const acts = (id: number, name: string) => `<div class="st-act"><button type="button" data-st-pin="${id}" aria-pressed="${pins.includes(id)}" title="${pins.includes(id) ? `Soltar ${esc(name)}` : `Sempre incluir ${esc(name)}`}">${PIN}</button>`
@@ -136,9 +166,65 @@ export function learnSection(a: LearnAdvice | null | undefined): string {
   if (!a) return "";
   const max = Math.max(1, ...a.rows.map((r) => r.value));
   const rows = a.rows.map((r) => `<div class="lm${r.isNew ? " new" : ""}${r.name === a.replace ? " out" : ""}"><b>${r.isNew ? "＋ " : ""}${esc(r.name)}<small class="mtier t${r.tier}" title="${esc(r.tierTip)}">${r.tier}</small></b>`
-    + `<span class="rseg" title="Valor ${r.value}">${Array.from({ length: 5 }, (_, k) => `<i${k < Math.round((r.value / max) * 5) ? ' class="on"' : ""}></i>`).join("")}</span></div>`).join("");
+    + `<span class="rseg" title="Valor ${r.value}">${pips(Math.round((r.value / max) * 5))}</span></div>`).join("");
   return `<section><h2>Golpe novo para ${esc(a.mon)}</h2><div class="frame learn"><div class="move" style="font-size:20px">${a.replace ? swapLine(a) : "Não vale aprender"}</div>`
     + `${a.replace ? "" : `<div class="why">${esc(a.reason)}</div>`}${rows}</div></section>`;
+}
+
+/** Próximas lutas fixas: o que ameaça, que golpe falta e quem segura. Nomes e motivos nos tooltips. */
+export function fightsSection(fights: FightPlan[], assets: Assets): string {
+  if (!fights.length) return "";
+  const chip = (x: number) => typeTag(assets, x);
+  const list = (xs: string[], n = 6) => xs.slice(0, n).join(", ") + (xs.length > n ? ` e mais ${xs.length - n}` : "");
+  const rows = fights.map((f, i) => {
+    const name = f.known && f.who.length === 1 ? f.who[0] : f.title;
+    const pct = Math.round(f.covered * 100);
+    const tip = [f.until > f.wave ? `Ondas ${f.wave} a ${f.until}` : `Onda ${f.wave}`, f.who.length ? `${f.known ? "" : "Possíveis: "}${list(f.who, 10)}` : "",
+      f.kind === "final" ? `O time somado tira cerca de ${pct}% do HP da segunda forma` : `O time tem quem vença ${pct}% dos ${f.known ? "" : "possíveis "}inimigos com HP sobrando`, f.trouble.length ? `Ninguém vence bem: ${list(f.trouble)}` : ""].filter(Boolean).join("\n");
+    const state = pct >= 80 ? ["good", "Tranquila"] : pct >= 50 ? ["meh", "Equilibrada"] : ["bad", "Difícil"];
+        const parts = [
+      f.danger.length ? line("Cuidado", f.danger.map((d) => `<span title="${esc(`Golpes de ${TYPE_LABELS[d.type] ?? "?"} batem forte em ${d.weak.join(", ")}`)}">${chip(d.type)}</span>`).join("")) : "",
+      f.need.length ? line("Falta", f.need.map((d) => `<span title="${esc(`Golpe de ${TYPE_LABELS[d.type] ?? "?"} acerta forte ${list(d.hits)}`)}">${chip(d.type)}</span>`).join("")) : "",
+      f.sure.length ? line("Ameaça", `<b>${esc(f.sure.join(", "))}</b>`) : "",
+      f.lead.length ? line("Use", `<span>${f.lead.map((x) => `<b title="${esc(f.kind === "final" ? `Tira cerca de ${Math.round(x.share * 100)}% do HP antes de cair` : `Vence ${Math.round(x.share * 100)}% dos inimigos com HP sobrando`)}">${esc(x.name)}</b>`).join(", ")}</span>`) : "",
+      f.tera ? line("Guarde", `<b title="Só dá para terastalizar uma vez entre as ondas ${f.wave - 9} e ${f.wave}">Tera</b>`) : "",
+    ].join("");
+    const when = f.left === 1 ? "próxima onda" : `em ${f.left} ondas`;
+    const head = `<b class="fp-n">${esc(name)}</b><span class="fp-s ${state[0]}">${state[1]}</span><span class="fp-w">${when}</span>`;
+    // Só a mais próxima abre sozinha; as outras mostram o estado e abrem no clique.
+    return parts ? `<details class="fp-row" data-fold="fight-${f.kind}"${i ? " data-shut" : " open"}><summary class="fp-h" title="${esc(tip)}">${head}</summary>${parts}</details>`
+      : `<div class="fp-row"><div class="fp-h" title="${esc(tip)}">${head}</div></div>`;
+  }).join("");
+  const from = fights.some((f) => f.wave > 181 && f.wave <= 190) ? "Sem cura automática entre as ondas 181 e 190" : fights.some((f) => f.wave > 190) ? "Sem cura automática entre as ondas 191 e 200" : "";
+  return `<section><h2 title="Lutas fixas do Clássico. A lista estreita conforme você encontra o rival, a equipe vilã e a Elite Four.">Próximas lutas</h2><div class="card">${rows}${from ? `<div class="why">${from}</div>` : ""}</div></section>`;
+}
+
+const WEATHER_NAMES: Record<string, string> = { 1: "Sol", 2: "Chuva", 3: "Areia", 4: "Granizo", 5: "Neve", 6: "Neblina", 7: "Chuva forte", 8: "Sol forte", 9: "Ventos fortes" };
+const TERRAIN_NAMES: Record<string, string> = { 1: "Terreno Misty", 2: "Terreno Electric", 3: "Terreno Grassy", 4: "Terreno Psychic" };
+function biasName(key: string): string {
+  const v = key.slice(2), item = v.toLowerCase().replace(/_/g, " ").replace(/\b\w/g, (x) => x.toUpperCase());
+  return ({ m: v, a: `${v} atacando`, d: `${v} defendendo`, i: `${item} no atacante`, j: `${item} no alvo`, w: WEATHER_NAMES[v] ?? "Clima", t: TERRAIN_NAMES[v] ?? "Terreno" } as Record<string, string>)[key[0]] ?? v;
+}
+
+/** Acerto das previsões em todas as runs guardadas, e onde a conta erra sempre para o mesmo lado. */
+export function accuracySection(a: Accuracy): string {
+  const n = a.mine[0] + a.theirs[0];
+  if (!n) return "";
+  const dec = (x: number) => (Math.round(x * 10) / 10).toString().replace(".", ",");
+  const pct = (t: [number, number, number]) => Math.round((t[1] / t[0]) * 100);
+  const cls = (p: number) => (p >= 85 ? "good" : p >= 65 ? "" : "bad");
+  const rows: string[] = [];
+  const row = (label: string, value: string, tip: string, c = "") => rows.push(`<div class="ac-row" title="${esc(tip)}"><span>${label}</span><b class="${c}">${value}</b></div>`);
+  if (a.mine[0]) row("Seu dano", `${pct(a.mine)}%`, `${a.mine[1]} de ${a.mine[0]} golpes seus dentro da faixa prevista`, cls(pct(a.mine)));
+  if (a.theirs[0]) row("Dano do inimigo", `${pct(a.theirs)}%`, `${a.theirs[1]} de ${a.theirs[0]} golpes do inimigo dentro da faixa prevista`, cls(pct(a.theirs)));
+  const odds = (label: string, t: [number, number, number], what: string) => { if (t[0]) row(label, `${t[2]} <small>esperado ${dec(t[1])}</small>`, `${what}: ${t[2]}\nEsperado pela soma das chances: ${dec(t[1])}\nEm ${t[0]} ${t[0] === 1 ? "caso" : "casos"}`); };
+  odds("Nocautes", a.ko, "Nocautes no turno, seguindo a jogada sugerida");
+  odds("Lutas vencidas", a.win, "Um contra um vencidos, seguindo a jogada sugerida");
+  odds("Golpe do inimigo", a.foe, "Vezes em que o inimigo usou o golpe mais provável");
+  const bad = biases(a);
+  const list = bad.length ? `<h3 class="tm-h ac-h" title="Golpe, habilidade, item ou clima com desvio médio de 12% ou mais em pelo menos 3 golpes">Onde a conta erra</h3><div>${bad.map((b) => `<div class="ac-row" title="${esc(`Em ${b.n} golpes, tirou em média ${Math.abs(b.pct)}% ${b.pct > 0 ? "a mais" : "a menos"} que o previsto`)}"><span>${esc(biasName(b.key))}</span><b>${b.pct > 0 ? "+" : "−"}${Math.abs(b.pct)}%</b></div>`).join("")}</div>` : "";
+  return shutFold("accuracy", "Acerto das previsões", `${Math.round(((a.mine[1] + a.theirs[1]) / n) * 100)}%`, `<div class="card">${n < 20 ? `<div class="why">Poucos dados ainda: ${n} ${n === 1 ? "golpe" : "golpes"}</div>` : ""}${rows.join("")}${list}</div>`
+    + `<button type="button" class="btn ac-x" data-act="export-accuracy">Exportar previsões</button>`, "Compara o que o painel previu com o que aconteceu, em todas as runs guardadas.");
 }
 
 /** Set ideal: por Pokémon, o que trocar com Memory Mushroom, na ordem do maior ganho. O motivo fica no tooltip. */
@@ -154,7 +240,7 @@ export function setsSection(sets: { list: IdealSet[]; pending: number }, assets:
       + s.swaps.map((w) => `<div title="${esc(`${w.in.name}: ${w.why}\n${w.out.name}: ${w.whyOut}`)}"><s>${esc(w.out.name)}</s> <span class="sw-arrow" aria-label="por">→</span> <b>${esc(w.in.name)}</b>${src[w.in.source ?? "level"]}</div>`).join("")
       + `</div></div>`;
   }).join("");
-  return `<details class="sec" data-fold="sets" open><summary><h2 title="Melhores 4 golpes entre os atuais e os que dá para reaprender. Cada troca custa um Memory Mushroom.">Golpes a reaprender</h2></summary><div class="card is">${body}${wait}</div></details>`;
+  return shutFold("sets", "Golpes a reaprender", rows.length ? String(rows.reduce((n, s) => n + s.swaps.length, 0)) : "", `<div class="card is">${body}${wait}</div>`, "Melhores 4 golpes entre os atuais e os que dá para reaprender. Cada troca custa um Memory Mushroom.");
 }
 
 /** Encontro misterioso: nome e a opção sugerida; o motivo fica no tooltip. */
@@ -166,21 +252,50 @@ export function encounterSection(a: EncounterAdvice | null): string {
 
 /** Por que trocar: uma linha por motivo, só o que muda. */
 export function swapLines(u: Upgrade): string[] {
-  const names = (xs: number[]) => xs.map((x) => TYPE_LABELS[x] ?? "?").join(", ");
   const w = u.why;
   return [
     `No lugar de ${u.out.name}`,
     w.bst[0] !== w.bst[1] ? `Total ${w.bst[0]} vs ${w.bst[1]}` : "",
     w.iv && Math.abs(w.iv[0] - w.iv[1]) >= 10 ? `IVs ${w.iv[0]} vs ${w.iv[1]}` : "",
-    w.covers.length ? `Cobre ${names(w.covers)}` : "", w.loses.length ? `Perde cobertura de ${names(w.loses)}` : "",
-    w.fixes.length ? `Tira fraqueza a ${names(w.fixes)}` : "", w.adds.length ? `Cria fraqueza a ${names(w.adds)}` : "",
+    w.covers.length ? `Cobre ${typeNames(w.covers)}` : "", w.loses.length ? `Perde cobertura de ${typeNames(w.loses)}` : "",
+    w.fixes.length ? `Tira fraqueza a ${typeNames(w.fixes)}` : "", w.adds.length ? `Cria fraqueza a ${typeNames(w.adds)}` : "",
     w.outNoStab ? `${u.out.name} não tem golpe STAB forte` : w.outFewMoves ? `${u.out.name} tem menos de 2 golpes de dano` : "",
   ].filter(Boolean);
 }
 
-/** GTS: uma linha por membro com 3 ofertas; o número é o total da forma final contra o seu, o resto vai no tooltip. */
+/** GTS: a melhor troca por extenso, as outras boas em uma linha cada e a grade completa recolhida. */
 export function gtsSection(rows: GtsRow[] | null, assets: Assets): string {
   if (!rows || !rows.length) return "";
+  const ic = (m: MonSnap, cls: string) => { const u = assets.icon(m.iconKey, m.iconFrame); return u ? `<img class="${cls}" src="${u}" alt="">` : ""; };
+  const num = (d: number) => `<em class="${d > 0 ? "good" : d < 0 ? "bad" : ""}" title="Total de atributos base na forma final, contra o seu">${d > 0 ? "+" : d < 0 ? "−" : ""}${Math.abs(d)}</em>`;
+  const ivSum = (m: MonSnap) => (m.ivs ? sum(m.ivs) : null);
+  const reasons = (r: GtsRow, o: GtsRow["offers"][number]): string[] => {
+    const d = o.finalBst - r.mineBst, mine = ivSum(r.mine), e = o.mon.nature != null ? natureEffect(o.mon.nature) : null;
+    return [
+      o.mon.shiny ? "✦ Shiny" : "",
+      d ? `<b class="${d > 0 ? "good" : "bad"}">${d > 0 ? "+" : "−"}${Math.abs(d)}</b> de atributos base${o.finalName !== o.mon.name ? ` como ${esc(o.finalName)}` : ""}` : "",
+      o.ivSum !== null && mine !== null && Math.abs(o.ivSum - mine) >= 10 ? `IVs ${o.ivSum > mine ? "melhores" : "piores"}: ${o.ivSum} contra ${mine}` : "",
+      o.fit ? `O time ganha: ${esc(o.fit)}` : "",
+      o.natureVerdict === "boa" || o.natureVerdict === "ruim" ? `Natureza ${o.natureVerdict}: ${esc(NATURE_NAMES[o.mon.nature ?? -1] ?? "?")}${e ? ` (+${STAT_LABELS[e.up]} −${STAT_LABELS[e.down]})` : ""}` : "",
+      o.reasons.length ? `Para a Dex: ${esc(o.reasons.join(", "))}` : "",
+      r.carry ? `⚠ ${esc(r.mine.name)} é quem mais bate no time` : "",
+    ].filter(Boolean);
+  };
+  const top = rows.flatMap((r) => r.offers.filter((o) => o.best).map((o) => ({ r, o })))[0];
+  const others = rows.filter((r) => r !== top?.r && !r.keep).map((r) => ({ r, o: r.offers[0] })).filter((x) => x.o && x.o.score > 0).sort((a, b) => b.o.score - a.o.score);
+  const keep = rows.filter((r) => r.keep);
+  const best = top ? `<section><h2>Melhor troca</h2><div class="frame gt"><div class="gt-p"><div>${ic(top.r.mine, "ic")}<b>${esc(top.r.mine.name)}</b></div><i aria-label="por">→</i><div>${ic(top.o.mon, "ic")}<b>${esc(top.o.mon.name)}</b></div></div>`
+    + `<ul>${reasons(top.r, top.o).map((x) => `<li>${x}</li>`).join("")}</ul></div></section>` : "";
+  const good = others.length ? `<section><h2>Outras trocas boas</h2><div class="card">${others.map(({ r, o }) => {
+    const why = reasons(r, o);
+    return `<div class="gl" tabindex="0" title="${esc(why.map((x) => x.replace(/<[^>]+>/g, "")).join("\n"))}">${ic(o.mon, "ic sm")}<span><b>${esc(r.mine.name)} → ${esc(o.mon.name)}</b><small>${why.find((x) => !x.includes("atributos base")) ?? ""}</small></span>${num(o.finalBst - r.mineBst)}</div>`;
+  }).join("")}</div></section>` : "";
+  const stay = keep.length ? `<section><h2>${top ? "Fique com" : "Não troque ninguém"}</h2><div class="card gk" title="Toda oferta é pior">${keep.map((r) => `<span>${ic(r.mine, "ic sm")}<b>${esc(r.mine.name)}</b></span>`).join("")}</div></section>` : "";
+  return best + good + stay + shutFold("gts-all", "Todas as ofertas", String(rows.reduce((n, r) => n + r.offers.length, 0)), gtsGrid(rows, assets));
+}
+
+/** Grade completa: uma linha por membro com 3 ofertas; o número é o total da forma final contra o seu, o resto vai no tooltip. */
+function gtsGrid(rows: GtsRow[], assets: Assets): string {
   const ic = (m: MonSnap) => { const u = assets.icon(m.iconKey, m.iconFrame); return u ? `<img src="${u}" alt="">` : ""; };
   const body = rows.map((r) => `<div class="gx-row${r.keep ? " keep" : ""}"><span class="gx-me" title="${esc(`${r.mine.name} Nv${r.mine.level}${r.carry ? "\nÉ quem mais bate no time" : ""}${r.keep ? "\nNenhuma oferta compensa" : ""}`)}">${ic(r.mine)}${r.keep ? `<b>manter</b>` : ""}</span><span class="gx-arr" aria-hidden="true">→</span><div class="gx-offers">`
     + r.offers.map((o, i) => {
@@ -192,7 +307,7 @@ export function gtsSection(rows: GtsRow[] | null, assets: Assets): string {
         `${o.best ? "★ " : ""}${o.mon.name} Nv${o.mon.level}${o.finalName !== o.mon.name ? ` → ${o.finalName}` : ""}`,
         `Total ${delta >= 0 ? "+" : ""}${delta}${o.ivSum !== null ? ` · IVs ${o.ivSum}` : ""}`,
         nat,
-        o.reasons.length ? `🔵 ${o.reasons.map((x) => x.split(" | ")[0]).join(", ")}` : "",
+        o.reasons.length ? `🔵 ${o.reasons.join(", ")}` : "",
         o.fit ? `🟢 ${o.fit}` : "",
       ].filter(Boolean).join("\n");
       const marks = (o.reasons.length ? `<i class="m-dex"></i>` : "") + (o.strongFit ? `<i class="m-fit"></i>` : "");
@@ -200,7 +315,7 @@ export function gtsSection(rows: GtsRow[] | null, assets: Assets): string {
         + `${o.mon.shiny ? `<i class="gx-sh">✦</i>` : ""}${marks ? `<span class="gx-m">${marks}</span>` : ""}`
         + `<span class="gx-n"><b class="${delta > 0 ? "pos" : ""}">${delta > 0 ? "+" : ""}${delta}</b>${o.ivSum !== null ? `<small>${o.ivSum}</small>` : ""}</span></span>`;
     }).join("") + `</div></div>`).join("");
-  return `<details class="sec" data-fold="gts" open><summary><h2>GTS</h2></summary><div class="card gts">${body}</div></details>`;
+  return `<div class="card gts">${body}</div>`;
 }
 
 export function nextBiomeSection(list: NextBiome[] | null | undefined): string {
@@ -208,7 +323,7 @@ export function nextBiomeSection(list: NextBiome[] | null | undefined): string {
   const pct = (p: number) => `${p >= 0.1 ? Math.round(p * 100) : (p * 100).toFixed(1).replace(".", ",")}%`;
   return `<details class="sec" data-fold="next" open><summary><h2>Próximo bioma</h2></summary><div class="grid">${list.map((n) => {
     const tip = [n.catches.length ? `Bons pro time: ${n.catches.join(", ")}` : "Nenhuma captura que tape buraco do time", `Treinadores em ~${Math.round(n.trainer * 100)}% das ondas comuns`].join(". ");
-    return `<div class="card nb${n.huntNames.length ? " hunt" : ""}${n.best ? " best" : ""}" title="${esc(tip)}"><div class="name">${n.best ? "★ " : ""}${esc(BIOME_NAMES[n.biome] ?? `Bioma ${n.biome}`)}<span class="lv">${pct(n.chanceNoMap)} sem Mapa</span></div>`
+    return `<div class="card nb${n.huntNames.length ? " hunt" : ""}${n.best ? " best" : ""}" title="${esc(tip)}"><div class="name">${n.best ? "★ " : ""}${esc(biomeName(n.biome))}<span class="lv">${pct(n.chanceNoMap)} sem Mapa</span></div>`
     + (n.huntNames.length ? `<ul class="reasons"><li>Caça: ${n.huntNames.map(esc).join(", ")}</li></ul>` : "")
     + (n.catches.length ? `<div class="meta nb-c">◎ ${esc(n.catches.slice(0, 2).join(", "))}</div>` : "")
     + `<div class="meta">${n.uncaught} ${n.uncaught === 1 ? "espécie que falta" : "espécies que faltam"} na sua Dex</div></div>`;

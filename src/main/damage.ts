@@ -1,9 +1,8 @@
 // Fórmulas de src/field/pokemon.ts: calculateStats (linha 1579) e getBaseDamage (linha 3600).
-import { SIMULATED_ROLL, natureEffect } from "./constants";
+import { natureEffect } from "./constants";
 import type { BattleSnap, MonSnap, MoveSnap } from "./types";
 
 const AVG_IV = 15;
-const ROLL = SIMULATED_ROLL === "max" ? 1 : 0.85;
 /** Poder usado na estimativa para golpes sem poder fixo: a fórmula real depende de valores escondidos (velocidade, peso). */
 const VARIABLE_POWER_GUESS = 60;
 
@@ -90,8 +89,8 @@ export function abilityPower(attacker: MonSnap, move: MoveSnap, eff = 1): number
 }
 
 /** Fórmula do jogo com valores médios do inimigo: clima, queimadura, telas, golpe em área, itens visíveis e as habilidades mais comuns. */
-export function estimateDamage(attacker: MonSnap, target: MonSnap, move: MoveSnap, typeEffectiveness: number, env: DamageEnv | number | null = null): number {
-  const e: DamageEnv = typeof env === "object" && env !== null ? env : { weather: env };
+export function estimateDamage(attacker: MonSnap, target: MonSnap, move: MoveSnap, typeEffectiveness: number, env: DamageEnv | null = null): number {
+  const e: DamageEnv = env ?? { weather: null };
   const weather = e.weather;
   if (move.category === 2 || typeEffectiveness <= 0) return 0;
   const abs = abilitiesOf(attacker), has = (n: string) => abs.includes(n);
@@ -115,7 +114,7 @@ export function estimateDamage(attacker: MonSnap, target: MonSnap, move: MoveSna
   const tags = e.targetTags ?? [];
   const screen = tags.includes("AURORA_VEIL") || tags.includes(physical ? "REFLECT" : "LIGHT_SCREEN") ? (e.doubles ? 2732 / 4096 : 0.5) : 1;
   const spread = e.doubles && move.spread ? 0.75 : 1;
-  const mult = ROLL * stab * typeEffectiveness * wx * burn * screen * spread * itemMult(attacker, move) * defenderMult(target, move, typeEffectiveness);
+  const mult = stab * typeEffectiveness * wx * burn * screen * spread * itemMult(attacker, move) * defenderMult(target, move, typeEffectiveness);
   return wx ? Math.max(1, Math.floor(base * mult)) : 0;
 }
 

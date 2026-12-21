@@ -1,10 +1,9 @@
-import { TYPE_CHART, type TeamAnalysis } from "./type-chart";
+import { TYPE_CHART, typeEff, type TeamAnalysis } from "./type-chart";
 import { statWeights } from "./roles";
 import type { MonSnap } from "./types";
 
 export type TeraPick = { uid: number; name: string; iconKey: string; iconFrame: string; type: number; current: number | null; offense: number; defense: number[] };
 
-const mult = (types: number[], atk: number) => types.reduce((m, t) => m * (TYPE_CHART[atk]?.[t] ?? 1), 1);
 const lg = (x: number) => Math.log2(Math.max(0.25, x));
 
 /**
@@ -28,7 +27,7 @@ export function bestTera(m: MonSnap, team: TeamAnalysis | null, boss = false): O
     const share = dmg.filter((x) => x.type === t).reduce((a, x) => a + use(x), 0) / total;
     const offense = share * (m.types.includes(t) ? 0.33 : 0.5);
     let def = 0;
-    for (let a = 0; a < 18; a++) def += lg(mult(m.types, a)) - lg(TYPE_CHART[a]?.[t] ?? 1);
+    for (let a = 0; a < 18; a++) def += lg(typeEff(a, m.types)) - lg(TYPE_CHART[a]?.[t] ?? 1);
     const fixes = shared.filter((w) => (TYPE_CHART[w]?.[t] ?? 1) < 1);
     // Eternatus ataca com Dragão, Veneno e Fogo.
     const last = boss ? [15, 3, 9].reduce((a, x) => a - lg(TYPE_CHART[x]?.[t] ?? 1), 0) * 0.12 : 0;

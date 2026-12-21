@@ -73,6 +73,8 @@ export type MonSnap = {
   /** Taxa de captura da espécie (species.catchRate) e status atual (StatusEffect: 0 nenhum, 1 Poison, 2 Toxic, 3 Paralysis, 4 Sleep, 5 Freeze, 6 Burn). */
   catchRate?: number;
   statusEffect?: number;
+  /** Primeiro turno em campo nesta batalha: Fake Out e First Impression só funcionam nele. Sem valor quando o jogo não informa. */
+  firstTurn?: boolean;
   /** Turnos de sono que faltam (contador do jogo, informação escondida). */
   sleepTurns?: number;
   /** Chefe: total de segmentos de HP e índice atual (quantos escudos ainda restam). */
@@ -87,6 +89,8 @@ export type BattleSnap = { wave: number; modeId: number | null; weather: number 
   /** ArenaTag ativos em cada lado (REFLECT, LIGHT_SCREEN, AURORA_VEIL, SAFEGUARD...). */
   sideTags?: { player: string[]; enemy: string[] };
   trainerLeft?: { alive: number; total: number } | null;
+  /** Treinador à vista na batalha (TrainerType do jogo). */
+  trainerType?: number | null;
   /** Turnos restantes de clima, terreno e efeitos de campo (o painel de arena do jogo mostra). side: 0 os dois, 1 você, 2 inimigo. */
   fieldTurns?: { weather: number; terrain: number; tags: { tag: string; side: number; turns: number }[] };
   /** Tera Orb no time e a Tera deste bioma ainda não usada. */
@@ -120,6 +124,30 @@ export type RewardContext = { money: number; balls: number[]; party: PartyMon[];
 
 export type WaveRecord = { wave: number; enemies: string[]; captured: string[]; reward: string | null; teamHpPct: number[] };
 
+/** O que as lutas fixas já mostraram: treinador por onda e as espécies que o rival mandou. */
+export type SeenFoes = { trainers: Record<number, number>; rival: number[] };
+
+/** O que o jogo registrou desde a última leitura: golpes que acertaram, golpes usados e quem está desmaiado. */
+export type TurnLog = {
+  wave: number; turn: number; down: number[];
+  /** frac: dano em parte do HP máximo do alvo. capped: parou no HP que restava ou num escudo. snap: o golpe, que já apareceu ao ser usado. */
+  hits: { source: number; target: number; move: number; frac: number; crit: boolean; capped: boolean; killed: boolean; snap?: MoveSnap }[];
+  used: { uid: number; move: number }[];
+  /** Golpes que você escolheu neste turno, mesmo que o Pokémon caia antes de agir. */
+  chosen: { uid: number; move: number }[];
+};
+
+/**
+ * Acerto das previsões numa run. mine e theirs: [golpes, dentro da faixa, soma do erro em log].
+ * ko, win e foe: [casos, soma das chances previstas, quantos aconteceram]. by: por golpe, habilidade, item e clima, [casos, soma do erro].
+ */
+export type Accuracy = {
+  v: number; mine: [number, number, number]; theirs: [number, number, number]; ko: [number, number, number]; win: [number, number, number]; foe: [number, number, number];
+  by: Record<string, [number, number]>;
+  /** Últimos golpes fora da faixa: previsto (máximo) e tirado, em % do HP. */
+  off: { w: number; a: string; d: string; m: string; exp: number; got: number; crit?: boolean; exact?: boolean; by: string[] }[];
+};
+
 export type RunRecord = {
   id: string; startedAt: string; modeId: number | null; waves: WaveRecord[]; endedAt: string | null;
   reachedWave: number; defeat: { enemy: string; move: string | null } | null;
@@ -127,6 +155,8 @@ export type RunRecord = {
   kos?: Record<string, number>; faints?: Record<string, number>;
   /** Cada bola jogada: a chance mostrada e se pegou. */
   throws?: { chance: number; caught: boolean }[];
+  seen?: SeenFoes;
+  acc?: Accuracy;
 };
 
 /** Item segurado: id do tipo de modificador, pilhas, ícone e o tipo de golpe dos boosters. */

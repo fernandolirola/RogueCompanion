@@ -2,13 +2,12 @@
 import { abilitiesOf, averagedStats, estimateDamage } from "./damage";
 import { DELAYED, FACADE, HEX_LIKE, NEVER_KO, REST, SELF_FAINT } from "./move-facts";
 import { moveTier } from "./movesets";
-import { TYPE_CHART, uncoveredTypes } from "./type-chart";
+import { TYPE_COUNT, typeEff, uncoveredTypes } from "./type-chart";
 import type { MonSnap, MoveSnap } from "./types";
 import { STAT_LABELS, TYPE_LABELS } from "./ui/text";
 
 export type RunCtx = { wave?: number; modeId?: number | null };
 
-const TYPES = 18;
 const GRASS = 11, FIRE = 9, ELECTRIC = 12, POISON = 3, STEEL = 8, WATER = 10, GHOST = 7, GROUND = 4, DRAGON = 15;
 const PSN = 1, TOX = 2, PAR = 3, SLP = 4, FRZ = 5, BRN = 6;
 const ENDLESS_MODES = [1, 2];
@@ -17,7 +16,7 @@ const MAX_TURNS = 12;
 const PP_NEED = 12;
 /** Escudos de um chefe comum: cada golpe quase sempre para no próximo escudo. */
 const BOSS_SEGMENTS = 3;
-const ABSORB: Record<string, number> = {
+export const ABSORB: Record<string, number> = {
   Levitate: GROUND, "Earth Eater": GROUND, "Flash Fire": FIRE, "Well-Baked Body": FIRE, "Water Absorb": WATER, "Dry Skin": WATER, "Storm Drain": WATER,
   "Volt Absorb": ELECTRIC, "Lightning Rod": ELECTRIC, "Motor Drive": ELECTRIC, "Sap Sipper": GRASS,
 };
@@ -36,7 +35,6 @@ type Prep = {
 type Traits = { magicGuard: boolean; rockHead: boolean; sheer: boolean; stage: number };
 export type SetSim = { mon: MonSnap; ab: Traits; foes: Foe[]; myHp: number; mySpe: number; leftovers: number; shell: number; prep: Map<number, Prep>; ctx: RunCtx };
 
-const eff = (atk: number, def: number[]) => def.reduce((m, d) => m * (TYPE_CHART[atk]?.[d] ?? 1), 1);
 const itemCount = (m: MonSnap, id: string) => m.items?.find((i) => i.id === id)?.count ?? 0;
 const stageMult = (s: number) => (s >= 0 ? (2 + Math.min(6, s)) / 2 : 2 / (2 + Math.min(6, -s)));
 
@@ -58,14 +56,14 @@ export function prepare(mon: MonSnap, others: MonSnap[], ctx: RunCtx = {}): SetS
     const f = foeMon(types, base.level, boss);
     const hit = (category: 0 | 1) => {
       // O inimigo também tem golpes de outros tipos: a melhor resistência só corta até a metade.
-      const best = Math.max(0.5, ...types.map((t) => (immune.includes(t) ? 0 : eff(t, base.types))));
+      const best = Math.max(0.5, ...types.map((t) => (immune.includes(t) ? 0 : typeEff(t, base.types))));
       const stab = { id: 0, name: "", type: types[0], power: 75, accuracy: -1, category, priority: 0 } as MoveSnap;
       return estimateDamage(f, base, stab, best) / Math.max(1, stats[0]);
     };
     foes.push({ types, boss, hp: f.stats![0], spe: f.stats![5], atk: f.stats![1], phys: hit(0), spec: hit(1), weight });
   };
   const endless = ctx.modeId != null && ENDLESS_MODES.includes(ctx.modeId);
-  for (let t = 0; t < TYPES; t++) {
+  for (let t = 0; t < TYPE_COUNT; t++) {
     const w = holes.has(t) ? 1.5 : 1;
     add([t], false, w);
     add([t], true, w * (endless ? 0.9 : 0.65));
@@ -87,7 +85,7 @@ function prepMove(s: SetSim, mv: MoveSnap): Prep {
   const acc = mv.accuracy < 0 || noGuard ? 1 : Math.min(1, (mv.accuracy / 100) * hustle + wide);
   const dmg = s.foes.map((f) => {
     if (!attack) return 0;
-    const e = eff(mv.type, f.types);
+    const e = typeEff(mv.type, f.types);
     if (e <= 0) return 0;
     if (mv.scale === "level") return s.mon.level / f.hp;
     if (mv.scale === "ohko") return f.boss ? 0 : 1;
@@ -219,7 +217,8 @@ function duel(s: SetSim, set: Prep[], fi: number, st: State, plan: Plan): number
         gain += (dealt * f.hp / s.myHp) * s.shell;
         if (mv.effect && !sheer) {
           if (mv.effect.status) inflict(mv.effect.status, (rel * mv.effect.chance) / 100, mv);
-          if (mv.effect.flinch && first) gain += hitMe() * (rel * mv.effect.chance) / 100;
+          // O recuo só poupa dano se o alvo ainda está de pé para atacar.
+          if (mv.effect.flinch && first && foe - dealt > 1e-6) gain += hitMe() * (rel * mv.effect.chance) / 100;
         }
       } else if (used === heal) {
         gain += (mv.sap ? Math.min(1, (f.atk * stageMult(fs[1])) / s.myHp) : mv.id === REST ? 1 : mv.heal ?? 0.5) * used.avail;
@@ -295,7 +294,7 @@ function fights(s: SetSim, set: Prep[]): number[] {
         // Segunda luta seguida, contra outro tipo: HP e boosts continuam, sem abrir de novo.
         lead = Math.max(lead, v);
         if (v < lead - 0.12) continue;
-        const j = (i + 14) % (2 * TYPES);
+        const j = (i + 14) % (2 * TYPE_COUNT);
         const next = st.hp > 0 && v >= 0.5 ? duel(s, set, j, st, { open: null, times: 0, main: plan.main }) : 0;
         // Os boosts ficam enquanto ele não sai de campo, então a luta seguinte vale por várias.
         v = st.stages.some((x) => x > 0.5) && next > v ? (v + 2 * next) / 3 : 0.5 * (v + next);
@@ -307,7 +306,7 @@ function fights(s: SetSim, set: Prep[]): number[] {
 }
 
 /** Golpe de status sem efeito que a simulação conheça (Protect, Stealth Rock, golpe fora da lista): vale um pouco, pela nota da espécie. */
-const unknownStatus = (s: SetSim, p: Prep) => !p.attack && !p.opener && !p.mv.heal && !p.mv.sap && p.mv.id !== REST;
+const unknownStatus = (p: Prep) => !p.attack && !p.opener && !p.mv.heal && !p.mv.sap && p.mv.id !== REST;
 const priorOf = (s: SetSim, p: Prep) => (SELF_FAINT.includes(p.mv.id) ? 0 : 0.004 + 0.012 * moveTier(s.mon.speciesId, p.mv.id).value);
 
 /** Nota do conjunto, de 0 a 100. */
@@ -318,7 +317,7 @@ export function setScore(s: SetSim, moves: MoveSnap[]): number {
   let sum = 0, w = 0;
   s.foes.forEach((f, i) => { sum += v[i] * f.weight; w += f.weight; });
   let total = sum / w;
-  const priors = set.filter((p) => unknownStatus(s, p)).map((p) => priorOf(s, p)).sort((a, b) => b - a);
+  const priors = set.filter((p) => unknownStatus(p)).map((p) => priorOf(s, p)).sort((a, b) => b - a);
   total += (priors[0] ?? 0) + 0.3 * (priors[1] ?? 0);
   // Entre dois golpes que quase não ajudam, sai o que depende de condição.
   const sleeps = set.some((p) => p.mv.inflict === SLP);
@@ -353,7 +352,7 @@ function leads(s: SetSim, mv: MoveSnap, set: MoveSnap[]): number[] {
   s.foes.forEach((f, i) => {
     if (f.boss || f.types.length > 1) return;
     const v = (p: Prep) => p.dmg[i] * p.acc / (p.turns + p.skip);
-    if (v(me) > 0 && eff(mv.type, f.types) >= 2 && ps.every((p) => p === me || v(p) <= v(me) * 1.001)) out.push(f.types[0]);
+    if (v(me) > 0 && typeEff(mv.type, f.types) >= 2 && ps.every((p) => p === me || v(p) <= v(me) * 1.001)) out.push(f.types[0]);
   });
   return out;
 }
@@ -419,7 +418,7 @@ function prune(s: SetSim, pool: MoveSnap[]): MoveSnap[] {
   const kept = pool.filter((m) => {
     if (m.cond === "rare" || m.cond === "selfAsleep") return false;
     const p = prepMove(s, m);
-    if (!p.attack) return !unknownStatus(s, p);
+    if (!p.attack) return !unknownStatus(p);
     if (Math.max(...p.dmg) <= 0 && !m.scale) return false;
     return !plain(m) || !pool.some((o) => o !== m && o.category !== 2 && o.type === m.type && !o.cond && !o.drawback && val(o) >= val(m) && (o.pp ?? 15) >= (m.pp ?? 15) && (val(o) > val(m) || o.id < m.id));
   });

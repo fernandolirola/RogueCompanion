@@ -21,6 +21,8 @@ export type Settings = {
   cardArt: boolean;
   /** Seções da aba Batalha recolhidas pelo usuário (data-fold). */
   folded?: string[];
+  /** Modo compacto: só a jogada, numa faixa. */
+  compact?: boolean;
 };
 
 export const DEFAULT_SETTINGS: Settings = {

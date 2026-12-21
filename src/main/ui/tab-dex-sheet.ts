@@ -1,8 +1,8 @@
-import { BIOME_NAMES, NATURE_NAMES, PASSIVE_CANDY_COST, PASSIVE_UNLOCKED_BIT, natureBit } from "../constants";
+import { DEX_FEMALE_BIT, DEX_FORM_FIRST_BIT, DEX_MALE_BIT, DEX_SHINY_BIT, DEX_VARIANT2_BIT, DEX_VARIANT3_BIT, PASSIVE_UNLOCKED_BIT, biomeName, passiveCandyCost } from "../constants";
 import type { BiomeChance, Route } from "../biomes";
 import { TOD_NAMES } from "../biomes";
 import type { ChecklistItem } from "../completion";
-import { completionPct } from "../completion";
+import { completionPct, has, missingNatures, popcount } from "../completion";
 import type { CardArt } from "../bridge-client";
 import type { SpeciesDetail } from "../types";
 import type { Assets } from "./assets";
@@ -16,7 +16,6 @@ function fmtPct(p: number): string {
   return `${v >= 10 ? Math.round(v) : v.toFixed(1).replace(".", ",")}%`;
 }
 
-const biomeName = (id: number) => BIOME_NAMES[id] ?? `Bioma ${id}`;
 
 function routeRow(kind: string, tip: string, r: Route | null, extra = ""): string {
   if (!r) return `<div class="rt"><span class="rt-k" title="${esc(tip)}">${kind}</span><span class="meta">sem caminho</span></div>`;
@@ -25,8 +24,6 @@ function routeRow(kind: string, tip: string, r: Route | null, extra = ""): strin
     + `<div class="rt-p">${chips.join('<i aria-hidden="true">›</i>')}</div></div>`;
 }
 
-const bit = (attr: bigint, b: bigint) => (attr & b) !== 0n;
-const popcount = (n: number) => { let c = 0; for (let v = n; v; v &= v - 1) c++; return c; };
 
 /** Bloco do "O que falta": rótulo, contagem e o visual. */
 function tile(label: string, done: number, total: number, body: string, tip = "", wide = false): string {
@@ -38,14 +35,14 @@ function progressHtml(d: SpeciesDetail): string {
   const c = d.caughtAttr;
   const got = c !== 0n;
   // Captura: capturado, shiny 1-3 nas cores do jogo e gêneros (bits de DexAttr).
-  const cap: [boolean, string, string, string][] = [[got, "cap", "Capturado", "●"], [bit(c, 2n), "s1", "Shiny", "✦"]];
-  if (d.variants[1]) cap.push([bit(c, 32n), "s2", "Shiny variante 2", "✦"]);
-  if (d.variants[2]) cap.push([bit(c, 64n), "s3", "Shiny variante 3", "✦"]);
-  if (d.malePercent !== null && d.malePercent > 0) cap.push([bit(c, 4n), "g", "Macho", "♂"]);
-  if (d.malePercent !== null && d.malePercent < 100) cap.push([bit(c, 8n), "g", "Fêmea", "♀"]);
+  const cap: [boolean, string, string, string][] = [[got, "cap", "Capturado", "●"], [has(c, DEX_SHINY_BIT), "s1", "Shiny", "✦"]];
+  if (d.variants[1]) cap.push([has(c, DEX_VARIANT2_BIT), "s2", "Shiny variante 2", "✦"]);
+  if (d.variants[2]) cap.push([has(c, DEX_VARIANT3_BIT), "s3", "Shiny variante 3", "✦"]);
+  if (d.malePercent !== null && d.malePercent > 0) cap.push([has(c, DEX_MALE_BIT), "g", "Macho", "♂"]);
+  if (d.malePercent !== null && d.malePercent < 100) cap.push([has(c, DEX_FEMALE_BIT), "g", "Fêmea", "♀"]);
   let h = tile("Captura", cap.filter((x) => x[0]).length, cap.length, `<div class="pg-row">${cap.map(([on, cls, tip, t]) => dot(on, `big ${cls}`, `${tip}${on ? "" : " (falta)"}`, t)).join("")}</div>`);
 
-  const missing = NATURE_NAMES.filter((_, n) => !bit(d.natureAttr, natureBit(n)));
+  const missing = missingNatures(d.natureAttr);
   const nat = 25 - missing.length;
   h += tile("Naturezas", nat, 25, `<div class="pg-bar"><i style="width:${(nat / 25) * 100}%"></i></div>`, missing.length && missing.length < 25 ? `Faltam: ${missing.join(", ")}` : "");
 
@@ -55,7 +52,7 @@ function progressHtml(d: SpeciesDetail): string {
   h += tile("Habilidades", ab.filter((x) => x[0]).length, ab.length, `<div class="pg-row">${ab.map(([on, t, tip]) => dot(on, "slot", tip, t)).join("")}</div>`);
 
   const passive = (d.passiveAttr & PASSIVE_UNLOCKED_BIT) !== 0;
-  const cost = d.cost ? PASSIVE_CANDY_COST[Math.min(10, Math.max(1, d.cost)) - 1] : null;
+  const cost = d.cost ? passiveCandyCost(d.cost) : null;
   const candyPct = passive ? 100 : cost ? Math.min(100, (d.candyCount / cost) * 100) : 0;
   h += tile("Passiva", passive ? 1 : 0, 1, passive ? `<div class="pg-ok">✓ Liberada</div>` : `<div class="pg-candy"><b>${d.candyCount}</b><small>/${cost ?? "?"}</small></div><div class="pg-bar"><i style="width:${candyPct}%"></i></div>`,
     passive ? "" : `${d.candyCount} de ${cost ?? "?"} doces para a passiva`);
@@ -69,7 +66,7 @@ function progressHtml(d: SpeciesDetail): string {
   h += tile("Custo", red, 2, `<div class="pg-row">${[0, 1].map((k) => dot(k < red, "slot", `Redução de custo ${k + 1}`, "−1")).join("")}</div>`, d.cost !== null ? `Custo atual ${d.cost}` : "");
 
   if (d.forms.length > 1) {
-    const f = d.forms.map((name, i) => [bit(c, 128n << BigInt(i)), name] as const);
+    const f = d.forms.map((name, i) => [has(c, DEX_FORM_FIRST_BIT << BigInt(i)), name] as const);
     h += tile("Formas", f.filter((x) => x[0]).length, f.length, `<div class="pg-row wrap">${f.map(([on, n]) => `<span class="pg-f${on ? " on" : ""}">${esc(n)}</span>`).join("")}</div>`, "", true);
   }
   return `<div class="pg-grid">${h}</div>`;

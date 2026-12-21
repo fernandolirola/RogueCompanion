@@ -24,7 +24,16 @@ const CHART_TEXT = [
 ];
 
 export const TYPE_CHART: number[][] = CHART_TEXT.map((r) => r.split(" ").map((c) => (c === "h" ? 0.5 : Number(c))));
-const TYPE_COUNT = 18;
+export const TYPE_COUNT = 18;
+
+/** Multiplicador da tabela para um golpe do tipo atk; tipo desconhecido conta como neutro. */
+export const typeEff = (atk: number, def: number[]): number => def.reduce((m, d) => m * (TYPE_CHART[atk]?.[d] ?? 1), 1);
+
+/** Tipos de alvo que nenhum destes tipos de ataque acerta super efetivo. */
+export function uncoveredBy(atk: Iterable<number>): number[] {
+  const types = [...new Set(atk)];
+  return Array.from({ length: TYPE_COUNT }, (_, d) => d).filter((d) => !types.some((a) => (TYPE_CHART[a]?.[d] ?? 1) >= 2));
+}
 
 export type TeamAnalysis = {
   shared: { type: number; weak: string[]; resist: number }[];
@@ -36,8 +45,7 @@ const damaging = (m: MonSnap) => m.moves.filter((mv) => mv.category !== 2);
 
 /** Tipos (de alvo com um tipo só) que nenhum golpe de dano do time acerta super efetivo. */
 export function uncoveredTypes(party: MonSnap[]): number[] {
-  const atkTypes = new Set(party.flatMap((m) => damaging(m).map((mv) => mv.type)));
-  return Array.from({ length: TYPE_COUNT }, (_, d) => d).filter((d) => ![...atkTypes].some((a) => (TYPE_CHART[a]?.[d] ?? 1) >= 2));
+  return uncoveredBy(party.flatMap((m) => damaging(m).map((mv) => mv.type)));
 }
 
 /** eff: efetividade pela função do jogo (considera habilidades); cai na tabela se ela falhar. */

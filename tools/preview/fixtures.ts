@@ -4,13 +4,15 @@ import type { MovePick, Risk, Threat, Verdict } from "../../src/main/recommend";
 import { emptyMemory, renderBattle, type BattleInput } from "../../src/main/ui/tab-battle";
 import type { Assets } from "../../src/main/ui/assets";
 import type { DexCompare } from "../../src/main/dex-compare";
+import type { CatchPick } from "../../src/main/catch-suggest";
+import { upcomingFights } from "../../src/main/fights";
 export { CSS } from "../../src/main/ui/styles";
 import { renderRewards } from "../../src/main/ui/tab-rewards";
 import { renderRun } from "../../src/main/ui/tab-run";
 import type { RunRecord, SpeciesDetail } from "../../src/main/types";
 import { renderDex, type DexRow } from "../../src/main/ui/tab-dex";
 import { renderSheet } from "../../src/main/ui/tab-dex-sheet";
-import { gtsSection, setsSection, swapLines, teamSection } from "../../src/main/ui/sections";
+import { accuracySection, fightsSection, gtsSection, runTodos, setsSection, swapLines, teamSection, todoSection } from "../../src/main/ui/sections";
 import type { GtsOffer, GtsRow } from "../../src/main/gts";
 
 const mv = (id: number, name: string, type: number, power = 80, category: 0 | 1 | 2 = 0): MoveSnap => ({ id, name, type, power, accuracy: 100, category, priority: 0 });
@@ -18,11 +20,15 @@ let uid = 1;
 const mon = (o: Partial<MonSnap>): MonSnap => ({
   uid: uid++, name: "?", speciesId: 1, rootSpeciesId: 1, level: 50, hp: 100, maxHp: 100, hpFraction: 1, types: [0], teraType: null, terastallized: false,
   abilityName: "?", abilityIndex: 0, shiny: false, nature: null, ivs: null, stats: null, baseStats: [80, 80, 80, 80, 80, 80], statStages: [0, 0, 0, 0, 0, 0, 0],
-  moves: [], revealedMoveIds: [], iconKey: "", iconFrame: "", catchable: true, catchRate: 45, ...o,
+  moves: [], revealedMoveIds: [], iconKey: o.name ?? "", iconFrame: "", catchable: true, catchRate: 45, ...o,
 });
 const verdict = (o: Partial<Verdict>): Verdict => ({ range: [40, 48], koNow: null, hit: 1, koRoll: 0, mine: [3, 3], theirs: 3, theirsEstimated: false, win: 0.8, race: "win", shieldAt: null, allHits: null, lost: 0, para: false, ...o });
 
-const assets = { icon: () => "", typeBadge: () => "", item: () => "", windowImage: () => "", windowColors: () => ({ edge: "#C73625", inner: "#7A3033", center: "#362D3E" }) } as unknown as Assets;
+const IDS: Record<string, number> = { Charizard: 6, Blastoise: 9, Copperajah: 879, Dialga: 483, Excadrill: 530, Pikachu: 25, Garchomp: 445, Venusaur: 3, Skeledirge: 911, Gyarados: 130, Raticate: 20, Dratini: 147, Larvitar: 246,
+  Zeraora: 807, Ivysaur: 2, Hariyama: 297, Fletchinder: 662, Espeon: 196, Charcadet: 935, Eternatus: 890, Duraludon: 884, Skarmory: 227, Meowth: 52, Lillipup: 506, Blipbug: 824, Charmander: 4 };
+// Só na prévia: o painel de verdade usa os ícones que o jogo já carregou.
+const iconUrl = (k: string) => (IDS[k] ? `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${IDS[k]}.png` : "");
+const assets = { icon: iconUrl, typeBadge: () => "", item: () => "", windowImage: () => "", windowColors: () => ({ edge: "#C73625", inner: "#7A3033", center: "#362D3E" }) } as unknown as Assets;
 const cmp = (reasons: string[]): DexCompare => ({ reasons, perfectIvs: [], newSpecies: false, newShiny: false, nature: null, ability: { name: "Sand Rush", isNew: true }, passive: { unlocked: false, candies: 12 } });
 
 function base(b: BattleSnap, picks: MovePick[], extra: Partial<BattleInput> = {}): BattleInput {
@@ -77,7 +83,7 @@ export function scenes(): Record<string, string> {
     ivs: caught ? [31, 20, 25, 31, 12, 28] : [0, 0, 0, 0, 0, 0], natureAttr: 0n, caughtAttr: caught ? 129n : 0n, caughtCount: caught ? 3 : 0, abilityAttr: 1, passiveAttr: 0, candyCount: caught ? 34 : 0, ...o });
   const rows: DexRow[] = [row(1, "Bulbasaur", [11, 3], true, { pokerus: true }), row(4, "Charmander", [9], true, { caughtAttr: 131n, candyCount: 80 }), row(7, "Squirtle", [10], true, { hunted: true }),
     row(25, "Pikachu", [12], true, { passiveAttr: 1 }), row(63, "Abra", [13], false), row(66, "Machop", [1], true), row(74, "Geodude", [5, 4], false), row(92, "Gastly", [7, 3], true), row(147, "Dratini", [15], false, { hunted: true }), row(246, "Larvitar", [5, 4], true)];
-  const sp: SpeciesDetail = { rootId: 147, name: "Dratini", iconKey: "", iconFrame: "", types: [15], line: [{ id: 147, name: "Dratini" }, { id: 148, name: "Dragonair" }, { id: 149, name: "Dragonite" }],
+  const sp: SpeciesDetail = { rootId: 147, name: "Dratini", iconKey: "Dratini", iconFrame: "", types: [15], line: [{ id: 147, name: "Dratini" }, { id: 148, name: "Dragonair" }, { id: 149, name: "Dragonite" }],
     forms: [], malePercent: 50, hasAbility2: false, hasHidden: true, variants: [true, true, true], caughtAttr: 129n, natureAttr: 0n, ivs: [20, 31, 12, 25, 18, 31], abilityAttr: 1, passiveAttr: 0, eggMoves: 1, valueReduction: 0, candyCount: 22, cost: 4 };
   const sheet = renderSheet(sp, [{ group: "a", label: "x", done: true }, { group: "a", label: "y", done: false }], [
     { biome: 8, forms: [], pWild: 0.034, pBoss: 0, pPass: 0.21 }, { biome: 14, forms: [], pWild: 0.012, pBoss: 0.05, pPass: 0.09 }], [], assets, true);
@@ -93,20 +99,46 @@ export function scenes(): Record<string, string> {
   const up = { out: mon({ name: "Raticate" }), gain: 2.1, why: { bst: [600, 413] as [number, number], iv: [140, 92] as [number, number], covers: [15], loses: [], fixes: [12], adds: [], outNoStab: true, outFewMoves: false } };
   const im = (name: string, source: "level" | "egg" | "tm" = "level") => ({ id: 0, name, type: 0, power: 80, accuracy: 100, category: 0 as const, priority: 0, source });
   const swp = (out: string, inn: string, why: string, whyOut: string, gain: number, source?: "level" | "egg" | "tm") => ({ out: im(out), in: im(inn, source), why, whyOut, gain });
-  const set = (uid: number, name: string, swaps: ReturnType<typeof swp>[]) => ({ uid, name, iconKey: "", iconFrame: "", now: 60, score: 70, moves: swaps.map((x) => ({ move: x.in, isNew: true, why: x.why })), swaps });
-  const sets = setsSection({ pending: 1, list: [
+  const set = (uid: number, name: string, swaps: ReturnType<typeof swp>[]) => ({ uid, name, iconKey: name, iconFrame: "", now: 60, score: 70, moves: swaps.map((x) => ({ move: x.in, isNew: true, why: x.why })), swaps });
+  const setList = [
     set(1, "Venusaur", [swp("Razor Leaf", "Giga Drain", "cura 50% do dano", "repete o tipo Planta", 18), swp("Leech Seed", "Sappy Seed", "tira HP por turno e cura você", "ajuda menos que um golpe melhor", 4, "egg")]),
     set(2, "Skeledirge", [swp("Flamethrower", "Torch Song", "sobe SpA ao bater", "repete o tipo Fogo", 3)]),
-  ] }, assets);
-  const team = teamSection({ shared: [{ type: 12, weak: ["Gyarados", "Pelipper", "Corviknight"], resist: 0 }], uncovered: [15, 7], suggest: [{ type: 16, covers: [7] }] }, assets, true, [],
-    [{ rootId: 147, name: "Dratini", iconKey: "", iconFrame: "", stage: "Dragonite", types: [15, 2], biome: null, tier: 2, covers: [15], resists: [12], score: 2, swap: up },
-     { rootId: 246, name: "Larvitar", iconKey: "", iconFrame: "", stage: "Tyranitar", types: [5, 16], biome: 8, tier: 3, covers: [7], resists: [], score: 1.4, swap: { ...up, why: { ...up.why, bst: [600, 413] as [number, number], iv: null, covers: [7], fixes: [] } } }]);
+  ];
+  const sets = setsSection({ pending: 1, list: setList }, assets);
+  const gyara = mon({ name: "Gyarados" });
+  const crew = [zard, dialga, blast, mon({ name: "Venusaur" }), gyara, mon({ name: "Raticate" })];
+  const picks: CatchPick[] = [
+    { rootId: 147, name: "Dratini", iconKey: "Dratini", iconFrame: "", stage: "Dragonite", types: [15, 2], biome: null, tier: 2, covers: [15], resists: [12], score: 2, swap: up },
+     { rootId: 246, name: "Larvitar", iconKey: "Larvitar", iconFrame: "", stage: "Tyranitar", types: [5, 16], biome: 8, tier: 3, covers: [7], resists: [], score: 1.4, swap: { ...up, why: { ...up.why, bst: [600, 413] as [number, number], iv: null, covers: [7], fixes: [] } } }];
+  const team = teamSection({ shared: [{ type: 12, weak: ["Gyarados", "Pelipper", "Corviknight"], resist: 0 }], uncovered: [15, 7], suggest: [{ type: 16, covers: [7] }] }, assets, { party: crew, kos: cur.kos, faints: cur.faints, warns: new Map([[gyara.uid, ["Toxic Orb: Só machuca"]]]), catches: picks });
+  const squad = [mon({ ...zard, level: 150 }), mon({ ...blast, level: 150, moves: [mv(40, "Surf", 10, 90, 1), mv(41, "Ice Beam", 14, 90, 1)] }), mon({ name: "Garchomp", level: 150, types: [15, 4], baseStats: [108, 130, 95, 80, 85, 102], moves: [mv(42, "Earthquake", 4, 100), mv(43, "Outrage", 15, 120)] })];
+  const fights = fightsSection([...upcomingFights(squad, 130, 0, { trainers: {}, rival: [257, 398] }), ...upcomingFights(squad, 181, 0, { trainers: {}, rival: [257, 398, 445] }, true)], assets);
+  // Começo de run: golpe de vários acertos que pode errar e nocaute certo antes do inimigo agir.
+  const skar = mon({ name: "Skarmory", level: 8, types: [8, 2] }), meow = mon({ name: "Meowth", level: 8 }), char = mon({ name: "Charmander", types: [9] });
+  const lil = mon({ name: "Lillipup", level: 6, hp: 23, maxHp: 23, nature: 0, abilityName: "Pickup", teraType: 0, catchable: false, catchLater: true, rarity: 0, rarityPct: 3.7, moves: [mv(50, "Tackle", 0, 40)] });
+  const blip = mon({ name: "Blipbug", level: 6, types: [6], hp: 4, maxHp: 20, hpFraction: 0.2, nature: 0, abilityName: "Swarm", teraType: 6, rarity: 0, rarityPct: 3.7, moves: [mv(51, "Struggle Bug", 6, 50, 1)] });
+  const early: BattleSnap = { wave: 4, modeId: 0, weather: null, player: [skar, meow], enemy: [lil, blip], bench: [char] };
+  const earlyPicks: MovePick[] = [
+    { attackerUid: skar.uid, moveName: "Fury Attack", targetUid: lil.uid, targetName: "Lillipup", effectiveness: 1, damagePct: 37, kos: false, actsFirst: false, variable: false, koChance: 0, turns: 3, hits: 3.1, verdict: verdict({ range: [34, 40], mine: [2, 4], theirs: 20, hit: 0.85 }) },
+    { attackerUid: meow.uid, moveName: "Fake Out", targetUid: blip.uid, targetName: "Blipbug", effectiveness: 1, damagePct: 100, kos: true, actsFirst: true, variable: false, koChance: 1, turns: 1, verdict: verdict({ range: [100, 100], koNow: "always", mine: [1, 1], theirs: 5 }) },
+  ];
+  const earlyThreats: Threat[] = [
+    { foeUid: lil.uid, moveName: "Tackle", type: 0, estimated: false, targetUid: meow.uid, pct: 23, tank: null },
+    { foeUid: blip.uid, moveName: "Struggle Bug", type: 6, estimated: false, targetUid: meow.uid, pct: 19, tank: { uid: char.uid, name: "Charmander", pct: 14 } },
+  ];
+
+  const parts = { now: todoSection(runTodos(assets, setList, [{ mon: gyara, item: "Toxic Orb", warn: "Só machuca: sem Guts ou habilidade parecida" }], picks)) + fightsSection(upcomingFights(squad, 130, 0, { trainers: {}, rival: [257, 398] }).concat(upcomingFights(squad, 181, 0).slice(0, 1)), assets) + team, more: sets };
+  const bar = (html: string, cls = "") => `<style>.rc>.top{display:none}</style><div class="MINI ${cls}">${html}</div>`;
+  const duoOut = renderBattle(base(duo, duoPicks, { threats: duoThreats, catchCtx })).mini;
   return {
-    team, gts,
+    team, gts, fights, mini: bar(duoOut), minifloat: bar(duoOut, "float"),
+    accuracy: accuracySection({ v: 1, mine: [64, 57, 2], theirs: [41, 27, 5], ko: [30, 21.4, 19], win: [18, 13.2, 14], foe: [35, 19.8, 22], off: [],
+      by: { "m:Knock Off": [5, 1.6], "d:Multiscale": [4, -2.6], "j:EVIOLITE": [3, -0.6], "w:2": [6, 0.1] } }),
     dex: renderDex(rows, "all", "", 0, "dex", assets, [{ hatchWaves: 3, speciesId: 147, tier: 2 }]), sheet,
-    rewards, run: renderRun(cur, past, assets), sets: renderRun(cur, past, assets, sets),
+    rewards, run: renderRun(cur, past, assets, parts), sets, last: renderRun(null, past, assets),
     single: renderBattle(base(single, singlePicks, { threats, risks, dex: new Map([[cop.uid, cmp(["Habilidade nova"])]]) })).html,
     duo: renderBattle(base(duo, duoPicks, { threats: duoThreats, catchCtx, teamFit: new Map([[ex.uid, `No lugar de ${up.out.name} | ${swapLines(up).slice(1).join("\n")}`]]), dex: new Map([[cop2.uid, cmp(["Espécie nova"])]]), keep: new Set([ex.uid]) })).html,
+    early: renderBattle(base(early, earlyPicks, { threats: earlyThreats, catchCtx, hidden: "on", dex: new Map([[lil.uid, cmp(["+1 🍬 14/40"])], [blip.uid, cmp([])]]), prev: { ...emptyMemory(), open: [lil.uid] } })).html,
     switch: renderBattle(base(sw, swPicks, { threats: [{ foeUid: gar.uid, moveName: "Earthquake", type: 4, estimated: false, targetUid: pika.uid, pct: 100, tank: { uid: blast.uid, name: "Blastoise", pct: 34 } }] })).html,
   };
 }

@@ -1,6 +1,6 @@
 import type { ScoredReward } from "../rewards";
 import type { Assets } from "./assets";
-import { TIER_BALLS, TIER_LABELS, emptyState, esc } from "./text";
+import { TIER_BALLS, TIER_LABELS, emptyState, esc, pips } from "./text";
 
 const BUY_SCORE = 60;
 
@@ -10,7 +10,7 @@ function card(s: ScoredReward, badge: string | null, assets?: Assets): string {
   return `<div class="${badge ? "frame rw best" : "card rw"}"><div class="row">${u ? `<img class="rw-ic" src="${u}" alt="">` : ""}<div class="grow">`
     + `<div class="name">${esc(s.name)}${cost}${badge ? `<span class="verdict yes">${badge}</span>` : ""}</div>`
     + (s.tier !== undefined && TIER_LABELS[s.tier] ? `<div class="tier t${s.tier}">${assets && assets.item(TIER_BALLS[s.tier]) ? `<img src="${assets.item(TIER_BALLS[s.tier])}" alt="">` : ""}${TIER_LABELS[s.tier]}</div>` : "")
-    + `<div class="rseg" role="img" aria-label="nota ${s.score} de 100" title="Nota ${s.score} de 100">${Array.from({ length: 5 }, (_, k) => `<i${k < Math.round(s.score / 20) ? ' class="on"' : ""}></i>`).join("")}</div>`
+    + `<div class="rseg" role="img" aria-label="nota ${s.score} de 100" title="Nota ${s.score} de 100">${pips(Math.round(s.score / 20))}</div>`
     + `<div class="why" title="${esc(s.reason.replace(/\. /g, "\n"))}">${esc(short(s.reason))}</div></div></div></div>`;
 }
 
@@ -19,7 +19,7 @@ function short(r: string): string {
   return i > 0 ? r.slice(0, i + 1) : r;
 }
 
-const RECOMMEND_SCORE = 45;
+export const RECOMMEND_SCORE = 45;
 
 export type RerollInfo = { cost: number; money: number };
 

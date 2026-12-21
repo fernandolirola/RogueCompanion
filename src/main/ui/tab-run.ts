@@ -1,7 +1,9 @@
+import { sumAccuracy } from "../accuracy";
 import { toCsv } from "../run-tracker";
 import type { HeldItem, MonSnap, RunRecord } from "../types";
 import type { Assets } from "./assets";
-import { MODE_NAMES, emptyState, esc, plural } from "./text";
+import { shutFold } from "./sections";
+import { MODE_NAMES, emptyState, download, esc, plural } from "./text";
 
 const fmtDate = (iso: string) => {
   const d = new Date(iso);
@@ -11,13 +13,13 @@ const fmtDate = (iso: string) => {
 const avg = (xs: number[]) => (xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : 0);
 
 function timeline(r: RunRecord): string {
-  const waves = r.waves.slice(-30);
+  const waves = r.waves.slice(-40);
   if (!waves.length) return "";
   return `<div class="tl" role="img" aria-label="HP médio do time por onda">${waves.map((w) => {
     const hp = avg(w.teamHpPct);
     const cls = hp > 50 ? "ok" : hp > 20 ? "meh" : "bad";
     return `<span class="${cls}${w.captured.length ? " cap" : ""}" style="height:${Math.max(6, hp)}%" title="Onda ${w.wave}: ${hp}% de HP${w.captured.length ? `, capturou ${esc(w.captured.join(", "))}` : ""}"></span>`;
-  }).join("")}</div><div class="tl-axis"><span>Onda ${waves[0].wave}</span><span>Onda ${waves[waves.length - 1].wave}</span></div>`;
+  }).join("")}</div>`;
 }
 
 /** Uma peça por onda (últimas 40): cor pelo HP do time, bola se capturou, losango se pegou item, borda dourada na onda de chefe. */
@@ -55,16 +57,6 @@ function record(r: RunRecord, past: RunRecord[]): string {
   return `<div class="meta rec${diff > 0 ? " up" : ""}" tabindex="0" title="${full}">${diff > 0 ? `Recorde +${diff}` : diff === 0 ? `= Recorde ${best}` : `Recorde ${best}`}</div>`;
 }
 
-/** Nocautes por Pokémon, do que mais derrubou; o primeiro ganha ★. Desmaios ficam na dica. */
-function carry(r: RunRecord): string {
-  const kos = Object.entries(r.kos ?? {}).sort((a, b) => b[1] - a[1]);
-  if (!kos.length) return "";
-  return `<div class="carry">${kos.map(([n, k], i) => {
-    const f = r.faints?.[n] ?? 0;
-    return `<span title="${esc(n)}: ${k} ${plural(k, "nocaute", "nocautes")}, desmaiou ${f} ${plural(f, "vez", "vezes")}">${i === 0 ? "★ " : ""}${esc(n)} <b>${k}</b></span>`;
-  }).join("")}</div>`;
-}
-
 /** Sorte nas bolas: capturas esperadas pela chance mostrada contra as que saíram. */
 export function luck(r: RunRecord): string {
   const t = r.throws ?? [];
@@ -74,45 +66,38 @@ export function luck(r: RunRecord): string {
   return `<div class="meta luck ${cls}" tabindex="0" title="${t.length} bolas\nEsperado ${exp.toFixed(1).replace(".", ",")} capturas, saíram ${got}">🎲 ${got}/${exp.toFixed(1).replace(".", ",")}</div>`;
 }
 
-function summary(r: RunRecord, title: string, past: RunRecord[] = [], chart = true): string {
-  const captured = r.waves.flatMap((w) => w.captured);
-  return `<div class="frame run-sum"><div class="row"><div class="big">${r.reachedWave}</div><div class="grow"><div class="name">${title}</div>${record(r, past)}`
-    + `<div class="meta">${esc(MODE_NAMES[r.modeId ?? -1] ?? "")}, ${captured.length} ${plural(captured.length, "captura", "capturas")}</div>`
-    + luck(r)
-    + (r.defeat ? `<div class="meta bad">Derrota para ${esc(r.defeat.enemy)}${r.defeat.move ? `, ${esc(r.defeat.move)}` : ""}</div>` : "")
-    + `</div></div>${carry(r)}${chart ? timeline(r) : ""}${captured.length ? `<div class="caps">${captured.map((c) => `<span>${esc(c)}</span>`).join("")}</div>` : ""}</div>`;
+const captures = (r: RunRecord) => r.waves.flatMap((w) => w.captured);
+
+/** Cabeçalho da run: onda, recorde e o HP do time ao longo das ondas. */
+function summary(r: RunRecord, title: string, past: RunRecord[]): string {
+  const caps = captures(r), kos = Object.values(r.kos ?? {}).reduce((a, x) => a + x, 0);
+  return `<div class="r-head"><div class="big">${r.reachedWave}</div><div class="grow"><div class="name">${title}</div><div class="r-sub">${record(r, past)}`
+    + `<span>${caps.length} ${plural(caps.length, "captura", "capturas")}</span>${kos ? `<span>${kos} ${plural(kos, "nocaute", "nocautes")}</span>` : ""}${luck(r)}</div>`
+    + (r.defeat ? `<div class="meta bad">Derrota para ${esc(r.defeat.enemy)}${r.defeat.move ? `, ${esc(r.defeat.move)}` : ""}</div>` : "") + `</div></div>${timeline(r)}`;
 }
 
-export function renderRun(current: RunRecord | null, past: RunRecord[], assets?: Assets, team = "", tableOpen = false): string {
-  if (!current && !past.length) {
-    return team || emptyState(assets, "pb", "Nenhuma run registrada ainda. Ela aparece aqui quando você começar uma.");
-  }
-  let h = "";
-  if (current) {
-    h += `<section><h2>Run atual</h2>${summary(current, "Onda atual", past, false)}`
-      + strip(current, assets) + `<button type="button" class="btn" data-act="export-current">Exportar esta run</button></section>`;
-  }
-  h += team;
-  if (past.length) {
-    const last = past[past.length - 1];
-    if (!current) h += `<section><h2>Última run</h2>${summary(last, `Onda alcançada, ${esc(fmtDate(last.startedAt))}`, past.slice(0, -1))}</section>`;
-    h += `<section><h2>Runs anteriores</h2>${history(past, current)}<details class="more fold" data-runs${tableOpen ? " open" : ""}><summary>Runs (${past.length})</summary><ul class="runl">`
-      + [...past].reverse().map((r) => { const caps = r.waves.reduce((n, w) => n + w.captured.length, 0);
-        return `<li title="${esc([fmtDate(r.startedAt), MODE_NAMES[r.modeId ?? -1] ?? "", `${caps} ${plural(caps, "captura", "capturas")}`, r.defeat ? `Derrota para ${r.defeat.enemy}${r.defeat.move ? `, ${r.defeat.move}` : ""}` : ""].filter(Boolean).join("\n"))}">`
-          + `<b>${r.reachedWave}</b><span>${esc(MODE_NAMES[r.modeId ?? -1] ?? "")}</span><small>${esc(fmtDate(r.startedAt).split(" ")[0].replace(",", ""))}</small>${r.defeat ? `<em>✕ ${esc(r.defeat.enemy)}</em>` : ""}</li>`; }).join("")
-      + `</ul></details><button type="button" class="btn" data-act="export-all">Exportar todas</button></section>`;
-  }
-  return h;
+/** agora: o que pede ação e o estado do time. consulta: seções recolhidas do fim. */
+export type RunParts = { now?: string; more?: string };
+
+export function renderRun(current: RunRecord | null, past: RunRecord[], assets?: Assets, parts: RunParts = {}): string {
+  const now = parts.now ?? "";
+  if (!current && !past.length) return now || emptyState(assets, "pb", "Nenhuma run registrada ainda. Ela aparece aqui quando você começar uma.");
+  const shown = current ?? past[past.length - 1];
+  const mode = esc(MODE_NAMES[shown.modeId ?? -1] ?? "Run");
+  const caps = captures(shown);
+  const list = past.length ? `${history(past, current)}<ul class="runl">`
+    + [...past].reverse().map((r) => { const n = captures(r).length;
+      return `<li title="${esc([fmtDate(r.startedAt), MODE_NAMES[r.modeId ?? -1] ?? "", `${n} ${plural(n, "captura", "capturas")}`, r.defeat ? `Derrota para ${r.defeat.enemy}${r.defeat.move ? `, ${r.defeat.move}` : ""}` : ""].filter(Boolean).join("\n"))}">`
+        + `<b>${r.reachedWave}</b><span>${esc(MODE_NAMES[r.modeId ?? -1] ?? "")}</span><small>${esc(fmtDate(r.startedAt).split(" ")[0].replace(",", ""))}</small>${r.defeat ? `<em>✕ ${esc(r.defeat.enemy)}</em>` : ""}</li>`; }).join("") + `</ul>` : "";
+  const btn = (act: string, label: string) => `<button type="button" class="btn" data-act="${act}">${label}</button>`;
+  return `<section class="r-top">${summary(shown, current ? mode : `Última run, ${mode}, ${esc(fmtDate(shown.startedAt))}`, current ? past : past.slice(0, -1))}</section>${now}`
+    + `<div class="folds">${parts.more ?? ""}`
+    + shutFold("waves", "Ondas e capturas", String(shown.waves.length), strip(shown, assets) + (caps.length ? `<div class="caps">${caps.map((x) => `<span>${esc(x)}</span>`).join("")}</div>` : ""))
+    + shutFold("runs", "Runs anteriores", String(past.length), list)
+    + shutFold("export", "Exportar", "", `<div class="bk">${current ? btn("export-current", "Esta run") : ""}${past.length ? btn("export-all", "Todas as runs") : ""}</div>`) + `</div>`;
 }
 
-function downloadCsv(filename: string, runs: RunRecord[]): void {
-  const url = URL.createObjectURL(new Blob([toCsv(runs)], { type: "text/csv;charset=utf-8" }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
+const downloadCsv = (filename: string, runs: RunRecord[]) => download(filename, toCsv(runs), "text/csv;charset=utf-8");
 
 export function bindRunActions(container: HTMLElement, getCurrent: () => RunRecord | null, getPast: () => RunRecord[]): void {
   container.addEventListener("click", (e) => {
@@ -122,6 +107,8 @@ export function bindRunActions(container: HTMLElement, getCurrent: () => RunReco
       if (r) downloadCsv(`roguecompanion-run-${r.id}.csv`, [r]);
     } else if (act === "export-all") {
       downloadCsv("roguecompanion-runs.csv", getPast());
+    } else if (act === "export-accuracy") {
+      download("roguecompanion-previsoes.json", JSON.stringify(sumAccuracy([...getPast().map((r) => r.acc), getCurrent()?.acc]), null, 1), "application/json");
     }
   });
 }
@@ -130,12 +117,13 @@ export function bindRunActions(container: HTMLElement, getCurrent: () => RunReco
 export function heldSection(rows: { mon: MonSnap; items: (HeldItem & { warn: string | null })[] }[], assets: Assets): string {
   const withItems = rows.filter((r) => r.items.length);
   if (!withItems.length) return "";
-  return `<section><h2>Itens do time</h2><div class="card held">${withItems.map((r) => {
+  const n = withItems.reduce((a, r) => a + r.items.length, 0);
+  return shutFold("held", "Itens do time", String(n), `<div class="card held">${withItems.map((r) => {
     const ic = assets.icon(r.mon.iconKey, r.mon.iconFrame);
     return `<div class="held-row">${ic ? `<img class="ic sm" src="${ic}" alt="${esc(r.mon.name)}" title="${esc(r.mon.name)}">` : `<b>${esc(r.mon.name)}</b>`}${r.items.map((it) => {
       const u = it.icon ? assets.item(it.icon) : "";
       const tip = `${it.name}${it.count > 1 ? ` ×${it.count}` : ""}${it.warn ? `. ${it.warn}` : ""}`;
       return `<span class="hi${it.warn ? " warn" : ""}" title="${esc(tip)}">${u ? `<img src="${u}" alt="${esc(it.name)}">` : esc(it.name)}${it.count > 1 ? `<small>${it.count}</small>` : ""}</span>`;
     }).join("")}</div>`;
-  }).join("")}</div></section>`;
+  }).join("")}</div>`);
 }
