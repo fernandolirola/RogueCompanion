@@ -7,8 +7,9 @@ import { canUseHidden, hiddenState, redact, redactMon, type Settings, type Tab }
 import { catchKeep, recommend, risks, threats } from "./recommend";
 import { guessUsedReward, heldWarning, scoreRewards } from "./rewards";
 import { createTracker } from "./run-tracker";
-import type { BattleSnap, BiomeTable, DexEntry, EggInfo, EvoInfo, MonSnap, RewardContext, RewardOption, SpeciesDetail } from "./types";
-import { adviseLearn } from "./learn";
+import type { BattleSnap, BiomeTable, DexEntry, EggInfo, EvoInfo, MonSnap, RewardContext, RewardOption, SpeciesDetail, StarterInfo } from "./types";
+import { adviseLearn, type LearnAdvice } from "./learn";
+import { createIdealSets } from "./ideal-sets";
 import { encounterChances, reachChanceWithoutMap, routeWithMap, routeWithoutMap, transitionsWithoutMap, type BiomeChance } from "./biomes";
 import { analyzeTeam } from "./type-chart";
 import { biomeCatches, suggestCatches, teamFit, upgradeFor } from "./catch-suggest";
@@ -24,7 +25,7 @@ import { mountPanel } from "./ui/panel";
 import { suggestTeam, typeTierList, type TeamStyle, type TeamSuggestion, type TierRow } from "./starters";
 import { adviseEncounter } from "./encounter";
 import { renderBattle, emptyMemory, type RenderMemory } from "./ui/tab-battle";
-import { buildSection, encounterSection, gtsSection, learnSection, starterSection, nextBiomeSection, swapLines, teamSection, type NextBiome, type UpcomingEvo } from "./ui/sections";
+import { buildSection, encounterSection, gtsSection, learnSection, setsSection, starterSection, nextBiomeSection, swapLines, teamSection, type NextBiome, type UpcomingEvo } from "./ui/sections";
 import { renderDex, type DexFilter, type DexRow, type DexSort } from "./ui/tab-dex";
 import { renderRewards } from "./ui/tab-rewards";
 import { bindRunActions, heldSection, renderRun } from "./ui/tab-run";
@@ -50,6 +51,7 @@ function createLoop(deps: LoopDeps) {
   let hadBattle = false;
   let pickedDuringRewards = false;
   let lastModeId: number | null = null;
+  let lastWave = 0;
   let rewardOptions: RewardOption[] | null = null;
   let heldBeforeRewards: string[] = [];
   let ctxBeforeRewards: RewardContext | null = null;
@@ -86,7 +88,7 @@ function createLoop(deps: LoopDeps) {
     const names = new Map(dexRows.map((r) => [r.speciesId, r.name]));
     const party = adapter.readParty(true);
     const team = party.length ? analyzeTeam(party, (def, t) => adapter.effectiveness(def.uid, t, -1)) : null;
-    const lines = adapter.readSpeciesLines?.() ?? null;
+    const lines = linesNow();
     const list = [...transitionsWithoutMap(info)].map(([biome, chanceNoMap]) => {
       const ids = new Set<number>();
       for (const tier of Object.values(biomeTable!.get(biome)?.pool ?? {})) for (const list of Object.values(tier)) for (const id of list) ids.add(Number(id));
@@ -115,12 +117,27 @@ function createLoop(deps: LoopDeps) {
     return out.sort((a, b) => a.left - b.left);
   };
   let hadLearn = false;
+  let learnCache: { key: string; advice: LearnAdvice | null } | null = null;
+  const runCtx = () => ({ wave: lastWave || undefined, modeId: lastModeId });
+  const ideal = createIdealSets();
+  // Linhas com o que o save já liberou (ovo, passiva, habilidade). Uma leitura por onda basta: a lista tem de ser a mesma entre os ticks.
+  let linesCache: { src: StarterInfo[]; wave: number; list: StarterInfo[] } | null = null;
+  function linesNow(): StarterInfo[] | null {
+    const src = adapter.readSpeciesLines?.() ?? null;
+    if (!src) return null;
+    if (linesCache?.src !== src || linesCache.wave !== lastWave) linesCache = { src, wave: lastWave, list: adapter.readUnlocks ? src.map((l) => ({ ...l, ...adapter.readUnlocks!(l.id) })) : src };
+    return linesCache.list;
+  }
+  let rewardCache: { key: string; scored: ReturnType<typeof scoreRewards> } | null = null;
   const learnNow = () => {
     const l = adapter.readLearnMove?.();
-    if (!l) return null;
+    if (!l) { learnCache = null; return null; }
     const party = adapter.readParty();
     const mon = party.find((p) => p.uid === l.uid);
-    return mon ? adviseLearn(mon, l.move, party) : null;
+    if (!mon) return null;
+    const key = JSON.stringify([l.uid, l.move.id, mon.moves.map((m) => m.id), mon.level]);
+    if (learnCache?.key !== key) learnCache = { key, advice: adviseLearn(mon, l.move, party, runCtx()) };
+    return learnCache.advice;
   };
   let eggs: EggInfo[] = [];
   let pokerus: number[] = [];
@@ -130,9 +147,10 @@ function createLoop(deps: LoopDeps) {
     return party.length ? analyzeTeam(party, (def, t) => adapter.effectiveness(def.uid, t, -1)) : null;
   };
   const catchesNow = (team: ReturnType<typeof teamNow>) => {
-    if (!team || (!team.uncovered.length && !team.shared.length)) return [];
     const party = adapter.readParty(true);
-    const lines = adapter.readSpeciesLines?.() ?? null;
+    // Com vaga no time, ainda pode faltar um papel mesmo sem buraco de tipos.
+    if (!team || (party.length >= 6 && !team.uncovered.length && !team.shared.length)) return [];
+    const lines = linesNow();
     if (!lines) return [];
     const cur = adapter.readBiomeId?.();
     const info = biomeTable && cur != null ? biomeTable.get(cur) : undefined;
@@ -339,7 +357,6 @@ function createLoop(deps: LoopDeps) {
   let buildCache: { key: string; list: BuildAdvice[] } | null = null;
   let teamCache: { key: string; team: TeamSuggestion | null; tiers: TierRow[] | null } | null = null;
   const starterUi = { max: 6, type: null as number | null, variant: 0, eternatus: false, hunt: false, cheap: false, pkrs: false, style: null as TeamStyle | null };
-  let lastWave = 0;
   let gtsCache: { key: string; rows: ReturnType<typeof rankGts> } | null = null;
   let clearedWave = 0;
   // Leituras que deviam funcionar e falharam várias vezes seguidas: o jogo pode ter mudado por dentro.
@@ -457,7 +474,7 @@ function createLoop(deps: LoopDeps) {
           else if (groups) {
             const party = adapter.readParty();
             const shown = groups.map((g) => ({ ...g, offers: g.offers.map((o) => (allow ? o : { ...redactMon(o), nature: o.nature, abilityName: o.abilityName, abilityIndex: o.abilityIndex })) }));
-            gts = rankGts(shown, party, adapter.readSpeciesLines?.() ?? null, (o) => compareWithDex(o, adapter.readDex(o.speciesId, o.rootSpeciesId)),
+            gts = rankGts(shown, party, linesNow(), (o) => compareWithDex(o, adapter.readDex(o.speciesId, o.rootSpeciesId)),
               (def, t) => adapter.effectiveness(def.uid, t, -1), (ts) => ts.map((x) => TYPE_LABELS[x] ?? "?").join(", "));
             gtsCache = { key: gkey, rows: gts };
           }
@@ -483,7 +500,7 @@ function createLoop(deps: LoopDeps) {
             const fits = new Map<number, string>();
             const canCatch = battle.enemy.some((f) => f.catchable !== false || f.catchLater || f.shieldUp);
             const tm = canCatch ? teamNow() : null;
-            const lines = canCatch ? adapter.readSpeciesLines?.() ?? null : null;
+            const lines = canCatch ? linesNow() : null;
             // Starter forte na forma base: capturar rende doces para passiva, custo ou ovos.
             const candy = new Map<number, { text: string; tip: string }>();
             for (const f of battle.enemy) {
@@ -547,18 +564,25 @@ function createLoop(deps: LoopDeps) {
         const team = teamNow();
         const evos = evosNow(party);
         const catches = cur ? catchesNow(team) : [];
-        const teras = party.length ? teraPicks(party, team) : [];
+        const teras = party.length ? teraPicks(party, team, lastModeId === 0 && lastWave >= 100) : [];
         const held = adapter.readHeldBy?.() ?? {};
-        const lines = adapter.readSpeciesLines?.() ?? null;
+        const lines = linesNow();
         const items = party.map((m) => ({ mon: m, items: (held[m.uid] ?? []).map((it) => ({ ...it, warn: heldWarning(it, m, lines) })) }));
-        draw("run", JSON.stringify([cur, past.length, team, evos, runsOpen, catches, teras, items]), () => renderRun(cur, past, assets, teamSection(team, assets, true, evos, catches, teras) + heldSection(items, assets), runsOpen));
+        const sets = ideal.request(party, (uid) => adapter.readRelearn?.(uid) ?? [], runCtx());
+        draw("run", JSON.stringify([cur, past.length, team, evos, runsOpen, catches, teras, items, sets]), () => renderRun(cur, past, assets, teamSection(team, assets, true, evos, catches, teras) + setsSection(sets, assets) + heldSection(items, assets), runsOpen));
       } else if (tab === "dex") {
         renderDexNow();
       } else if (tab === "rewards") {
         const base = adapter.readRewardContext();
         const tm = base.party.length ? analyzeTeam(base.party, (def, t) => adapter.effectiveness(def.uid, t, -1)) : null;
-        const ctx = { ...base, lines: adapter.readSpeciesLines?.() ?? null, teras: new Map(teraPicks(base.party, tm).map((p) => [p.uid, p.type])) };
-        const scored = rewardOptions ? scoreRewards(rewardOptions, ctx) : null;
+        const ctx = { ...base, lines: linesNow(), teras: new Map(teraPicks(base.party, tm, lastModeId === 0 && lastWave >= 100).map((p) => [p.uid, p.type])) };
+        let scored: ReturnType<typeof scoreRewards> | null = null;
+        if (rewardOptions) {
+          const sets = ideal.request(base.party.filter((m) => !m.fainted), (uid) => adapter.readRelearn?.(uid) ?? [], runCtx());
+          const key = JSON.stringify([rewardOptions, base, [...ctx.teras], sets]);
+          if (rewardCache?.key !== key) rewardCache = { key, scored: scoreRewards(rewardOptions, { ...ctx, sets: sets.list, setsPending: sets.pending }) };
+          scored = rewardCache.scored;
+        }
         const held = scored ? [] : adapter.readHeldItems();
         const cost = scored ? adapter.readRerollCost?.() ?? null : null;
         const reroll = cost != null ? { cost, money: ctx.money } : null;

@@ -1,6 +1,7 @@
 // Natureza, habilidade e passiva para cada starter escolhido. Uso da Smogon (tools/make_movesets.py) com o que está liberado.
 import data from "./data/movesets.json";
-import { NATURE_NAMES, PASSIVE_CANDY_COST, natureBit, natureEffect } from "./constants";
+import { NATURE_NAMES, PASSIVE_CANDY_COST, natureBit } from "./constants";
+import { natureValue, statWeights } from "./roles";
 import type { StarterBuild } from "./types";
 
 const table = data as unknown as { n: Record<string, [number, number][]>; a: Record<string, [number, number][]>; an: string[] };
@@ -17,30 +18,18 @@ export type BuildAdvice = {
   passive: { name: string; state: "on" | "enable" | "locked" | "bad"; candy: number; need: number };
 };
 
-/** Peso de cada atributo (Atk, Def, SpA, SpD, Spe) para a natureza quando a Smogon não ajuda. */
-function statWeights(st: number[]): number[] {
-  const [, atk = 0, def = 0, spa = 0, spd = 0, spe = 0] = st;
-  const phys = atk >= spa;
-  const w = [0, phys ? 3 : -1, def >= 90 ? 1.2 : 0.8, phys ? -1 : 3, spd >= 90 ? 1.2 : 0.8, spe >= 80 ? 2.5 : spe >= 60 ? 1 : 0.2];
-  if (Math.abs(atk - spa) < 15) { w[1] = 2; w[3] = 2; }
-  return w;
-}
-
+/**
+ * Natureza pelo papel na run: o ataque que ele usa e a velocidade, ou as defesas num tanque.
+ * O uso da Smogon é de lutas 6 contra 6 e só desempata.
+ */
 function pickNature(b: StarterBuild): BuildAdvice["nature"] {
-  const has = (n: number) => (b.natureAttr & natureBit(n)) !== 0n;
-  const usage = table.n[String(b.finalId)] ?? table.n[String(b.rootId)] ?? [];
-  const top = usage[0];
-  const hit = usage.find(([n]) => has(n) && natureEffect(n));
-  if (hit) return { id: hit[0], pct: hit[1], best: top && top[0] !== hit[0] ? NATURE_NAMES[top[0]] : null };
-  const w = statWeights(b.stats);
-  let best = -1, bestV = -Infinity;
-  for (let n = 0; n < NATURE_NAMES.length; n++) {
-    if (!has(n)) continue;
-    const e = natureEffect(n);
-    const v = e ? w[e.up] - w[e.down] : 0;
-    if (v > bestV) { bestV = v; best = n; }
-  }
-  return best < 0 ? null : { id: best, pct: null, best: top ? NATURE_NAMES[top[0]] : null };
+  const usage = new Map(table.n[String(b.finalId)] ?? table.n[String(b.rootId)] ?? []);
+  const w = statWeights({ stats: null, baseStats: b.stats, moves: [], types: [], abilityName: "" });
+  const value = (n: number) => natureValue(n, w) + 0.0002 * (usage.get(n) ?? 0);
+  const ranked = NATURE_NAMES.map((_, n) => n).sort((x, y) => value(y) - value(x));
+  const pick = ranked.find((n) => (b.natureAttr & natureBit(n)) !== 0n);
+  if (pick === undefined) return null;
+  return { id: pick, pct: usage.get(pick) ?? null, best: value(ranked[0]) - value(pick) > 0.02 ? NATURE_NAMES[ranked[0]] : null };
 }
 
 function pickAbility(b: StarterBuild): BuildAdvice["ability"] {

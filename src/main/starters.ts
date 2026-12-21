@@ -1,39 +1,13 @@
 import { PASSIVE_CANDY_COST, PASSIVE_UNLOCKED_BIT } from "./constants";
-import data from "./data/grades.json";
+import { guideFor, strengthOf, type GuideRole } from "./guide";
 import { TYPE_CHART } from "./type-chart";
 import type { DexEntry, StarterInfo, StarterScreen } from "./types";
 import { TYPE_LABELS } from "./ui/text";
 
-const strengthTable = (data as unknown as { t: Record<string, number> }).t;
-
-/**
- * Lista da comunidade do PokeRogue (pokerogue-wiki.com, tier list e melhores starters, maio de 2025), por starter raiz.
- * Opinião de um autor; vale só como ajuste pequeno.
- */
-const COMMUNITY: Record<number, { tier: "S" | "A" | "B" | "C" | "D" | "F"; why: string }> = {
-  7: { tier: "S", why: "passiva Sturdy, Shore Up" },
-  290: { tier: "S", why: "Shedinja com Wonder Guard" },
-  4: { tier: "S", why: "passiva Drought" },
-  1: { tier: "A", why: "passiva Triage, Strength Sap" },
-  885: { tier: "A", why: "Dragon Darts, passiva Infiltrator" },
-  798: { tier: "A", why: "passiva Beast Boost" },
-  909: { tier: "A", why: "Torch Song, passiva Punk Rock" },
-  258: { tier: "A", why: "passiva Drizzle" },
-  906: { tier: "A", why: "Flower Trick, passiva Magician" },
-  246: { tier: "B", why: "forte no Clássico" },
-  133: { tier: "B", why: "Umbreon com Magic Bounce" },
-  597: { tier: "B", why: "Iron Barbs, Stealth Rock" },
-  747: { tier: "B", why: "passiva Regenerator" },
-  52: { tier: "B", why: "barato, Pay Day e Fake Out" },
-  263: { tier: "B", why: "barato, Pickup" },
-  129: { tier: "C", why: "Gyarados, melhor no Clássico" },
-  859: { tier: "C", why: "passiva Prankster" },
-  443: { tier: "D", why: "sem cura, fraqueza dupla a Gelo" },
-  63: { tier: "D", why: "muito frágil" },
-  201: { tier: "F", why: "um golpe só" },
-  370: { tier: "F", why: "atributos fracos" },
-};
-const COMMUNITY_BONUS = { S: 12, A: 8, B: 4, C: 0, D: -4, F: -10 };
+const GUIDE_BONUS = { SSS: 16, SS: 12, S: 8, A: 4, B: 0 };
+/** Suporte e economia valem pelo papel, não pela força: nota mínima quando o que precisam está liberado. */
+const GUIDE_FLOOR = { SSS: 82, SS: 74, S: 66, A: 56, B: 40 };
+const GUIDE_ROLE: Record<GuideRole, string | null> = { carry: null, sup: "Suporte", eco: "Economia" };
 
 /** Chefe final do Clássico: Eternatus, Dragão/Veneno. */
 const ETERNATUS = [15, 3];
@@ -48,7 +22,7 @@ export type StarterPick = {
   id: number; name: string; iconKey: string; iconFrame: string; cost: number; score: number;
   /** Estágio final usado na conta (o melhor da linha) e os tipos dele. */
   final: string; types: number[]; reasons: { tag: string; tip: string }[]; pokerus: boolean;
-  /** Papéis do estágio final pelos atributos base: Físico, Especial, Rápido, Tanque. */
+  /** Papéis do estágio final pelos atributos base: Físico, Especial, Rápido, Tanque. Suporte e Economia vêm do guia. */
   roles: string[];
 };
 export type TeamSuggestion = {
@@ -64,7 +38,8 @@ export type TeamSuggestion = {
 export type TeamOpts = { max?: number; lockedIds?: number[]; pins?: number[]; bans?: number[]; variant?: number; hunt?: number[]; eternatus?: boolean; style?: TeamStyle | null;
   /** Garante um starter com Pokérus no time (o de nota mais alta que cabe), se nenhum já estiver. */
   pkrs?: boolean };
-const ROLE_TIPS: Record<string, string> = { Físico: "Ataque alto", Especial: "Ataque especial alto", Rápido: "Velocidade 100 ou mais", Tanque: "HP e defesas altos" };
+const ROLE_TIPS: Record<string, string> = { Físico: "Ataque alto", Especial: "Ataque especial alto", Rápido: "Velocidade 100 ou mais", Tanque: "HP e defesas altos",
+  Suporte: "Enfraquece chefes com Leech Seed, Salt Cure ou status", Economia: "Traz itens ou dinheiro só por estar no time" };
 
 function rolesOf(st: number[] | undefined): string[] {
   if (!st || st.length < 6) return [];
@@ -82,11 +57,13 @@ const mult = (atk: number, def: number[]) => def.reduce((m, d) => m * (TYPE_CHAR
 const ivSum = (ivs: number[]) => ivs.reduce((a, b) => a + b, 0);
 
 function scoreStarter(st: StarterInfo, dex: DexEntry, pokerus: boolean, hunted = false): StarterPick {
+  const eggBits = st.eggBits ?? (1 << Math.min(4, st.eggMoves)) - 1;
+  const unlocks = { passive: (dex.passiveAttr & PASSIVE_UNLOCKED_BIT) !== 0, abilityAttr: dex.abilityAttr, eggBits };
   // Sem nota do PokeRogue, vale o maior total de atributos.
   const stages = [{ id: st.id, name: st.name, types: st.types, bst: st.bst, stats: st.stats }, ...st.evos];
   const finals = stages.filter((s) => s.bst >= Math.max(...stages.map((x) => x.bst)) - 60);
   const rate = (s: typeof stages[number]) => {
-    const grade = strengthTable[String(s.id)];
+    const grade = strengthOf(st.id, s.id, unlocks);
     const bstScore = Math.max(0, Math.min(100, (s.bst - 300) / 3.2));
     return grade !== undefined ? { v: 0.8 * grade + 0.2 * bstScore, grade } : { v: 0.9 * bstScore, grade: undefined };
   };
@@ -94,18 +71,23 @@ function scoreStarter(st: StarterInfo, dex: DexEntry, pokerus: boolean, hunted =
   const r = rate(final);
   const reasons: { tag: string; tip: string }[] = [];
   let score = r.v;
-  if (r.grade !== undefined && r.grade >= 85) reasons.push({ tag: "Forte", tip: `${final.name} entre os 15% mais fortes do PokeRogue (atributos, golpes com os de ovo, habilidade e passiva)` });
-  const com = COMMUNITY[st.id];
-  if (com) {
-    score += COMMUNITY_BONUS[com.tier];
-    if (com.tier === "S" || com.tier === "A" || com.tier === "B") reasons.push({ tag: `Com. ${com.tier}`, tip: `Comunidade ${com.tier}: ${com.why}` });
+  if (r.grade !== undefined && r.grade >= 85) reasons.push({ tag: "Forte", tip: `${final.name} entre os mais fortes do PokeRogue com o que você já liberou` });
+  const guide = guideFor(st.id, unlocks);
+  const roles = rolesOf(final.stats);
+  if (guide) {
+    score += GUIDE_BONUS[guide.tier] * (guide.ready ? 1 : 0.35);
+    const role = GUIDE_ROLE[guide.role];
+    if (role && guide.ready) { score = Math.max(score, GUIDE_FLOOR[guide.tier]); roles.push(role); }
+    const what = guide.why ? `: ${guide.why}` : "";
+    if (guide.ready) reasons.push({ tag: `Guia ${guide.tier}`, tip: `DexBattler ${guide.tier}${what}` });
+    else reasons.push({ tag: `Guia ${guide.tier}*`, tip: `DexBattler ${guide.tier}${what}. Falta liberar parte disso` });
   }
   const ivs = ivSum(dex.ivs);
   score += (ivs / 186) * 8;
   if (ivs >= 150) reasons.push({ tag: `IV ${ivs}`, tip: `IVs ${ivs}/186` });
-  if (dex.passiveAttr & PASSIVE_UNLOCKED_BIT) { score += 6; reasons.push({ tag: "Passiva", tip: "Passiva liberada" }); }
+  if (unlocks.passive) { score += 3; reasons.push({ tag: "Passiva", tip: "Passiva liberada" }); }
   if (dex.abilityAttr & 4) score += 3;
-  score += Math.min(4, st.eggMoves) * 1.5;
+  score += Math.min(4, st.eggMoves) * 0.75;
   if (st.eggMoves >= 2) reasons.push({ tag: `Ovo ${st.eggMoves}`, tip: `${st.eggMoves} golpes de ovo liberados` });
   if (pokerus) score += 3;
   // Perto da passiva: usar na run rende os doces que faltam.
@@ -116,7 +98,7 @@ function scoreStarter(st: StarterInfo, dex: DexEntry, pokerus: boolean, hunted =
   }
   if (hunted) { score += 10; reasons.push({ tag: "Caça", tip: "Na sua lista de caça: a run rende doces dele" }); }
   return { id: st.id, name: st.name, iconKey: st.iconKey, iconFrame: st.iconFrame, cost: st.cost, score: Math.round(score),
-    final: final.name, types: final.types, reasons, pokerus, roles: rolesOf(final.stats) };
+    final: final.name, types: final.types, reasons, pokerus, roles };
 }
 
 /** 0 = normal; com o foco em Eternatus o bônus do chefe final pesa bem mais. */
@@ -146,6 +128,13 @@ function teamValue(team: StarterPick[], classic: boolean): number {
   if (roles.has("Físico") || roles.has("Especial")) v += 3;
   if (roles.has("Rápido")) v += 3;
   if (roles.has("Tanque")) v += 2;
+  // Um que bate forte carrega e um segundo cobre as lutas ruins dele; quem enfraquece chefe e quem traz item valem uma vez só.
+  const hitters = team.filter((p) => p.roles.includes("Físico") || p.roles.includes("Especial"));
+  if (hitters.length >= 2) v += 4;
+  if (hitters.some((p) => p.roles.includes("Físico")) && hitters.some((p) => p.roles.includes("Especial"))) v += 2;
+  const sup = team.filter((p) => p.roles.includes("Suporte")).length, eco = team.filter((p) => p.roles.includes("Economia")).length;
+  if (sup) v += 6 - 12 * (sup - 1);
+  if (eco) v += 6 - 30 * (eco - 1);
   const count = (r: string) => team.filter((p) => p.roles.includes(r)).length;
   if (style === "offense") v += 5 * (count("Físico") + count("Especial")) + 4 * count("Rápido");
   if (style === "bulk") v += 7 * count("Tanque");
@@ -275,7 +264,8 @@ export function suggestTeam(screen: StarterScreen, dex: Map<number, DexEntry>, p
   const banned = bans.map((id) => ({ id, name: screen.starters.find((x) => x.id === id)?.name ?? `#${id}` }));
   const have = new Set(team.flatMap((p) => p.roles));
   const anyRoles = pool.some((p) => p.roles.length);
-  const missing = !anyRoles ? [] : [!have.has("Físico") && !have.has("Especial") ? "Atacante" : "", !have.has("Rápido") ? "Rápido" : "", !have.has("Tanque") ? "Tanque" : ""].filter(Boolean);
+  const missing = !anyRoles ? [] : [!have.has("Físico") && !have.has("Especial") ? "Atacante" : "", !have.has("Rápido") ? "Rápido" : "", !have.has("Tanque") ? "Tanque" : "",
+    !have.has("Suporte") && pool.some((p) => p.roles.includes("Suporte")) ? "Suporte" : ""].filter(Boolean);
   const cheap = pool.filter((p) => p.cost <= 2 && !team.includes(p)).sort((a, b) => b.score - a.score).slice(0, 5);
   eternatusFocus = false;
   style = null;

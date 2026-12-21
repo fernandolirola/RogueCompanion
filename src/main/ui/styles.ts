@@ -180,6 +180,7 @@ td .u{font-size:12px;color:var(--dust);display:block}
 .ball{display:inline-flex;align-items:center;gap:3px;font-variant-numeric:tabular-nums}
 .ball img{width:16px;height:16px;image-rendering:pixelated}
 .ball.none{opacity:.45}
+.is-row{display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-top:1px solid var(--rule)}.is-row:first-child{border-top:0;padding-top:0}.is-ic{flex:none;min-width:32px}.is-sw{min-width:0;flex:1;font-size:13px;line-height:1.5}.is-sw s{color:var(--dust);text-decoration-color:var(--bad)}.is-sw b{color:var(--good)}
 .tm-h{font-size:12px;font-weight:700;color:var(--bone);margin:0 0 6px}
 .tm-h + *{margin-bottom:10px}
 .tm-row{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--dust);margin-bottom:4px}

@@ -56,29 +56,62 @@ function defenderMult(target: MonSnap, move: MoveSnap, eff: number): number {
   return 1;
 }
 
+const ATE = ["Pixilate", "Aerilate", "Refrigerate", "Galvanize", "Normalize"];
+const PINCH: Record<string, number> = { Overgrow: 11, Blaze: FIRE, Torrent: WATER, Swarm: 6 };
+const TYPE_ABILITY: Record<string, [number, number]> = {
+  "Water Bubble": [WATER, 2], Steelworker: [8, 1.5], "Steely Spirit": [8, 1.5], Transistor: [12, 1.3], "Dragon's Maw": [15, 1.5],
+  "Rocky Payload": [ROCK, 1.5], "Fire Mane": [FIRE, 1.5], "Dark Aura": [16, 4 / 3], "Fairy Aura": [17, 4 / 3],
+};
+const FLAG_ABILITY: Record<string, [string, number]> = {
+  "Iron Fist": ["punch", 1.2], Sharpness: ["slice", 1.5], "Strong Jaw": ["bite", 1.5], "Mega Launcher": ["pulse", 1.5],
+  "Tough Claws": ["contact", 1.3], "Punk Rock": ["sound", 1.3], Reckless: ["reckless", 1.2],
+};
+
+export const abilitiesOf = (m: Pick<MonSnap, "abilityName" | "abilities">): string[] => m.abilities?.length ? m.abilities : [m.abilityName];
+
+/** Efeito extra que a Sheer Force troca por dano: no jogo, qualquer golpe com chance de efeito. */
+const hasSideEffect = (mv: MoveSnap) => !!mv.effect || !!mv.foeStages?.length || !!mv.selfStages?.some((s) => s.stages > 0);
+
+/** Multiplicador de poder da habilidade e da passiva de quem ataca (valores de init-abilities.ts). */
+export function abilityPower(attacker: MonSnap, move: MoveSnap, eff = 1): number {
+  let m = 1;
+  for (const ab of abilitiesOf(attacker)) {
+    const t = TYPE_ABILITY[ab], f = FLAG_ABILITY[ab];
+    if (t && t[0] === move.type) m *= t[1];
+    if (f && move.flags?.includes(f[0])) m *= f[1];
+    if (PINCH[ab] === move.type && attacker.hpFraction <= 1 / 3) m *= 1.5;
+    if (ab === "Technician" && move.power > 0 && move.power <= 60) m *= 1.5;
+    if (ab === "Sheer Force" && hasSideEffect(move)) m *= 1.3;
+    if (ab === "Tinted Lens" && eff > 0 && eff < 1) m *= 2;
+    if (ab === "Neuroforce" && eff >= 2) m *= 1.25;
+    if (move.converted && ATE.includes(ab)) m *= 1.2;
+  }
+  return m;
+}
+
 /** Fórmula do jogo com valores médios do inimigo: clima, queimadura, telas, golpe em área, itens visíveis e as habilidades mais comuns. */
 export function estimateDamage(attacker: MonSnap, target: MonSnap, move: MoveSnap, typeEffectiveness: number, env: DamageEnv | number | null = null): number {
   const e: DamageEnv = typeof env === "object" && env !== null ? env : { weather: env };
   const weather = e.weather;
   if (move.category === 2 || typeEffectiveness <= 0) return 0;
-  const ab = attacker.abilityName;
-  let power = move.power > 0 ? move.power : VARIABLE_POWER_GUESS;
-  if (ab === "Technician" && power <= 60) power *= 1.5;
+  const abs = abilitiesOf(attacker), has = (n: string) => abs.includes(n);
+  const power = (move.power > 0 ? move.power : VARIABLE_POWER_GUESS) * abilityPower(attacker, move, typeEffectiveness);
   const physical = move.category === 0;
-  let atk = effectiveStat(attacker, physical ? 1 : 3);
-  if (physical && (ab === "Huge Power" || ab === "Pure Power")) atk *= 2;
-  if (physical && ab === "Guts" && attacker.statusEffect) atk *= 1.5;
-  if (physical && ab === "Hustle") atk *= 1.5;
-  let def = effectiveStat(target, physical ? 2 : 4);
+  let atk = move.atkFrom === "foe" ? effectiveStat(target, 1) : effectiveStat(attacker, move.atkFrom === "def" ? 2 : physical ? 1 : 3);
+  const usesAtk = physical && !move.atkFrom;
+  if (usesAtk && (has("Huge Power") || has("Pure Power"))) atk *= 2;
+  if (usesAtk && has("Guts") && attacker.statusEffect) atk *= 1.5;
+  if (usesAtk && has("Hustle")) atk *= 1.5;
+  let def = effectiveStat(target, physical || move.hitsDef ? 2 : 4);
   if (weather === 3 && !physical && target.types.includes(ROCK)) def *= 1.5;
   if (weather === 5 && physical && target.types.includes(ICE)) def *= 1.5;
   const base = ((2 * attacker.level) / 5 + 2) * power * atk / def / 50 + 2;
   const stabTypes = attacker.terastallized && attacker.teraType !== null ? [...attacker.types, attacker.teraType] : attacker.types;
-  const stab = stabTypes.includes(move.type) ? (ab === "Adaptability" ? 2 : 1.5) : 1;
+  const stab = stabTypes.includes(move.type) ? (has("Adaptability") ? 2 : 1.5) : 1;
   const wx = weather === null ? 1
     : move.type === FIRE ? (SUN.includes(weather) ? 1.5 : weather === 7 ? 0 : RAIN.includes(weather) ? 0.5 : 1)
     : move.type === WATER ? (RAIN.includes(weather) ? 1.5 : weather === 8 ? 0 : SUN.includes(weather) ? 0.5 : 1) : 1;
-  const burn = physical && attacker.statusEffect === BURN && ab !== "Guts" ? 0.5 : 1;
+  const burn = physical && attacker.statusEffect === BURN && !has("Guts") ? 0.5 : 1;
   const tags = e.targetTags ?? [];
   const screen = tags.includes("AURORA_VEIL") || tags.includes(physical ? "REFLECT" : "LIGHT_SCREEN") ? (e.doubles ? 2732 / 4096 : 0.5) : 1;
   const spread = e.doubles && move.spread ? 0.75 : 1;

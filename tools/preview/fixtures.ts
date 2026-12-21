@@ -10,7 +10,7 @@ import { renderRun } from "../../src/main/ui/tab-run";
 import type { RunRecord, SpeciesDetail } from "../../src/main/types";
 import { renderDex, type DexRow } from "../../src/main/ui/tab-dex";
 import { renderSheet } from "../../src/main/ui/tab-dex-sheet";
-import { gtsSection, swapLines, teamSection } from "../../src/main/ui/sections";
+import { gtsSection, setsSection, swapLines, teamSection } from "../../src/main/ui/sections";
 import type { GtsOffer, GtsRow } from "../../src/main/gts";
 
 const mv = (id: number, name: string, type: number, power = 80, category: 0 | 1 | 2 = 0): MoveSnap => ({ id, name, type, power, accuracy: 100, category, priority: 0 });
@@ -91,13 +91,20 @@ export function scenes(): Record<string, string> {
     grow("Hariyama", [off("Fletchinder", 31, 76, { reasons: ["Espécie nova"] }), off("Scraggy", -34, 83), off("Roserade", 9, 92, { reasons: ["Espécie nova"] })]),
   ], assets);
   const up = { out: mon({ name: "Raticate" }), gain: 2.1, why: { bst: [600, 413] as [number, number], iv: [140, 92] as [number, number], covers: [15], loses: [], fixes: [12], adds: [], outNoStab: true, outFewMoves: false } };
+  const im = (name: string, source: "level" | "egg" | "tm" = "level") => ({ id: 0, name, type: 0, power: 80, accuracy: 100, category: 0 as const, priority: 0, source });
+  const swp = (out: string, inn: string, why: string, whyOut: string, gain: number, source?: "level" | "egg" | "tm") => ({ out: im(out), in: im(inn, source), why, whyOut, gain });
+  const set = (uid: number, name: string, swaps: ReturnType<typeof swp>[]) => ({ uid, name, iconKey: "", iconFrame: "", now: 60, score: 70, moves: swaps.map((x) => ({ move: x.in, isNew: true, why: x.why })), swaps });
+  const sets = setsSection({ pending: 1, list: [
+    set(1, "Venusaur", [swp("Razor Leaf", "Giga Drain", "cura 50% do dano", "repete o tipo Planta", 18), swp("Leech Seed", "Sappy Seed", "tira HP por turno e cura você", "ajuda menos que um golpe melhor", 4, "egg")]),
+    set(2, "Skeledirge", [swp("Flamethrower", "Torch Song", "sobe SpA ao bater", "repete o tipo Fogo", 3)]),
+  ] }, assets);
   const team = teamSection({ shared: [{ type: 12, weak: ["Gyarados", "Pelipper", "Corviknight"], resist: 0 }], uncovered: [15, 7], suggest: [{ type: 16, covers: [7] }] }, assets, true, [],
     [{ rootId: 147, name: "Dratini", iconKey: "", iconFrame: "", stage: "Dragonite", types: [15, 2], biome: null, tier: 2, covers: [15], resists: [12], score: 2, swap: up },
      { rootId: 246, name: "Larvitar", iconKey: "", iconFrame: "", stage: "Tyranitar", types: [5, 16], biome: 8, tier: 3, covers: [7], resists: [], score: 1.4, swap: { ...up, why: { ...up.why, bst: [600, 413] as [number, number], iv: null, covers: [7], fixes: [] } } }]);
   return {
     team, gts,
     dex: renderDex(rows, "all", "", 0, "dex", assets, [{ hatchWaves: 3, speciesId: 147, tier: 2 }]), sheet,
-    rewards, run: renderRun(cur, past, assets),
+    rewards, run: renderRun(cur, past, assets), sets: renderRun(cur, past, assets, sets),
     single: renderBattle(base(single, singlePicks, { threats, risks, dex: new Map([[cop.uid, cmp(["Habilidade nova"])]]) })).html,
     duo: renderBattle(base(duo, duoPicks, { threats: duoThreats, catchCtx, teamFit: new Map([[ex.uid, `No lugar de ${up.out.name} | ${swapLines(up).slice(1).join("\n")}`]]), dex: new Map([[cop2.uid, cmp(["Espécie nova"])]]), keep: new Set([ex.uid]) })).html,
     switch: renderBattle(base(sw, swPicks, { threats: [{ foeUid: gar.uid, moveName: "Earthquake", type: 4, estimated: false, targetUid: pika.uid, pct: 100, tank: { uid: blast.uid, name: "Blastoise", pct: 34 } }] })).html,

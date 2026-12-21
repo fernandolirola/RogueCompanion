@@ -1,5 +1,7 @@
-import { SIMULATED_DAMAGE_IS_SAFE, PHASE, natureBit } from "./constants";
+import { SIMULATED_DAMAGE_IS_SAFE, PHASE, natureBit, PASSIVE_UNLOCKED_BIT } from "./constants";
 import { BALL_MULTIPLIERS, catchChance, catchMath, type CaptureLog } from "./catch";
+import { MOVE_COND, REGEN, SCREENS } from "./move-facts";
+import { abilityName } from "./build-advice";
 import type { HeldItem, FaintEvent, EggInfo, EvoInfo, BattleSnap, StarterInfo, StarterScreen, BiomeInfo, BiomeTable, DexEntry, MonSnap, MoveSnap, PartyMon, RewardContext, RewardOption, SpeciesDetail, StarterBuild, GtsGroup, EncounterSnap } from "./types";
 
 class AdapterError extends Error {}
@@ -23,17 +25,21 @@ function moveSnap(m: Any, owner?: Any): MoveSnap {
   const mv = safe(() => m.getMove(), {} as Any);
   const power = safe(() => mv.power, 0);
   const category = safe(() => mv.category, 2) as 0 | 1 | 2;
+  const baseType = safe(() => mv.type as number, 0);
+  // getMoveType com simulated (padrão) só calcula, não dispara efeitos.
+  const type = owner ? safe(() => owner.getMoveType(mv) as number, baseType) : baseType;
   return {
     id: safe(() => m.moveId, 0),
     name: safe(() => m.getName(), "?"),
-    // getMoveType com simulated (padrão) só calcula, não dispara efeitos.
-    type: owner ? safe(() => owner.getMoveType(mv) as number, safe(() => mv.type, 0)) : safe(() => mv.type, 0),
+    type,
+    ...(type !== baseType ? { converted: true } : {}),
     power,
     accuracy: safe(() => mv.accuracy, -1),
     category,
     priority: safe(() => mv.priority, 0),
     variable: category !== 2 && !(power > 0),
     ppLeft: safe(() => Number(m.getMovePp()) - Number(m.ppUsed), undefined),
+    pp: safe(() => Number(m.getMovePp()) || undefined, undefined),
     ...moveTraits(mv, owner),
   };
 }
@@ -57,6 +63,7 @@ function moveTraits(mv: Any, owner?: Any): Partial<MoveSnap> {
   else if (safe(() => !!mv.isChargingMove(), false)) t.drawback = "charge";
   else if (selfDrop) t.drawback = "selfDrop";
   else if (has("RecoilAttr") || has("HalfSacrificialAttr")) t.drawback = "recoil";
+  extraTraits(t, mv, has);
   const target = safe(() => Number(mv.moveTarget), -1);
   if (target === 4) t.spread = "all";
   else if (target === 6 || target === 8) t.spread = "both";
@@ -73,10 +80,60 @@ function moveTraits(mv: Any, owner?: Any): Partial<MoveSnap> {
     const st = attrs(mv, "StatusEffectAttr").find((a: Any) => !a.selfTarget);
     if (st) t.inflict = Number(st.effect);
     const heal = attrs(mv, "HealAttr")[0];
-    if (heal && heal.selfTarget) t.heal = safe(() => Number(heal.healRatio), 0.5);
+    // Synthesis, Shore Up e parecidos mudam com o clima: sem clima curam metade.
+    if (heal && heal.selfTarget) t.heal = has("VariableHealAttr") ? 0.5 : safe(() => Number(heal.healRatio), 0.5);
+    t.guard = SCREENS[safe(() => Number(mv.id), 0)];
+    if (REGEN.includes(safe(() => Number(mv.id), 0))) t.regen = 1 / 16;
   }
   return t;
 }
+
+/** MoveFlags do jogo (src/enums/move-flags.ts). */
+const FLAGS: [string, number][] = [["contact", 1], ["sound", 1 << 2], ["bite", 1 << 5], ["pulse", 1 << 6], ["punch", 1 << 7], ["slice", 1 << 8], ["reckless", 1 << 9]];
+
+/** O que o simulador de conjuntos usa: dreno, boosts, dano por turno, recuo, condições e atributos trocados. */
+function extraTraits(t: Partial<MoveSnap>, mv: Any, has: (n: string) => boolean): void {
+  const flags = FLAGS.filter(([, bit]) => safe(() => !!mv.hasFlag(bit), false)).map(([n]) => n);
+  if (flags.length) t.flags = flags;
+  const drain = attrs(mv, "HitHealAttr")[0];
+  if (drain) { if (safe(() => drain.healStat, null) != null) t.sap = true; else t.drain = safe(() => Number(drain.healRatio) || 0.5, 0.5); }
+  const chance = safe(() => Number(mv.chance), -1);
+  const pct = chance > 0 ? Math.min(100, chance) : 100;
+  // Boost na carga (Meteor Beam) fica em chargeAttrs, fora de getAttrs.
+  const charge = safe(() => (mv.chargeAttrs as Any[]).filter((a: Any) => Array.isArray(a.stats) && typeof a.stages === "number"), [] as Any[]);
+  const stages = [...attrs(mv, "StatStageChangeAttr"), ...charge].map((a: Any) => ({ self: !!a.selfTarget, v: { stats: safe(() => [...a.stats].map(Number), [] as number[]), stages: Number(a.stages) || 0, chance: pct } }))
+    .filter((x) => x.v.stages !== 0);
+  const own = stages.filter((x) => x.self).map((x) => x.v), foe = stages.filter((x) => !x.self).map((x) => x.v);
+  if (own.length) t.selfStages = own;
+  if (foe.length) t.foeStages = foe;
+  if (has("LeechSeedAttr")) t.dot = "seed";
+  else if (has("CurseAttr")) t.dot = "curse";
+  else if (has("TrapAttr")) t.dot = "trap";
+  else if (attrs(mv, "AddBattlerTagAttr").some((a: Any) => a.tagType === "SALT_CURED")) t.dot = "salt";
+  const recoil = attrs(mv, "RecoilAttr")[0];
+  const cut = attrs(mv, "CutHpStatStageBoostAttr")[0];
+  if (cut) t.recoil = { ratio: 1 / safe(() => Number(cut.cutRatio) || 2, 2), of: "max" };
+  else if (has("HalfSacrificialAttr")) t.recoil = { ratio: 0.5, of: "max" };
+  else if (recoil) t.recoil = { ratio: safe(() => Number(recoil.damageRatio) || 0.25, 0.25), of: safe(() => !!recoil.useHp, false) ? "max" : "dealt" };
+  const cond = has("PreUseInterruptAttr") ? "focus" : MOVE_COND[safe(() => Number(mv.id), 0)];
+  if (cond) t.cond = cond;
+  if (has("DefAtkAttr")) t.atkFrom = "def";
+  else if (has("TargetAtkUserAtkAttr")) t.atkFrom = "foe";
+  if (has("DefDefAttr")) t.hitsDef = true;
+  if (has("HpPowerAttr")) t.scale = "userHp";
+  else if (has("PositiveStatStagePowerAttr")) t.scale = "boosts";
+  else if (has("TargetHalfHpDamageAttr")) t.scale = "halfHp";
+  else if (has("LevelDamageAttr")) t.scale = "level";
+  else if (has("OneHitKOAttr")) t.scale = "ohko";
+  else if (has("MatchHpAttr")) t.scale = "matchHp";
+  if (has("ForceSwitchOutAttr")) t.pivot = true;
+}
+
+/** Habilidade e passiva ativa pelo id, em inglês, para as contas não dependerem do idioma do jogo. */
+const abilitiesOf = (p: Any): string[] => {
+  const name = (a: Any) => { const id = safe(() => Number(a.id), NaN); return Number.isFinite(id) ? abilityName(id) : ""; };
+  return [name(safe(() => p.getAbility(), null as Any)), safe(() => (p.hasPassive() ? name(p.getPassiveAbility()) : ""), "")].filter(Boolean);
+};
 
 function monSnap(p: Any): MonSnap {
   const hp = safe(() => p.hp, 0);
@@ -94,6 +151,7 @@ function monSnap(p: Any): MonSnap {
     terastallized: safe(() => !!p.isTerastallized, false),
     abilityName: safe(() => p.getAbility().name, "?"),
     abilityIndex: safe(() => p.abilityIndex, 0),
+    abilities: abilitiesOf(p),
     shiny: safe(() => !!p.isShiny(), false),
     nature: safe(() => p.getNature(), safe(() => p.nature, null)),
     ivs: safe(() => [...p.ivs], null),
@@ -105,6 +163,7 @@ function monSnap(p: Any): MonSnap {
     catchRate: safe(() => Number(p.species.catchRate) || 0, 0),
     boss: safe(() => (p.isBoss() ? { segments: Number(p.bossSegments) || 1, index: Number(p.bossSegmentIndex) || 0 } : null), null),
     statusEffect: safe(() => Number(p.status?.effect) || 0, 0),
+    dots: safe(() => [...new Set((p.summonData.tags as Any[]).map((t: Any) => DOT_TAGS[String(t.tagType)]).filter(Boolean))], [] as string[]),
     sleepTurns: safe(() => (Number(p.status?.effect) === 4 ? Number(p.status.sleepTurnsRemaining) : undefined), undefined as number | undefined),
     iconKey: safe(() => p.getIconAtlasKey(), ""),
     iconFrame: safe(() => String(p.getIconId()), ""),
@@ -125,6 +184,12 @@ const BATTLE_MYSTERY = 3;
 const rarityFields = (r: { tier: number; pct: number } | null) => ({ rarity: r ? r.tier : null, rarityPct: r ? r.pct : null });
 const shielded = (p: Any) => safe(() => !!p.isBoss() && p.bossSegmentIndex >= 1, false);
 
+/** Efeitos em campo que tiram HP por turno, já anunciados na tela pelo jogo. */
+const DOT_TAGS: Record<string, string> = {
+  SEEDED: "seed", SALT_CURED: "salt", CURSED: "curse", BIND: "trap", WRAP: "trap", FIRE_SPIN: "trap", WHIRLPOOL: "trap", CLAMP: "trap",
+  SAND_TOMB: "trap", MAGMA_STORM: "trap", SNAP_TRAP: "trap", THUNDER_CAGE: "trap", INFESTATION: "trap",
+};
+
 export function createAdapter(scene: unknown) {
   const S = scene as Any;
   let starterCache: StarterInfo[] | null = null;
@@ -141,6 +206,14 @@ export function createAdapter(scene: unknown) {
   const ballCounts = (): number[] => {
     const counts = safe(() => S.pokeballCounts as Record<number, number>, {} as Record<number, number>);
     return [0, 1, 2, 3, 4].map((i) => Number(counts?.[i]) || 0);
+  };
+
+  const partyItems = (p: Any) => {
+    const id = safe(() => p.id, -1);
+    return safe(() => S.modifiers as Any[], [] as Any[]).filter((m: Any) => m && m.pokemonId === id).map((m: Any) => {
+      const mt = safe(() => m.type.moveType, undefined as number | undefined);
+      return { id: safe(() => String(m.type.id), ""), count: safe(() => Number(m.stackCount) || 1, 1), ...(typeof mt === "number" ? { moveType: mt } : {}) };
+    });
   };
 
   const currentPhase = () => safe(() => S.phaseManager.getCurrentPhase(), null as Any);
@@ -279,7 +352,26 @@ export function createAdapter(scene: unknown) {
 
     /** withFainted: desmaiados ainda são do time (dá para reviver); a análise de time conta com eles. */
     readParty(withFainted = false): MonSnap[] {
-      return safe(() => S.getPlayerParty() as Any[], [] as Any[]).filter((p: Any) => !!p && (withFainted || alive(p))).map(monSnap);
+      return safe(() => S.getPlayerParty() as Any[], [] as Any[]).filter((p: Any) => !!p && (withFainted || alive(p))).map((p: Any) => ({ ...monSnap(p), items: partyItems(p) }));
+    },
+
+    /**
+     * Golpes que o Memory Mushroom oferece: nível, evolução, ovo liberado e TMs já usadas.
+     * getLearnableLevelMoves só monta a lista; os PokemonMove criados aqui não entram no moveset.
+     */
+    readRelearn(uid: number): MoveSnap[] {
+      const p = safe(() => S.getPlayerParty() as Any[], [] as Any[]).find((x: Any) => safe(() => x.id, -1) === uid);
+      const Ctor = safe(() => p.moveset.find(Boolean).constructor, null as Any);
+      if (!p || !Ctor) return [];
+      const out = new Map<number, MoveSnap>();
+      for (const e of safe(() => p.getLearnableLevelMoves() as Any[], [] as Any[])) {
+        const id = Number(Array.isArray(e) ? e[1] : e), src = Array.isArray(e) ? Number(e[2]) : 0;
+        if (!Number.isFinite(id) || out.has(id)) continue;
+        const mv = safe(() => moveSnap(new Ctor(id), p), null as MoveSnap | null);
+        // LearnableMoveSource: 8 e 9 TM, 10 e 11 ovo.
+        if (mv) out.set(id, { ...mv, source: src === 8 || src === 9 ? "tm" : src === 10 || src === 11 ? "egg" : "level" });
+      }
+      return [...out.values()];
     },
 
     /** Efetividade pela função do jogo (considera habilidades e Tera). 1 se não achar os Pokémon. */
@@ -379,12 +471,18 @@ export function createAdapter(scene: unknown) {
       return starterCache;
     },
 
+    /** O que está liberado no save para a linha: golpes de ovo, passiva e habilidades. Vale também para quem é capturado na run. */
+    readUnlocks(rootId: number): { eggBits: number; passive: boolean; abilityAttr: number } {
+      const st = safe(() => S.gameData.starterData[rootId] as Any, null);
+      return { eggBits: safe(() => Number(st.eggMoves) || 0, 0), passive: safe(() => (Number(st.passiveAttr) & PASSIVE_UNLOCKED_BIT) !== 0, false), abilityAttr: safe(() => Number(st.abilityAttr) || 0, 0) };
+    },
+
     readStarterScreen(): StarterScreen | null {
       const lines = this.readSpeciesLines();
       if (!lines) return null;
       const bits = (n: number) => { let c = 0; for (let v = n; v; v >>= 1) c += v & 1; return c; };
       const starters = lines.map((st) => ({
-        ...st,
+        ...st, ...this.readUnlocks(st.id),
         cost: safe(() => Number(S.gameData.getSpeciesStarterValue(st.id)), 0),
         eggMoves: bits(safe(() => Number(S.gameData.starterData[st.id].eggMoves), 0)),
       }));
@@ -563,10 +661,16 @@ export function createAdapter(scene: unknown) {
     readRewardContext(): RewardContext {
       const party = safe(() => S.getPlayerParty() as Any[], [] as Any[]).map((p: Any): PartyMon => ({
         ...monSnap(p),
+        items: partyItems(p),
         fainted: safe(() => p.hp, 0) <= 0,
         status: safe(() => !!p.status && p.status.effect > 0, false),
       }));
-      return { money: safe(() => S.money, 0), balls: ballCounts(), party };
+      const bag: Record<string, number> = {};
+      for (const m of safe(() => S.modifiers as Any[], [] as Any[])) {
+        const id = safe(() => String(m.type.id), "");
+        if (id && safe(() => m.pokemonId === undefined, true)) bag[id] = (bag[id] ?? 0) + safe(() => Number(m.stackCount) || 1, 1);
+      }
+      return { money: safe(() => S.money, 0), balls: ballCounts(), party, bag, wave: safe(() => Number(S.currentBattle.waveIndex) || undefined, undefined), modeId: safe(() => Number(S.gameMode.modeId), null) };
     },
 
     readHeldBy(): Record<number, HeldItem[]> {

@@ -1,4 +1,5 @@
-import { abilityBit, natureBit, natureEffect, DEX_FORM_FIRST_BIT, DEX_GENDER_BITS, DEX_SHINY_BIT, DEX_VARIANT_BITS, NATURE_NAMES, PASSIVE_UNLOCKED_BIT } from "./constants";
+import { abilityBit, natureBit, DEX_FORM_FIRST_BIT, DEX_GENDER_BITS, DEX_SHINY_BIT, DEX_VARIANT_BITS, NATURE_NAMES, PASSIVE_UNLOCKED_BIT } from "./constants";
+import { natureValue, statWeights } from "./roles";
 import type { DexEntry, MonSnap } from "./types";
 import { STAT_LABELS } from "./ui/text";
 
@@ -14,21 +15,10 @@ export type DexCompare = {
   passive: { unlocked: boolean; candies: number };
 };
 
-/** Peso de cada atributo para a espécie: ataque principal pelos atributos base, depois velocidade e defesas. */
-function speciesWeights(base: number[]): number[] {
-  const atk = base[1] ?? 0, spa = base[3] ?? 0;
-  const p = atk >= spa * 1.15 ? 1 : spa >= atk * 1.15 ? 0 : 0.5;
-  return [0, p, 0.35, 1 - p, 0.35, 0.7];
-}
-
-function natureValue(n: number, w: number[]): number {
-  const e = natureEffect(n);
-  return e ? 0.1 * (w[e.up] - w[e.down]) : 0;
-}
-
 /** Posição da natureza entre as 25 para essa espécie (1 = melhor) e um veredito simples. */
-function rankNature(n: number, baseStats: number[]): NatureRank {
-  const w = speciesWeights(baseStats);
+function rankNature(n: number, mon: MonSnap): NatureRank {
+  // Papel pelos atributos da espécie: os golpes de um selvagem dizem pouco sobre o que ele vai usar.
+  const w = statWeights({ ...mon, stats: null, moves: [] });
   const value = natureValue(n, w);
   const rank = 1 + Array.from({ length: 25 }, (_, i) => natureValue(i, w)).filter((v) => v > value + 1e-9).length;
   return { value, rank, verdict: value >= 0.05 ? "boa" : value > -0.02 ? "neutra" : "ruim" };
@@ -41,7 +31,7 @@ export function compareWithDex(enemy: MonSnap, dex: DexEntry | null): DexCompare
   const nature = enemy.nature === null ? null : {
     id: enemy.nature,
     isNew: !dex || (dex.natureAttr & natureBit(enemy.nature)) === 0n,
-    rank: rankNature(enemy.nature, enemy.baseStats),
+    rank: rankNature(enemy.nature, enemy),
   };
   // IV só conta quando é 31 e o seu ainda não é.
   const perfectIvs = enemy.ivs ? enemy.ivs.flatMap((v, stat) => (v === 31 && (dex?.ivs[stat] ?? 0) < 31 ? [stat] : [])) : [];

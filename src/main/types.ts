@@ -13,6 +13,34 @@ export type MoveSnap = {
   critStage?: number;
   /** Efeito extra de golpe de dano: status ou recuo, com chance em %. */
   effect?: { status?: number; flinch?: boolean; chance: number };
+  /** O tipo mudou por habilidade ou efeito (Pixilate, Tera Blast...). */
+  converted?: boolean;
+  /** PP máximo. */
+  pp?: number;
+  /** Flags do jogo que habilidades usam: contact, punch, slice, bite, pulse, sound, reckless. */
+  flags?: string[];
+  /** Parte do dano causado que volta como HP (Drain Punch 0,5). sap: cura pelo Ataque do alvo (Strength Sap). */
+  drain?: number; sap?: boolean;
+  /** Mudanças nos próprios atributos ao usar, com a chance em %. Vale para golpe de dano e de status. */
+  selfStages?: { stats: number[]; stages: number; chance: number }[];
+  /** Mudanças nos atributos do alvo, com a chance em %. */
+  foeStages?: { stats: number[]; stages: number; chance: number }[];
+  /** Dano por turno que o golpe deixa no alvo. */
+  dot?: "salt" | "seed" | "trap" | "curse";
+  /** Recuo: parte do dano causado (of dealt) ou do HP máximo (of max). */
+  recoil?: { ratio: number; of: "dealt" | "max" };
+  /** Condição para funcionar: primeiro turno, alvo dormindo, você dormindo, não apanhar antes, alvo atacando, ou quase nunca. */
+  cond?: "first" | "foeAsleep" | "selfAsleep" | "focus" | "foeAttacks" | "rare";
+  /** Atributo de ataque diferente: a própria Defesa (Body Press) ou o Ataque do alvo (Foul Play). hitsDef: especial que bate na Defesa. */
+  atkFrom?: "def" | "foe"; hitsDef?: boolean;
+  /** Poder ou dano que depende da luta: HP do usuário, boosts, metade do HP do alvo, nível, nocaute direto, igualar o HP. */
+  scale?: "userHp" | "boosts" | "halfHp" | "level" | "ohko" | "matchHp";
+  /** Outros efeitos de golpe de status que a simulação conta: telas e cura por turno. */
+  guard?: "phys" | "spec" | "both"; regen?: number;
+  /** Troca você ou o alvo ao acertar. */
+  pivot?: boolean;
+  /** De onde vem um golpe que dá para reaprender. */
+  source?: "level" | "egg" | "tm";
   /** Golpe de status do inimigo: nota da IA do jogo contra cada um dos seus ativos (uid). */
   ai?: Record<number, number>;
 };
@@ -21,6 +49,10 @@ export type MonSnap = {
   uid: number; name: string; speciesId: number; rootSpeciesId: number; level: number;
   hp: number; maxHp: number; hpFraction: number; types: number[]; teraType: number | null; terastallized: boolean;
   abilityName: string; abilityIndex: number; shiny: boolean;
+  /** Habilidade e, se estiver ativa, a passiva, em inglês. */
+  abilities?: string[];
+  /** Efeitos que tiram HP dele por turno agora: seed, salt, trap, curse. */
+  dots?: string[];
   nature: number | null; ivs: number[] | null; stats: number[] | null; baseStats: number[]; statStages: number[];
   moves: MoveSnap[]; revealedMoveIds: number[];
   /** false: moves tem só os golpes vistos e ainda podem faltar golpes (informação escondida desligada). */
@@ -79,7 +111,12 @@ export type RewardOption = {
 
 export type PartyMon = MonSnap & { fainted: boolean; status: boolean };
 
-export type RewardContext = { money: number; balls: number[]; party: PartyMon[]; lines?: StarterInfo[] | null; teras?: Map<number, number> };
+export type RewardContext = { money: number; balls: number[]; party: PartyMon[]; lines?: StarterInfo[] | null; teras?: Map<number, number>;
+  wave?: number; modeId?: number | null;
+  /** Set ideal de cada um que já foi calculado, para o Memory Mushroom, e quantos faltam. */
+  sets?: import("./moveset").IdealSet[]; setsPending?: number;
+  /** Itens do jogador que não ficam com um Pokémon (Exp. Charm, Amulet Coin...): id e pilhas. */
+  bag?: Record<string, number> };
 
 export type WaveRecord = { wave: number; enemies: string[]; captured: string[]; reward: string | null; teamHpPct: number[] };
 
@@ -119,6 +156,10 @@ export type EvoInfo = { to: number; level: number; conditional: boolean };
 export type StarterInfo = {
   id: number; name: string; iconKey: string; iconFrame: string; cost: number;
   types: number[]; bst: number; eggMoves: number;
+  /** Bits dos golpes de ovo liberados (1, 2, 4 e 8, o raro). */
+  eggBits?: number;
+  /** Passiva liberada e habilidades liberadas (1, 2 e 4, a oculta), do save. */
+  passive?: boolean; abilityAttr?: number;
   /** Atributos base na ordem do jogo: HP, Atk, Def, SpA, SpD, Spe. */
   stats?: number[];
   evos: { id: number; name: string; types: number[]; bst: number; stats?: number[] }[];

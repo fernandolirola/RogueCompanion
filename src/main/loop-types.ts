@@ -25,11 +25,13 @@ export type LoopAdapter = {
   readBiomeId?(): number | null;
   readRerollCost?(): number | null;
   readLearnMove?(): { uid: number; move: MoveSnap } | null;
+  readRelearn?(uid: number): MoveSnap[];
   readEvolutions?(): Map<number, EvoInfo[]> | null;
   readEggs?(): EggInfo[];
   readPokerus?(): number[];
   readStarterScreen?(): StarterScreen | null;
   readSpeciesLines?(): StarterInfo[] | null;
+  readUnlocks?(rootId: number): { eggBits: number; passive: boolean; abilityAttr: number };
   readCurrentPool?(): Record<number, number[]> | null;
   readBuilds?(rootIds: number[]): StarterBuild[];
   readGts?(): GtsGroup[] | null;

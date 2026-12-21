@@ -1,5 +1,6 @@
 // Seções da aba Batalha fora da luta: time, starters, builds, golpe novo, encontro, GTS e próximo bioma.
 import { BIOME_NAMES, NATURE_NAMES, natureEffect } from "../constants";
+import type { IdealSet } from "../moveset";
 import type { TeamAnalysis } from "../type-chart";
 import type { CatchPick, Upgrade } from "../catch-suggest";
 import type { TeraPick } from "../tera";
@@ -34,7 +35,7 @@ export function teamSection(t: TeamAnalysis | null | undefined, assets: { typeBa
     : `<div class="meta">Nenhum.</div>`;
   const names = (xs: number[]) => xs.map((x) => TYPE_LABELS[x] ?? "?").join(", ");
   const catchRow = catches.length ? `<div class="tm-row cov tm-catch">Capturar:${catches.map((c) => {
-    const tip = [c.stage !== c.name ? `Evolui para ${c.stage}` : "", ...(c.swap ? swapLines(c.swap) : [c.covers.length ? `Cobre ${names(c.covers)}` : "", c.resists.length ? `Resiste a ${names(c.resists)}` : ""]),
+    const tip = [c.stage !== c.name ? `Evolui para ${c.stage}` : "", ...(c.swap ? swapLines(c.swap) : [c.role ? `O time precisa: ${c.role}` : "", c.covers.length ? `Cobre ${names(c.covers)}` : "", c.resists.length ? `Resiste a ${names(c.resists)}` : ""]),
       `${RARITY_LABELS[c.tier] ?? ""}${c.biome == null ? ", aparece aqui" : `, aparece em ${BIOME_NAMES[c.biome] ?? `Bioma ${c.biome}`}`}`].filter(Boolean).join("\n");
     const icon = assets.icon(c.iconKey, c.iconFrame);
     return `<span class="ct r${c.tier}${c.biome == null ? " here" : ""}" title="${esc(`${c.name}\n${tip}`)}">${icon ? `<img src="${icon}" alt="">` : `<b>${esc(c.name)}</b>`}${c.biome == null ? "" : "<i>→</i>"}</span>`;
@@ -121,7 +122,7 @@ export function starterSection(t: TeamSuggestion | null | undefined, assets: Ass
   const banned = t.banned.length
     ? `<button type="button" class="st-foot st-unban" data-st-unban title="Excluídos: ${esc(t.banned.map((b) => b.name).join(", "))}. Clique para liberar todos">✕ ${t.banned.length}</button>` : "";
   return `<section>${head(`${t.spent}/${t.budget}${t.filter ? ` · ${esc(t.filter)}` : ""}`)}`
-    + `<div class="frame starters" title="Nota: força no PokeRogue do estágio final (atributos, golpes com os de ovo, habilidade e passiva), lista da comunidade, IVs, passiva, golpes de ovo e Pokérus. ✓ = já no seu time; o resto completa.">${rows}`
+    + `<div class="frame starters" title="Nota: força no PokeRogue do estágio final com os golpes de ovo e a passiva que você liberou, tiers da DexBattler, IVs e Pokérus. ✓ = já no seu time; o resto completa.">${rows}`
     + `<div class="st-foot" title="Tipos que o time acerta super efetivo">Cobre ${t.covers.length}/18 tipos</div>${shared}${missing}${banned}</div>${tierList}${cheap}</section>`;
 }
 
@@ -138,6 +139,22 @@ export function learnSection(a: LearnAdvice | null | undefined): string {
     + `<span class="rseg" title="Valor ${r.value}">${Array.from({ length: 5 }, (_, k) => `<i${k < Math.round((r.value / max) * 5) ? ' class="on"' : ""}></i>`).join("")}</span></div>`).join("");
   return `<section><h2>Golpe novo para ${esc(a.mon)}</h2><div class="frame learn"><div class="move" style="font-size:20px">${a.replace ? swapLine(a) : "Não vale aprender"}</div>`
     + `${a.replace ? "" : `<div class="why">${esc(a.reason)}</div>`}${rows}</div></section>`;
+}
+
+/** Set ideal: por Pokémon, o que trocar com Memory Mushroom, na ordem do maior ganho. O motivo fica no tooltip. */
+export function setsSection(sets: { list: IdealSet[]; pending: number }, assets: Assets): string {
+  const rows = sets.list.filter((s) => s.swaps.length).sort((a, b) => b.swaps[0].gain - a.swaps[0].gain);
+  if (!rows.length && !sets.pending) return "";
+  const wait = sets.pending ? `<div class="why">Calculando golpes…</div>` : "";
+  const src = { egg: "🥚", tm: "💿", level: "" } as const;
+  const body = rows.map((s) => {
+    const ic = assets.icon(s.iconKey, s.iconFrame);
+    const all = s.moves.map((m) => `${m.isNew ? "＋ " : ""}${m.move.name}: ${m.why}`).join("\n");
+    return `<div class="is-row"><span class="is-ic" title="${esc(`${s.name}\n${all}`)}">${ic ? `<img class="ic sm" src="${ic}" alt="${esc(s.name)}">` : `<b>${esc(s.name)}</b>`}</span><div class="is-sw">`
+      + s.swaps.map((w) => `<div title="${esc(`${w.in.name}: ${w.why}\n${w.out.name}: ${w.whyOut}`)}"><s>${esc(w.out.name)}</s> <span class="sw-arrow" aria-label="por">→</span> <b>${esc(w.in.name)}</b>${src[w.in.source ?? "level"]}</div>`).join("")
+      + `</div></div>`;
+  }).join("");
+  return `<details class="sec" data-fold="sets" open><summary><h2 title="Melhores 4 golpes entre os atuais e os que dá para reaprender. Cada troca custa um Memory Mushroom.">Golpes a reaprender</h2></summary><div class="card is">${body}${wait}</div></details>`;
 }
 
 /** Encontro misterioso: nome e a opção sugerida; o motivo fica no tooltip. */
@@ -165,7 +182,7 @@ export function swapLines(u: Upgrade): string[] {
 export function gtsSection(rows: GtsRow[] | null, assets: Assets): string {
   if (!rows || !rows.length) return "";
   const ic = (m: MonSnap) => { const u = assets.icon(m.iconKey, m.iconFrame); return u ? `<img src="${u}" alt="">` : ""; };
-  const body = rows.map((r) => `<div class="gx-row${r.keep ? " keep" : ""}"><span class="gx-me" title="${esc(`${r.mine.name} Nv${r.mine.level}${r.keep ? "\nNenhuma oferta compensa" : ""}`)}">${ic(r.mine)}${r.keep ? `<b>manter</b>` : ""}</span><span class="gx-arr" aria-hidden="true">→</span><div class="gx-offers">`
+  const body = rows.map((r) => `<div class="gx-row${r.keep ? " keep" : ""}"><span class="gx-me" title="${esc(`${r.mine.name} Nv${r.mine.level}${r.carry ? "\nÉ quem mais bate no time" : ""}${r.keep ? "\nNenhuma oferta compensa" : ""}`)}">${ic(r.mine)}${r.keep ? `<b>manter</b>` : ""}</span><span class="gx-arr" aria-hidden="true">→</span><div class="gx-offers">`
     + r.offers.map((o, i) => {
       const e = o.mon.nature != null ? natureEffect(o.mon.nature) : null;
       const delta = o.finalBst - r.mineBst;

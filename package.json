@@ -9,7 +9,7 @@
   "scripts": {
     "build": "node build.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "esbuild tests/logic.test.ts --bundle --platform=node --format=esm --log-level=error --outfile=dist-test/logic.test.mjs && node --test dist-test/"
+    "test": "esbuild \"tests/*.test.ts\" --bundle --platform=node --format=esm --log-level=error --outdir=dist-test --out-extension:.js=.mjs && node --test dist-test/"
   },
   "devDependencies": {
     "@types/chrome": "^0.3.10",

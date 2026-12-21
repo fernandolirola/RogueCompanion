@@ -1,5 +1,7 @@
+import { abilitiesOf } from "./damage";
+import { bulk, natureValue, offense, role, statWeights } from "./roles";
 import { NATURE_NAMES, TYPE_NAMES, natureEffect } from "./constants";
-import { moveTier } from "./movesets";
+import { MIN_GAIN, itemGain, teamPower } from "./moveset";
 import { bestSwap } from "./learn";
 import { TYPE_CHART, uncoveredTypes } from "./type-chart";
 import type { HeldItem, MonSnap, PartyMon, RewardContext, RewardOption, StarterInfo } from "./types";
@@ -7,41 +9,40 @@ import { STAT_LABELS, TYPE_LABELS } from "./ui/text";
 
 export type ScoredReward = { name: string; score: number; reason: string; icon?: string; source: RewardOption["source"]; cost: number; tier?: number };
 
-/** Bônus por raridade do item, só para itens que servem ao time (nota base 20 ou mais). */
-const TIER_BONUS = [0, 4, 8, 12, 16, 8];
+/**
+ * Nota base de cada item pelo uso, na ordem do ranking dos guias da DexBattler (atualizados em dezembro de 2026).
+ * A raridade só diz a chance de aparecer, então não entra na nota. A nota final muda com quem segura, a onda e o modo.
+ */
+const BASE: Record<string, number> = {
+  MEMORY_MUSHROOM: 90, REVIVER_SEED: 90,
+  AMULET_COIN: 78, VOUCHER_PREMIUM: 78, LEFTOVERS: 78, MAP: 78, MASTER_BALL: 78, RARE_CANDY: 74, RARER_CANDY: 80, SHELL_BELL: 78, SOUL_DEW: 78,
+  VOUCHER_PLUS: 66, EXP_SHARE: 66, EXP_CHARM: 64, SUPER_EXP_CHARM: 68, GOLDEN_EXP_CHARM: 72, GOLDEN_PUNCH: 66, MEGA_BRACELET: 66, WIDE_LENS: 66,
+  BERRY_POUCH: 54, NUGGET: 50, BIG_NUGGET: 56, RELIC_GOLD: 60, VOUCHER: 54, FOCUS_BAND: 54, HEALING_CHARM: 54, LOCK_CAPSULE: 54, SCOPE_LENS: 54, SHINY_CHARM: 54, PP_UP: 50, PP_MAX: 54,
+  ABILITY_CHARM: 42, DNA_SPLICERS: 42, DYNAMAX_BAND: 42, EVIOLITE: 42, GRIP_CLAW: 42, KINGS_ROCK: 42, LEEK: 42, MINI_BLACK_HOLE: 48, MULTI_LENS: 46, QUICK_CLAW: 42, SOOTHE_BELL: 38, LUCKY_EGG: 44, GOLDEN_EGG: 50,
+  TERA_ORB: 42, SPECIES_STAT_BOOSTER: 60, RARE_SPECIES_STAT_BOOSTER: 60, LURE: 34, SUPER_LURE: 36, MAX_LURE: 38, EXP_BALANCE: 40, COIN_CASE: 50, CATCHING_CHARM: 36, OVAL_CHARM: 30,
+  BATON: 30, CANDY_JAR: 32, DIRE_HIT: 28, IV_SCANNER: 28, MYSTICAL_ROCK: 26, WHITE_HERB: 36, TEMP_STAT_STAGE_BOOSTER: 28, SUPER_REPEL: 15, MAX_REPEL: 15,
+};
+/** Só rendem ao longo da run: dinheiro, experiência e chances de achar coisas. */
+const LONG_TERM = new Set(["AMULET_COIN", "GOLDEN_PUNCH", "COIN_CASE", "EXP_SHARE", "EXP_BALANCE", "EXP_CHARM", "SUPER_EXP_CHARM", "GOLDEN_EXP_CHARM", "LUCKY_EGG", "GOLDEN_EGG",
+  "SHINY_CHARM", "ABILITY_CHARM", "CATCHING_CHARM", "IV_SCANNER", "OVAL_CHARM", "HEALING_CHARM", "BERRY_POUCH", "CANDY_JAR", "LOCK_CAPSULE", "SOOTHE_BELL", "MAP", "NUGGET", "BIG_NUGGET", "RELIC_GOLD"]);
+const LAST_WAVE: Record<number, number> = { 0: 200, 3: 50, 4: 200 };
+/** Ondas que faltam até o fim do modo; null quando não tem fim ou não se sabe. */
+const wavesLeft = (ctx: RewardContext) => {
+  const end = ctx.modeId != null ? LAST_WAVE[ctx.modeId] : undefined;
+  return end && ctx.wave ? Math.max(0, end - ctx.wave) : null;
+};
+type Ctx = RewardContext & { power: Map<number, number> };
+const powerOf = (ctx: Ctx, m: MonSnap) => ctx.power.get(m.uid) ?? 0;
+/** Quem carrega o time, entre os que podem usar o item. */
+const carryOf = (mons: PartyMon[], ctx: Ctx) => bestOf(mons, (m) => powerOf(ctx, m))?.item ?? null;
+/** Melhorar quem luta pouco rende menos do que melhorar quem carrega. */
+const share = (ctx: Ctx, m: MonSnap) => Math.pow(powerOf(ctx, m), 2);
+const isEndless = (ctx: RewardContext) => ctx.modeId === 1 || ctx.modeId === 2;
 
 const BERRY_NAMES = ["Sitrus", "Lum", "Enigma", "Liechi", "Ganlon", "Petaya", "Apicot", "Salac", "Lansat", "Starf", "Leppa"];
 const MASTER_BALL = 4;
 
 const clamp = (n: number) => Math.max(0, Math.min(100, Math.round(n)));
-
-/**
- * Quanto o Pokémon usa cada atributo. O lado físico/especial vem sobretudo dos atributos reais (ou base),
- * e só em parte dos golpes atuais, para um atacante especial com golpes físicos não ser empurrado para mais golpes físicos.
- */
-export function statWeights(m: MonSnap): number[] {
-  let phys = 0, spec = 0;
-  for (const mv of m.moves) {
-    if (mv.power <= 0 || mv.category === 2) continue;
-    const v = mv.power * (m.types.includes(mv.type) ? 1.5 : 1);
-    if (mv.category === 0) phys += v; else spec += v;
-  }
-  const st = m.stats ?? m.baseStats;
-  const atk = st[1] ?? 1, spa = st[3] ?? 1;
-  const byStats = Math.max(0, Math.min(1, 0.5 + ((atk - spa) / Math.max(1, atk + spa)) * 2.5));
-  const p = phys + spec > 0 ? 0.65 * byStats + 0.35 * (phys / (phys + spec)) : byStats;
-  return [0.3, p, 0.3, 1 - p, 0.3, 0.6];
-}
-
-export const natureValue = (n: number, w: number[]) => {
-  const e = natureEffect(n);
-  return e ? 0.1 * w[e.up] - 0.1 * w[e.down] : 0;
-};
-
-const role = (m: MonSnap) => {
-  const w = statWeights(m);
-  return w[1] >= 0.65 ? "atacante físico" : w[3] >= 0.65 ? "atacante especial" : "atacante misto";
-};
 
 function bestOf<T>(items: T[], value: (t: T) => number): { item: T; value: number } | null {
   let best: { item: T; value: number } | null = null;
@@ -61,7 +62,7 @@ function scoreMint(o: RewardOption, mons: PartyMon[]): [number, string] {
   const d = best.value;
   const from = NATURE_NAMES[best.item.nature!], to = NATURE_NAMES[mint];
   if (d <= 0.005) return [clamp(15 + bonus), `Nenhum Pokémon do time ganha com ${to} (${effect}).${tail}`];
-  return [clamp(25 + d * 325 + bonus), `Melhor em ${best.item.name}, ${role(best.item)}: ${from} vira ${to} (${effect}).${tail}`];
+  return [clamp(30 + d * 330 + bonus), `Melhor em ${best.item.name}, ${role(best.item)}: ${from} vira ${to} (${effect}).${tail}`];
 }
 
 function scoreBerry(o: RewardOption, mons: PartyMon[]): [number, string] {
@@ -87,27 +88,38 @@ function scoreBerry(o: RewardOption, mons: PartyMon[]): [number, string] {
   return [score, `${name}: ${what}.`];
 }
 
-function scoreTm(o: RewardOption, mons: PartyMon[]): [number, string] {
+/** Ganho do conjunto de golpes em nota: o mesmo ganho vale o mesmo por TM, cogumelo ou outro caminho. */
+const gainScore = (g: number) => 42 + Math.min(50, 8 * g);
+
+function scoreTm(o: RewardOption, mons: PartyMon[], ctx: Ctx): [number, string] {
   const mv = o.move;
   const users = mons.filter((m) => o.usableBy?.includes(m.uid));
   if (!users.length) return [5, "Ninguém do time aprende."];
-  const comp = mv ? bestOf(users, (m) => moveTier(m.speciesId, mv.id).value) : null;
-  const compTier = comp && mv ? moveTier(comp.item.speciesId, mv.id).tier : "D";
-  const compText = comp && (compTier === "S" || compTier === "A") ? ` Tier ${compTier}.` : "";
-  if (!mv || mv.power <= 0 || mv.category === 2) {
-    return [comp && comp.value >= 0.2 ? clamp(40 + 40 * comp.value) : 30, `Golpe de status. Aprendem: ${users.map((m) => m.name).join(", ")}.${compText}`];
-  }
-  // Ganho do conjunto de 4 golpes de quem aprende: Fire Blast em quem já tem Flamethrower quase não soma.
-  const best = bestOf(users, (m) => bestSwap(m, mv, mons.filter((x) => x.uid !== m.uid)).gain)!;
+  const names = users.map((m) => m.name).join(", ");
+  if (!mv) return [30, `Aprendem: ${names}.`];
+  // Compara o conjunto de 4 golpes de quem aprende com e sem o golpe: Fire Blast em quem já tem Flamethrower quase não soma.
+  const swaps = users.map((m) => ({ m, s: bestSwap(m, mv, mons.filter((x) => x.uid !== m.uid), { wave: ctx.wave, modeId: ctx.modeId }) }));
+  const best = bestOf(swaps, (x) => x.s.gain * share(ctx, x.m))!;
+  const { m, s } = best.item;
   // Cobertura: tipos que hoje nenhum golpe do time acerta super efetivo e este acertaria.
-  const covers = uncoveredTypes(mons).filter((d) => TYPE_CHART[mv.type]?.[d] >= 2);
+  const covers = mv.category !== 2 && mv.power > 0 ? uncoveredTypes(mons).filter((d) => TYPE_CHART[mv.type]?.[d] >= 2) : [];
   const coverText = covers.length ? ` Passa a acertar super efetivo: ${covers.map((d) => TYPE_LABELS[d] ?? "?").join(", ")}.` : "";
-  const bonus = covers.length ? 10 : 0;
-  if (best.value <= 3) return [15 + bonus, `Não supera os golpes atuais de quem aprende (${users.map((m) => m.name).join(", ")}).${coverText}${compText}`];
-  return [Math.min(90, clamp(20 + best.value / 2) + bonus), `${best.item.name} ganharia um golpe de ${TYPE_LABELS[mv.type] ?? "?"} com ${mv.power} de poder que soma ao que ele já tem.${coverText}${compText}`];
+  if (s.gain < MIN_GAIN) return [15, `Não melhora os golpes de quem aprende (${names}).`];
+  return [clamp(gainScore(best.value) + (covers.length ? 5 : 0)), `${m.name}: ${s.why}${s.drop ? `, no lugar de ${s.drop.name}` : ""}.${coverText}`];
 }
 
-function scoreHeal(o: RewardOption, ctx: RewardContext, mons: PartyMon[]): [number, string] {
+/** Memory Mushroom: a melhor troca do set ideal de alguém do time. */
+function scoreMushroom(o: RewardOption, mons: PartyMon[], ctx: Ctx): [number, string] {
+  const users = mons.filter((m) => !o.usableBy || o.usableBy.includes(m.uid));
+  if (!users.length) return [5, "Ninguém tem golpe para lembrar."];
+  const sets = (ctx.sets ?? []).filter((x) => users.some((m) => m.uid === x.uid) && x.swaps.length);
+  const best = bestOf(sets, (x) => x.swaps[0].gain * share(ctx, users.find((m) => m.uid === x.uid)!));
+  if (!best) return ctx.setsPending || !ctx.sets ? [60, "Calculando os golpes do time."] : [12, "O time já tem os melhores golpes que pode reaprender."];
+  const w = best.item.swaps[0];
+  return [clamp(gainScore(best.value) + 3), `${best.item.name}: ${w.in.name} no lugar de ${w.out.name} (${w.why}).`];
+}
+
+function scoreHeal(o: RewardOption, ctx: Ctx, mons: PartyMon[]): [number, string] {
   const id = o.id;
   const users = o.usableBy ? mons.filter((m) => o.usableBy!.includes(m.uid)) : mons;
   const fainted = ctx.party.filter((m) => m.fainted);
@@ -127,15 +139,17 @@ function scoreHeal(o: RewardOption, ctx: RewardContext, mons: PartyMon[]): [numb
   return [clamp(best.value), `Cura ${best.item.name}, que está com ${pct}% de HP.`];
 }
 
-function scoreBall(o: RewardOption, ctx: RewardContext): [number, string] {
-  if (o.ballType === MASTER_BALL) return [80, "Garante uma captura."];
+function scoreBall(o: RewardOption, ctx: Ctx): [number, string] {
+  if (o.ballType === MASTER_BALL) return [BASE.MASTER_BALL, "Garante uma captura."];
+  const left = wavesLeft(ctx);
+  if (left !== null && left < 5) return [8, "A run está acabando: capturar rende pouco."];
   const total = ctx.balls.slice(0, 4).reduce((a, b) => a + b, 0);
-  const s = total < 5 ? 70 : total < 15 ? 50 : 30;
+  const s = total < 5 ? 65 : total < 15 ? 42 : 24;
   return [s, `Você tem ${total} ${total === 1 ? "bola" : "bolas"}.`];
 }
 
 /** Item de evolução: quem ganha mais atributos ao subir para o próximo estágio da linha. */
-function scoreEvo(users: PartyMon[], ctx: RewardContext): [number, string] {
+function scoreEvo(users: PartyMon[], ctx: Ctx): [number, string] {
   const bst = (m: PartyMon) => m.baseStats.reduce((a, x) => a + x, 0);
   let best: { m: PartyMon; into: string; gain: number } | null = null;
   for (const m of users) {
@@ -151,64 +165,75 @@ function scoreEvo(users: PartyMon[], ctx: RewardContext): [number, string] {
 }
 
 /** Tera Shard: vale muito para quem tem esse tipo como Tera ideal e ainda não tem. */
-function scoreTera(o: RewardOption, ctx: RewardContext, alive: PartyMon[]): [number, string] {
+function scoreTera(o: RewardOption, ctx: Ctx, alive: PartyMon[]): [number, string] {
   const t = o.teraType;
   const label = t !== undefined ? TYPE_LABELS[t] ?? "?" : "?";
   const fit = alive.find((m) => t !== undefined && ctx.teras?.get(m.uid) === t && m.teraType !== t);
-  if (fit) return [70, `Tera ${label} é o ideal para ${fit.name}.`];
+  if (fit && ctx.bag && !ctx.bag.TERA_ORB) return [34, `Tera ${label} é o ideal para ${fit.name}, mas falta o Tera Orb para usar.`];
+  if (fit) return [fit.uid === carryOf(alive, ctx)?.uid ? 68 : 52, `Tera ${label} é o ideal para ${fit.name}.`];
   return [15, `Ninguém do time ganha muito com Tera ${label}.`];
 }
 
-function scoreOne(o: RewardOption, ctx: RewardContext): [number, string] {
+/** Nota de item que rende aos poucos: cai conforme a run chega ao fim. No Endless vale um pouco mais. */
+function longTerm(id: string, ctx: Ctx): number {
+  const base = BASE[id] ?? 40, left = wavesLeft(ctx);
+  if (left === null) return clamp(base + (isEndless(ctx) ? 5 : 0));
+  const end = LAST_WAVE[ctx.modeId!];
+  // Até um terço da run no total não perde nada.
+  return clamp(8 + (base - 8) * Math.min(1, (left / end) * 1.5));
+}
+const tail = (ctx: Ctx) => { const l = wavesLeft(ctx); return l !== null && l < 60 ? `, mas só faltam ${l} ondas` : ""; };
+
+function scoreOne(o: RewardOption, ctx: Ctx): [number, string] {
   const mons = ctx.party;
   const alive = mons.filter((m) => !m.fainted);
   const id = o.id;
   const users = o.usableBy ? mons.filter((m) => o.usableBy!.includes(m.uid)) : [];
   if (id === "MINT" || o.nature !== undefined) return scoreMint(o, alive);
   if (id === "BERRY" || o.berry !== undefined) return scoreBerry(o, alive);
-  if (/^TM_/.test(id) || o.move) return scoreTm(o, alive);
+  if (/^TM_/.test(id) || o.move) return scoreTm(o, alive, ctx);
   if (o.ballType !== undefined || /_BALL$|^POKEBALL$/.test(id)) return scoreBall(o, ctx);
   const held = scoreHeld(id, o.usableBy ? users.filter((m) => !m.fainted) : alive, ctx);
   if (held) return held;
   if (o.heal || /POTION|RESTORE|REVIVE|ELIXIR|ETHER|FULL_HEAL|SACRED_ASH/.test(id)) return scoreHeal(o, ctx, mons);
   if (/EVOLUTION_ITEM/.test(id)) return users.length ? scoreEvo(users, ctx) : [5, "Ninguém do time evolui com ele."];
   if (o.teraType !== undefined || /TERA_SHARD/.test(id)) return scoreTera(o, ctx, alive);
-  if (/FORM_CHANGE_ITEM/.test(id)) return users.length ? [50, `Muda a forma de ${users[0].name}.`] : [5, "Ninguém do time usa."];
+  if (/FORM_CHANGE_ITEM/.test(id)) return users.length ? [id.startsWith("RARE") ? 74 : 66, `Muda a forma de ${users[0].name}.`] : [5, "Ninguém do time usa."];
   if (id === "RARE_CANDY") {
-    const low = bestOf(alive, (m) => -m.level);
-    return [45, low ? `Sobe 1 nível. O de menor nível é ${low.item.name} (Nv${low.item.level}).` : "Sobe 1 nível."];
+    const top = carryOf(alive, ctx);
+    return [BASE.RARE_CANDY, top ? `Sobe 1 nível. Rende mais em ${top.name}, quem mais bate no time.` : "Sobe 1 nível."];
   }
-  if (id === "RARER_CANDY") return [55, "Sobe 1 nível do time todo."];
+  if (id === "RARER_CANDY") return [clamp(BASE.RARER_CANDY - 4 * Math.max(0, 4 - alive.length)), "Sobe 1 nível do time todo."];
   if (id === "ATTACK_TYPE_BOOSTER" && o.boostType !== undefined) {
     const t = o.boostType;
     const best = bestOf(alive, (m) => {
       const dmg = m.moves.filter((x) => x.power > 0 && x.category !== 2);
       const all = dmg.reduce((a, x) => a + x.power, 0);
-      return all ? dmg.filter((x) => x.type === t).reduce((a, x) => a + x.power, 0) / all : 0;
+      return all ? dmg.filter((x) => x.type === t).reduce((a, x) => a + x.power, 0) / all * (0.5 + 0.5 * share(ctx, m)) : 0;
     });
-    const label = TYPE_LABELS[t] ?? TYPE_NAMES[t] ?? "?";
+    const label = TYPE_LABELS[t] ?? TYPE_NAMES[t] ?? "?", top = carryOf(alive, ctx);
     if (!best || best.value === 0) return [15, `Ninguém do time tem golpes de ${label}.`];
-    return [clamp(25 + best.value * 45), `Fortalece os golpes de ${label} de ${best.item.name}.`];
+    return [clamp(30 + best.value * 40 + (best.item === top ? 8 : 0)), `Fortalece os golpes de ${label} de ${best.item.name}.`];
   }
   if (id === "BASE_STAT_BOOSTER" && o.stat !== undefined) {
     const s = o.stat;
-    const best = bestOf(alive, (m) => statWeights(m)[s]);
-    return best ? [clamp(25 + best.value * 35), `+${STAT_LABELS[s]} rende mais em ${best.item.name}.`] : [25, `Aumenta ${STAT_LABELS[s]}.`];
+    const best = bestOf(alive, (m) => statWeights(m)[s] * (0.5 + 0.5 * share(ctx, m)));
+    return best ? [clamp(38 + best.value * 38), `+${STAT_LABELS[s]} rende mais em ${best.item.name}.`] : [25, `Aumenta ${STAT_LABELS[s]}.`];
   }
-  if (/^(SHINY_CHARM|ABILITY_CHARM|CATCHING_CHARM|IV_SCANNER|OVAL_CHARM|HEALING_CHARM|BERRY_POUCH|CANDY_JAR)$/.test(id)) return [55, "Efeito passivo para o resto da run."];
-  if (/EXP|LUCKY_EGG|GOLDEN_EGG/.test(id)) return [40, "Mais experiência."];
-  if (/TEMP_STAT|DIRE_HIT/.test(id)) return [25, "Dura só algumas batalhas."];
-  if (/LURE|REPEL/.test(id)) return [20, "Muda as chances de batalha dupla."];
-  if (/NUGGET|RELIC_GOLD|AMULET_COIN/.test(id)) return [35, "Dinheiro para a loja."];
-  if (id === "MEMORY_MUSHROOM") return users.length ? [30, `${users[0].name} pode reaprender um golpe.`] : [5, "Ninguém tem golpe para lembrar."];
+  if (id === "MEMORY_MUSHROOM") return scoreMushroom(o, alive, ctx);
+  if (id === "TERA_ORB") return [BASE.TERA_ORB, "Libera a Terastalização."];
+  if (id === "MAP") return [longTerm(id, ctx), "Deixa escolher o próximo bioma."];
+  if (/^VOUCHER/.test(id)) return [BASE[id] ?? 54, "Vale ovos. Não ajuda nesta run."];
+  if (/EXP|LUCKY_EGG|GOLDEN_EGG/.test(id)) return [longTerm(id, ctx), `Mais experiência${tail(ctx)}.`];
+  if (/NUGGET|RELIC_GOLD|AMULET_COIN|COIN_CASE/.test(id)) return [longTerm(id, ctx), `Dinheiro para a loja${tail(ctx)}.`];
+  if (LONG_TERM.has(id)) return [longTerm(id, ctx), `Efeito passivo para o resto da run${tail(ctx)}.`];
+  if (/TEMP_STAT|DIRE_HIT/.test(id)) return [BASE.DIRE_HIT, "Dura só algumas batalhas."];
+  if (/LURE|REPEL/.test(id)) return [BASE[id] ?? 20, "Muda as chances de batalha dupla."];
   if (o.usableBy && !users.length) return [5, "Ninguém do time pode usar."];
-  return [40, o.description || "Efeito descrito no jogo."];
+  return [BASE[id] ?? 40, o.description || "Efeito descrito no jogo."];
 }
 
 const st = (m: MonSnap) => m.stats ?? m.baseStats;
-const offense = (m: MonSnap) => Math.max(0, ...m.moves.filter((x) => x.power > 0 && x.category !== 2)
-  .map((x) => x.power * (m.types.includes(x.type) ? 1.5 : 1) * (st(m)[x.category === 0 ? 1 : 3] ?? 1)));
-const bulk = (m: MonSnap) => (st(m)[0] ?? 1) * ((st(m)[2] ?? 1) + (st(m)[4] ?? 1));
 export const ORB_ABILITIES: Record<string, string[]> = {
   TOXIC_ORB: ["Guts", "Poison Heal", "Toxic Boost", "Quick Feet", "Marvel Scale", "Magic Guard"],
   FLAME_ORB: ["Guts", "Flare Boost", "Quick Feet", "Marvel Scale", "Magic Guard"],
@@ -216,53 +241,80 @@ export const ORB_ABILITIES: Record<string, string[]> = {
 const SELF_DROP = /^(Close Combat|Overheat|Draco Meteor|Leaf Storm|Superpower|Psycho Boost|Fleur Cannon|Make It Rain|Hammer Arm|Ice Hammer|Armor Cannon|Headlong Rush|V-create|Dragon Ascent|Spin Out|Clanging Scales)$/;
 
 /** Item segurado: nome de quem deve segurar e nota pelo quanto essa pessoa aproveita. */
-function scoreHeld(id: string, users: PartyMon[], ctx: RewardContext): [number, string] | null {
+function scoreHeld(id: string, users: PartyMon[], ctx: Ctx): [number, string] | null {
   const pick = (v: (m: PartyMon) => number) => bestOf(users, v)?.item ?? null;
   const say = (m: PartyMon | null, score: number, why: string): [number, string] => (m ? [score, `Dê a ${m.name}: ${why}.`] : [5, "Ninguém do time pode segurar."]);
-  const attackers = (m: PartyMon) => offense(m);
+  const attackers = (m: PartyMon) => offense(m) * share(ctx, m);
+  const base = BASE[id] ?? 42;
+  const rc = { wave: ctx.wave, modeId: ctx.modeId };
+  /** Item que a simulação de lutas conhece: quem mais ganha com ele, com vantagem para quem carrega o time. */
+  const simulated = (why: (m: PartyMon) => string): [number, string] => {
+    const b = bestOf(users, (m) => itemGain(m, id, rc) * share(ctx, m));
+    return b ? say(b.item, clamp(base - 14 + Math.min(24, 5 * b.value)), why(b.item)) : say(null, 0, "");
+  };
   switch (id) {
-    case "LEFTOVERS": return say(pick(bulk), 55, "o mais resistente, aguenta mais turnos");
-    case "SHELL_BELL": return say(pick(attackers), 50, "o que mais causa dano");
-    case "FOCUS_BAND": case "REVIVER_SEED": {
-      const m = pick((x) => attackers(x) / Math.sqrt(bulk(x)));
-      return say(m, id === "REVIVER_SEED" ? 60 : 45, "atacante forte e frágil");
+    case "LEFTOVERS": return simulated(() => "recupera HP todo turno, é quem mais aproveita");
+    case "SHELL_BELL": return simulated(() => "cura com o dano que causa, é quem mais aproveita");
+    case "WIDE_LENS": {
+      const b = bestOf(users, (m) => itemGain(m, id, rc) * share(ctx, m));
+      if (!b || b.value < 0.15) return [18, "Os golpes do time já acertam quase sempre."];
+      const miss = b.item.moves.filter((x) => x.accuracy > 0 && x.accuracy < 100).sort((x, y) => x.accuracy - y.accuracy)[0];
+      return say(b.item, clamp(base - 18 + Math.min(28, 14 * b.value)), miss ? `${miss.name} acerta ${miss.accuracy}%` : "acerta mais");
+    }
+    case "FOCUS_BAND": return say(pick((x) => attackers(x) / Math.sqrt(bulk(x))), base, "atacante forte e frágil");
+    case "REVIVER_SEED": {
+      const m = carryOf(users, ctx);
+      return say(m, base, "é quem mais bate no time, e volta com metade do HP se cair");
     }
     case "QUICK_CLAW": {
       const m = pick((x) => attackers(x) / Math.max(20, st(x)[5] ?? 50));
-      return say(m, 45, "atacante lento, passa a agir antes às vezes");
+      return say(m, base, "atacante lento, passa a agir antes às vezes");
     }
-    case "KINGS_ROCK": case "KING_S_ROCK": case "GRIP_CLAW": case "WIDE_LENS": case "MULTI_LENS": case "SCOPE_LENS": case "LEEK": case "GOLDEN_PUNCH":
-    { const m = pick(attackers); return say(m, 50, `o que mais causa dano${m ? `, ${role(m)}` : ""}`); }
+    case "GOLDEN_PUNCH": {
+      const m = pick(attackers);
+      return m ? [longTerm(id, ctx), `Dê a ${m.name}: vira dinheiro o dano que causa${tail(ctx)}.`] : say(null, 0, "");
+    }
+    case "KINGS_ROCK": case "KING_S_ROCK": {
+      const m = pick((x) => (st(x)[5] ?? 1) * Math.max(1, ...x.moves.filter((v) => v.category !== 2).map((v) => v.hits ?? 1)));
+      return say(m, base, "é rápido e pode fazer o alvo perder o turno");
+    }
+    case "MULTI_LENS": {
+      const m = pick((x) => attackers(x) * (x.moves.some((v) => (v.hits ?? 1) > 1) ? 0.6 : 1));
+      return say(m, base, "acerta um golpe extra, melhor em golpe de um acerto só");
+    }
+    case "SCOPE_LENS": case "LEEK": { const m = pick(attackers); return say(m, base, `é quem mais causa dano${m ? `, ${role(m)}` : ""}`); }
+    case "GRIP_CLAW": return say(pick(attackers), base, "rouba itens ao bater com contato");
     case "SOUL_DEW": {
-      const m = pick((x) => (x.nature !== null ? natureValue(x.nature, statWeights(x)) : -1));
-      return say(m, 40, "a natureza dele é a que mais ajuda");
+      const b = bestOf(users, (x) => (x.nature !== null ? natureValue(x.nature, statWeights(x)) * share(ctx, x) : -1));
+      if (!b || b.value <= 0.01) return [30, "Aumenta o efeito da natureza, e ninguém do time tem uma que ajude."];
+      return say(b.item, clamp(base - 18 + b.value * 300), `aumenta o efeito da natureza ${NATURE_NAMES[b.item.nature!]}, que já ajuda`);
     }
     case "TOXIC_ORB": case "FLAME_ORB": {
-      const fit = users.find((m) => ORB_ABILITIES[id].includes(m.abilityName));
-      return fit ? [65, `Dê a ${fit.name}: ${fit.abilityName} aproveita o status.`] : [5, "Evite: só machuca quem segura (ninguém tem Guts, Poison Heal ou parecida)."];
+      const fit = users.find((m) => abilitiesOf(m).some((a) => ORB_ABILITIES[id].includes(a)));
+      return fit ? [65, `Dê a ${fit.name}: ${abilitiesOf(fit).find((a) => ORB_ABILITIES[id].includes(a))} aproveita o status.`] : [5, "Evite: só machuca quem segura (ninguém tem Guts, Poison Heal ou parecida)."];
     }
     case "BATON": {
       const m = users.find((x) => x.moves.some((mv) => mv.category === 2 && (mv.boost?.stages ?? 0) > 0));
-      return m ? [40, `Dê a ${m.name}: passa os boosts ao trocar.`] : [15, "Ninguém do time usa golpes que sobem atributos."];
+      return m ? [BASE.BATON + 8, `Dê a ${m.name}: passa os boosts ao trocar.`] : [15, "Ninguém do time usa golpes que sobem atributos."];
     }
     case "EVIOLITE": {
       const m = users.find((x) => canEvolve(x, ctx.lines));
-      return m ? [50, `Dê a ${m.name}: ainda evolui, ganha defesas.`] : [5, "Ninguém do time ainda evolui."];
+      return m ? [BASE.EVIOLITE, `Dê a ${m.name}: ainda evolui, ganha defesas.`] : [5, "Ninguém do time ainda evolui."];
     }
     case "WHITE_HERB": {
       const m = users.find((x) => x.moves.some((mv) => SELF_DROP.test(mv.name) || mv.drawback === "selfDrop"));
-      return m ? [40, `Dê a ${m.name}: desfaz a queda de atributos dos golpes dele.`] : [10, "Ninguém do time usa golpes que baixam os próprios atributos."];
+      return m ? [BASE.WHITE_HERB, `Dê a ${m.name}: desfaz a queda de atributos dos golpes dele.`] : [10, "Ninguém do time usa golpes que baixam os próprios atributos."];
     }
-    case "MINI_BLACK_HOLE": return say(pick(attackers), 60, "rouba itens do inimigo a cada turno");
-    case "LUCKY_EGG": case "GOLDEN_EGG": case "SOOTHE_BELL": { const m = pick((x) => -x.level); return say(m, 35, `o de menor nível (Nv${m?.level ?? "?"})`); }
+    case "MINI_BLACK_HOLE": return say(pick(attackers), base, "rouba itens do inimigo a cada turno");
+    case "LUCKY_EGG": case "GOLDEN_EGG": case "SOOTHE_BELL": { const m = pick((x) => -x.level); return say(m, longTerm(id, ctx), `o de menor nível (Nv${m?.level ?? "?"})`); }
     default: return null;
   }
 }
 
-export function scoreRewards(options: RewardOption[], ctx: RewardContext): ScoredReward[] {
+export function scoreRewards(options: RewardOption[], base: RewardContext): ScoredReward[] {
+  const ctx: Ctx = { ...base, power: teamPower(base.party.filter((m) => !m.fainted), { wave: base.wave, modeId: base.modeId }) };
   return options.map((o): ScoredReward => {
     let [score, reason] = scoreOne(o, ctx);
-    if (o.tier !== undefined && score >= 20) score = clamp(score + (TIER_BONUS[o.tier] ?? 0));
     if (o.source === "shop" && o.cost > ctx.money) { score = 0; reason = `Falta dinheiro (custa ₽${o.cost}). ${reason}`; }
     const s: ScoredReward = { name: o.name, score, reason, source: o.source, cost: o.cost };
     if (o.icon) s.icon = o.icon;
@@ -293,7 +345,7 @@ export function canEvolve(m: MonSnap, lines: StarterInfo[] | null | undefined): 
 
 /** Item segurado que não faz nada (ou machuca) em quem segura. */
 export function heldWarning(item: HeldItem, m: MonSnap, lines: StarterInfo[] | null): string | null {
-  if (ORB_ABILITIES[item.id] && !ORB_ABILITIES[item.id].includes(m.abilityName)) return "Só machuca: sem Guts ou habilidade parecida";
+  if (ORB_ABILITIES[item.id] && !abilitiesOf(m).some((a) => ORB_ABILITIES[item.id].includes(a))) return "Só machuca: sem Guts ou habilidade parecida";
   if (item.moveType !== undefined && !m.moves.some((mv) => mv.category !== 2 && mv.type === item.moveType)) return `Sem golpe de ${TYPE_LABELS[item.moveType] ?? "?"}`;
   if (item.id === "EVIOLITE" && lines && !canEvolve(m, lines)) return "Já evoluiu: não faz nada";
   return null;

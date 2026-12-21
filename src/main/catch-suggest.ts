@@ -1,5 +1,7 @@
 import { natureEffect } from "./constants";
 import { TYPE_CHART, type TeamAnalysis } from "./type-chart";
+import { guideFor, strengthOf, unlocksOf } from "./guide";
+import { statWeights } from "./roles";
 import type { BiomeTable, MonSnap, StarterInfo } from "./types";
 
 export type CatchPick = {
@@ -9,6 +11,8 @@ export type CatchPick = {
   /** Bioma onde aparece; null = bioma atual. */
   biome: number | null; tier: number;
   covers: number[]; resists: number[];
+  /** Papel que falta no time e este cumpre. */
+  role?: string;
   score: number;
   /** Time cheio: quem sai e por quê. */
   swap?: Upgrade;
@@ -17,14 +21,14 @@ export type CatchPick = {
 const TIER_W = [1, 0.85, 0.7, 0.5, 0.35, 0.6, 0.5, 0.4, 0.3];
 const defMult = (types: number[], atk: number) => types.reduce((m, t) => m * (TYPE_CHART[atk]?.[t] ?? 1), 1);
 
-type Stage = { id: number; name: string; types: number[]; bst: number };
+type Stage = { id: number; name: string; types: number[]; bst: number; stats?: number[] };
 type Line = { root: StarterInfo; stages: Stage[] };
 
 /** Índice espécie -> linha evolutiva (só estágios a partir dela, que é o que dá para ter depois de capturar). */
 function indexLines(lines: StarterInfo[]): Map<number, Line> {
   const out = new Map<number, Line>();
   for (const st of lines) {
-    const all: Stage[] = [{ id: st.id, name: st.name, types: st.types, bst: st.bst }, ...st.evos];
+    const all: Stage[] = [{ id: st.id, name: st.name, types: st.types, bst: st.bst, stats: st.stats }, ...st.evos];
     for (const s of all) if (!out.has(s.id)) out.set(s.id, { root: st, stages: all.filter((x) => x.bst >= s.bst) });
   }
   return out;
@@ -36,7 +40,35 @@ const linesIndex = (lines: StarterInfo[]) => {
   return cache.idx;
 };
 
-export type Fit = { rootId: number; stage: string; types: number[]; bst: number; covers: number[]; resists: number[]; fit: number };
+/** Força do estágio na escala do total de atributos / 100, com a nota do PokeRogue pelo que está liberado e o guia. */
+function stagePower(line: Line | undefined, s: Stage): number {
+  if (!line) return s.bst / 100;
+  const u = unlocksOf(line.root), grade = strengthOf(line.root.id, s.id, u), guide = guideFor(line.root.id, u);
+  const bonus = guide?.ready ? { SSS: 0.8, SS: 0.6, S: 0.4, A: 0.2, B: 0 }[guide.tier] : 0;
+  return s.bst / 100 + (grade === undefined ? 0 : (grade - 60) / 50) + bonus;
+}
+
+/** Papel que falta: dois atacantes, um de cada lado (físico e especial), e alguém que aguente. */
+function missingRole(party: MonSnap[], root: StarterInfo, s: Stage): { role: string; value: number } | null {
+  const guide = guideFor(root.id, unlocksOf(root));
+  if (!s.stats || s.stats.length < 6) return null;
+  const [hp, atk, def, spa, spd] = s.stats;
+  const side = (m: MonSnap) => { const w = statWeights(m), b = m.baseStats; return Math.max(b[1] ?? 0, b[3] ?? 0) < 85 ? "" : w[1] > w[3] ? "p" : "s"; };
+  const sides = party.map(side);
+  const phys = sides.filter((x) => x === "p").length, spec = sides.filter((x) => x === "s").length;
+  if (Math.max(atk, spa) >= 95) {
+    if (phys + spec < 2) return { role: phys + spec ? "segundo atacante" : "atacante principal", value: 2.5 };
+    if (!phys && atk > spa) return { role: "atacante físico", value: 1.5 };
+    if (!spec && spa > atk) return { role: "atacante especial", value: 1.5 };
+  }
+  if (guide?.ready && guide.role === "sup") return { role: "suporte contra chefes", value: 1.2 };
+  if (guide?.ready && guide.role === "eco") return { role: "itens ou dinheiro de graça", value: 1.2 };
+  const tanky = (b: number[]) => (b[0] ?? 0) + (b[2] ?? 0) + (b[4] ?? 0) >= 270;
+  if (hp + def + spd >= 270 && !party.some((m) => tanky(m.baseStats))) return { role: "tanque", value: 1.2 };
+  return null;
+}
+
+export type Fit = { rootId: number; stage: string; types: number[]; bst: number; covers: number[]; resists: number[]; fit: number; power: number };
 
 /** Melhor estágio da linha da espécie para o time: STAB nos tipos descobertos e resistência às fraquezas em comum. */
 function lineFit(line: Line, team: TeamAnalysis): Fit | null {
@@ -48,7 +80,7 @@ function lineFit(line: Line, team: TeamAnalysis): Fit | null {
     const worse = weak.filter((w) => defMult(s.types, w) > 1).length;
     const fit = covers.length * 3 + resists.length * 2 - worse;
     if (fit <= 0) continue;
-    if (!best || fit + s.bst / 120 > best.fit + best.bst / 120) best = { rootId: line.root.id, stage: s.name, types: s.types, bst: s.bst, covers, resists, fit };
+    if (!best || fit + stagePower(line, s) > best.fit + best.power) best = { rootId: line.root.id, stage: s.name, types: s.types, bst: s.bst, covers, resists, fit, power: stagePower(line, s) };
   }
   return best;
 }
@@ -82,15 +114,17 @@ export function suggestCatches(
       // Time cheio: só entra quem melhora o time no lugar de alguém.
       const fin = finalStage(line)!;
       if (fin.bst < 420) return;
-      const swap = bestSwap({ name: fin.name, atk: fin.types, def: fin.types, bst: fin.bst, ivSum: null, nature: 0, noStab: false, fewMoves: false }, party, idx);
+      const swap = bestSwap({ name: fin.name, power: stagePower(line, fin), atk: fin.types, def: fin.types, bst: fin.bst, ivSum: null, nature: 0, noStab: false, fewMoves: false }, party, idx);
       if (!swap) return;
       best = { rootId: line.root.id, name: line.root.name, iconKey: line.root.iconKey, iconFrame: line.root.iconFrame,
         stage: fin.name, types: fin.types, biome, tier, covers: swap.why.covers, resists: swap.why.fixes, score: swap.gain * w, swap };
     } else {
-      const f = lineFit(line, team);
+      const fin = finalStage(line)!;
+      const need = missingRole(party, line.root, fin);
+      const f = lineFit(line, team) ?? (need && fin.bst >= 450 ? { rootId: line.root.id, stage: fin.name, types: fin.types, bst: fin.bst, covers: [], resists: [], fit: 0, power: stagePower(line, fin) } : null);
       if (!f) return;
       best = { rootId: line.root.id, name: line.root.name, iconKey: line.root.iconKey, iconFrame: line.root.iconFrame,
-        stage: f.stage, types: f.types, biome, tier, covers: f.covers, resists: f.resists, score: (f.fit + f.bst / 120) * w };
+        stage: f.stage, types: f.types, biome, tier, covers: f.covers, resists: f.resists, score: (f.fit + f.power + (need?.value ?? 0)) * w, ...(need ? { role: need.role } : {}) };
     }
     if (best && best.score > (seen.get(best.rootId)?.score ?? 0)) seen.set(best.rootId, best);
   };
@@ -116,7 +150,7 @@ export function biomeCatches(party: MonSnap[], team: TeamAnalysis, lines: Starte
       if (!line || owned.has(line.root.id)) continue;
       const f = lineFit(line, team);
       if (!f) continue;
-      const sc = (f.fit + f.bst / 120) * (TIER_W[Number(t)] ?? 0.3);
+      const sc = (f.fit + f.power) * (TIER_W[Number(t)] ?? 0.3);
       if (sc > (best.get(line.root.id)?.score ?? 0)) best.set(line.root.id, { name: f.stage, score: sc });
     }
   }
@@ -128,7 +162,7 @@ export function biomeCatches(party: MonSnap[], team: TeamAnalysis, lines: Starte
 const TYPES = 18;
 const POWER_MIN_GAIN = 0.8;
 
-type Member = { name: string; atk: number[]; def: number[]; bst: number; ivSum: number | null; nature: number; noStab: boolean; fewMoves: boolean; mon?: MonSnap };
+type Member = { name: string; power: number; atk: number[]; def: number[]; bst: number; ivSum: number | null; nature: number; noStab: boolean; fewMoves: boolean; mon?: MonSnap };
 
 export type UpgradeWhy = { bst: [number, number]; iv: [number, number] | null; covers: number[]; loses: number[]; fixes: number[]; adds: number[]; outNoStab: boolean; outFewMoves: boolean };
 export type Upgrade = { out: MonSnap; gain: number; why: UpgradeWhy };
@@ -148,16 +182,23 @@ function memberOf(m: MonSnap, idx: Map<number, Line>): Member {
   const fin = finalStage(idx.get(m.speciesId));
   const dmg = m.moves.filter((mv) => mv.category !== 2 && mv.power > 0);
   return {
-    name: m.name, atk: dmg.map((mv) => mv.type), def: m.types,
+    name: m.name, power: fin && fin.bst >= m.baseStats.reduce((a, x) => a + x, 0) ? stagePower(idx.get(m.speciesId), fin) : m.baseStats.reduce((a, x) => a + x, 0) / 100, atk: dmg.map((mv) => mv.type), def: m.types,
     bst: Math.max(fin?.bst ?? 0, m.baseStats.reduce((a, x) => a + x, 0)),
     ivSum: m.ivs ? m.ivs.reduce((a, x) => a + x, 0) : null, nature: natureBoost(m.nature, m.baseStats),
     noStab: !dmg.some((mv) => m.types.includes(mv.type) && mv.power >= 60), fewMoves: dmg.length < 2, mon: m,
   };
 }
 
+/** Força da forma final de um Pokémon, na escala do total de atributos / 100. */
+export function linePower(m: MonSnap, lines: StarterInfo[] | null): number {
+  const own = m.baseStats.reduce((a, x) => a + x, 0) / 100;
+  const line = lines ? linesIndex(lines).get(m.speciesId) : undefined, fin = finalStage(line);
+  return fin && fin.bst / 100 >= own ? stagePower(line, fin) : own;
+}
+
 /** Força de um membro: total da forma final, IVs, natureza e golpes (sem STAB forte ou com menos de 2 golpes de dano perde). */
 function power(x: Member): number {
-  return x.bst / 100 + (x.ivSum === null ? 0 : (x.ivSum / 186 - 0.5) * 2) + x.nature - (x.noStab ? 0.6 : 0) - (x.fewMoves ? 0.4 : 0);
+  return x.power + (x.ivSum === null ? 0 : (x.ivSum / 186 - 0.5) * 2) + x.nature - (x.noStab ? 0.6 : 0) - (x.fewMoves ? 0.4 : 0);
 }
 
 function uncoveredOf(ms: Member[]): number[] {
@@ -213,6 +254,6 @@ export function upgradeFor(foe: MonSnap, party: MonSnap[], lines: StarterInfo[])
   const line = idx.get(foe.speciesId);
   if (!line || party.some((m) => (idx.get(m.speciesId)?.root.id ?? m.rootSpeciesId) === line.root.id)) return null;
   const fin = finalStage(line)!;
-  return bestSwap({ name: foe.name, atk: fin.types, def: fin.types, bst: fin.bst, ivSum: foe.ivs ? foe.ivs.reduce((a, x) => a + x, 0) : null,
+  return bestSwap({ name: foe.name, power: stagePower(line, fin), atk: fin.types, def: fin.types, bst: fin.bst, ivSum: foe.ivs ? foe.ivs.reduce((a, x) => a + x, 0) : null,
     nature: natureBoost(foe.nature, foe.baseStats), noStab: false, fewMoves: false }, party, idx);
 }
