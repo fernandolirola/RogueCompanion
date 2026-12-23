@@ -142,6 +142,10 @@ h2{font-family:var(--pix);font-size:19px;font-weight:400;line-height:1;letter-sp
 .sh-head .ic{width:56px;max-height:72px}.sheet>.sh-head{border:12px solid transparent;border-image:var(--win-img) 8 fill / 12px round;image-rendering:pixelated;padding:2px 4px;margin-bottom:10px}.sh-head .name{font-family:var(--pix);font-weight:400;font-size:28px;line-height:1;align-items:baseline}.sh-head .dx-no{font-size:18px}.sh-pct span{font-variant-numeric:tabular-nums}
 .sh-pct{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:12px;color:var(--dust)}
 .sh-pct .dx-prog{flex:1;height:6px}
+.evo-tree,.evo-tree ul{list-style:none;margin:0;padding:0}.evo-tree ul{margin-left:16px;padding-left:12px;border-left:1px solid var(--rule)}
+.evo{display:flex;align-items:center;gap:8px;min-height:36px;padding:2px 0}.evo .ic{width:36px;max-height:36px}.evo-t{flex:1;min-width:0}.evo-t strong{display:block;font-family:var(--pix);font-weight:400;font-size:19px;line-height:1}.evo-t small{color:var(--dust);font-size:12px}
+.evo-c{font-style:normal;font-size:12px;color:var(--good)}.evo.un .evo-c{color:var(--dust)}.evo.un .ic{filter:grayscale(1) brightness(.6)}
+.dx-evo{font-size:12px;color:var(--gold);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sheet h3{font-size:12px;font-weight:700;color:var(--bone);margin:10px 0 4px}
 .pg-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:6px}
 .pg{background:var(--slate);border-radius:8px;padding:6px 8px;display:grid;gap:5px;align-content:start}.pg.wide{grid-column:1/-1}
@@ -336,7 +340,7 @@ details.more[open] summary::before{content:"▾ "}
 .ans .pk{grid-template-columns:auto 1fr auto}.ans .pk .move{font-size:32px;line-height:.95;color:var(--gold)}
 .ans .pk .ic{width:46px;max-height:46px}.ans .who{font-size:13px;color:var(--dust)}.ans .why{font-size:13px;color:var(--bone);margin-top:3px}
 .ans .plan,.ans .alt{margin-top:5px}
-.ans.catchc .move{color:var(--good)}.ans.swapc .move{color:var(--sky)}
+.ans.catchc .move{color:var(--good)}.alt.ally{color:var(--bad)}.ans.swapc .move{color:var(--sky)}
 .loose{display:grid;gap:6px;margin-bottom:6px}.loose .ans{margin:0;border:0;background:var(--slate);border-radius:6px;padding:8px 10px}
 .foe .catch{margin-top:8px;padding-top:8px;display:flex;flex-wrap:wrap;align-items:center;gap:6px}.foe .catch .reasons,.foe .catch .balls{margin:0}.foe .catch .balls{margin-left:auto}
 .gts{padding:4px 10px}

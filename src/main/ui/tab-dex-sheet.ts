@@ -4,7 +4,7 @@ import { TOD_NAMES } from "../biomes";
 import type { ChecklistItem } from "../completion";
 import { completionPct, has, missingNatures, popcount } from "../completion";
 import type { CardArt } from "../bridge-client";
-import type { SpeciesDetail } from "../types";
+import type { EvoStage, SpeciesDetail } from "../types";
 import type { Assets } from "./assets";
 import { RARITY_LABELS, STAT_LABELS, artVars, esc } from "./text";
 
@@ -72,6 +72,22 @@ function progressHtml(d: SpeciesDetail): string {
   return `<div class="pg-grid">${h}</div>`;
 }
 
+/** Árvore evolutiva: cada estágio abaixo de quem evolui para ele, com o nível ou a condição e se já está na Dex. */
+export function evolutionHtml(line: EvoStage[], assets?: Assets): string {
+  const root = line[0];
+  const kids = (id: number) => line.filter((x) => x !== root && x.from === id);
+  if (!root || !kids(root.id).length) return "";
+  const node = (x: EvoStage): string => {
+    const icon = assets && x.iconKey ? assets.icon(x.iconKey, x.iconFrame ?? "") : "";
+    const how = x === root ? "" : (x.level ?? 0) > 1 ? `Nv ${x.level}` : x.how || "Item ou condição";
+    const next = kids(x.id);
+    return `<li><div class="evo${x.caught ? "" : " un"}" title="${esc([x.name, x.how ?? "", x.caught ? "Registrado na Dex" : "Falta na Dex"].filter(Boolean).join("\n"))}">${icon ? `<img class="ic" src="${icon}" alt="">` : ""}`
+      + `<span class="evo-t"><strong>${esc(x.name)}</strong>${how ? `<small>${esc(how)}</small>` : ""}</span><i class="evo-c" aria-label="${x.caught ? "Registrado na Dex" : "Falta na Dex"}">${x.caught ? "✓" : "falta"}</i></div>`
+      + (next.length ? `<ul>${next.map(node).join("")}</ul>` : "") + `</li>`;
+  };
+  return `<section><h2>Evoluções</h2><ul class="evo-tree">${node(root)}</ul></section>`;
+}
+
 function sightingHtml(c: BiomeChance): string {
   const forms = c.forms.map((f) => {
     const label = RARITY_LABELS[f.tier] ?? "?";
@@ -116,6 +132,7 @@ export function renderSheet(
 
   const whereSec = `<section><h2 title="Chances sem contar a sorte (Luck)\nEm ondas altas pode vir já evoluído">Onde encontrar</h2>${where}</section>`;
   const todoSec = `<section><h2>O que falta</h2>${progressHtml(d)}</section>`;
+  h += evolutionHtml(d.line, assets);
   h += caught ? todoSec + whereSec + routeHtml : whereSec + routeHtml + todoSec;
   return h + `</div>`;
 }

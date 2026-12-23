@@ -9,6 +9,8 @@ export type DexCompare = {
   reasons: string[];
   perfectIvs: number[];
   newSpecies: boolean;
+  /** A linha já é sua, mas este estágio não tem registro na Dex: nome do starter que você tem. */
+  missingStage?: string;
   newShiny: boolean;
   nature: { id: number; isNew: boolean; rank: NatureRank } | null;
   ability: { name: string; isNew: boolean };
@@ -24,9 +26,18 @@ function rankNature(n: number, mon: MonSnap): NatureRank {
   return { value, rank, verdict: value >= 0.05 ? "boa" : value > -0.02 ? "neutra" : "ruim" };
 }
 
+/** O que você já tem da linha: o registro do estágio somado ao do starter, que é o que vale na hora de escolher o time. */
+export function ownedLine(dex: DexEntry): DexEntry {
+  const r = dex.root;
+  if (!r) return dex;
+  return { ...dex, ivs: dex.ivs.map((v, i) => Math.max(v, r.ivs[i] ?? 0)), natureAttr: dex.natureAttr | r.natureAttr, caughtAttr: dex.caughtAttr | r.caughtAttr };
+}
+
 /** wild: inimigo em campo, onde um shiny que você já tem ainda é captura (doces extras, sorte no time). */
-export function compareWithDex(enemy: MonSnap, dex: DexEntry | null, wild = false): DexCompare {
+export function compareWithDex(enemy: MonSnap, stage: DexEntry | null, wild = false): DexCompare {
+  const dex = stage && ownedLine(stage);
   const newSpecies = !dex || dex.caughtAttr === 0n;
+  const missingStage = !newSpecies && stage!.caughtAttr === 0n ? stage!.root?.name : undefined;
   const newShiny = enemy.shiny && (!dex || (dex.caughtAttr & DEX_SHINY_BIT) === 0n);
 
   const nature = enemy.nature === null ? null : {
@@ -48,11 +59,15 @@ export function compareWithDex(enemy: MonSnap, dex: DexEntry | null, wild = fals
   let missing = 0n;
   try { missing = dex && enemy.dexAttr ? BigInt(enemy.dexAttr) & ~dex.caughtAttr : 0n; } catch { /* sem dado */ }
   const newGender = !newSpecies && (missing & DEX_GENDER_BITS) !== 0n;
-  const newForm = !newSpecies && missing >= DEX_FORM_FIRST_BIT;
+  // Forma é de cada espécie: os bits do starter não dizem nada sobre as formas da evolução.
+  let ownForms = 0n;
+  try { ownForms = stage && enemy.dexAttr ? BigInt(enemy.dexAttr) & ~stage.caughtAttr : 0n; } catch { /* sem dado */ }
+  const newForm = !newSpecies && missingStage === undefined && ownForms >= DEX_FORM_FIRST_BIT;
   const newVariant = !newSpecies && !newShiny && enemy.shiny && (missing & DEX_VARIANT_BITS) !== 0n;
   const goodNewNature = !!nature && nature.isNew && nature.rank.verdict === "boa";
   const reasons = [
     newSpecies ? "Espécie nova" : "",
+    missingStage !== undefined ? `Falta na Dex: você tem ${missingStage}, mas ${enemy.name} ainda não foi registrado` : "",
     newShiny ? "Shiny novo" : "",
     newForm ? (enemy.formName ? `Forma nova: ${enemy.formName}` : "Forma nova") : "",
     newGender ? ((missing & 8n) ? "Fêmea nova" : "Macho novo") : "",
@@ -63,5 +78,5 @@ export function compareWithDex(enemy: MonSnap, dex: DexEntry | null, wild = fals
     goodNewNature ? `Natureza ${NATURE_NAMES[nature!.id]}` : "",
   ].filter(Boolean);
 
-  return { reasons, perfectIvs, newSpecies, newShiny, nature, ability, passive };
+  return { reasons, perfectIvs, newSpecies, ...(missingStage !== undefined ? { missingStage } : {}), newShiny, nature, ability, passive };
 }

@@ -80,3 +80,6 @@ export const WEATHER = [null, ["☀️", "Sol"], ["🌧️", "Chuva"], ["🌪️
 export const TERRAIN = [null, ["🌸", "Campo nebuloso"], ["⚡", "Campo elétrico"], ["🌿", "Campo de grama"], ["🔮", "Campo psíquico"]] as const;
 /** Ordem de summonData.statStages: Atk, Def, SpA, SpD, Spe, precisão, evasão. */
 export const STAGE_LABELS = ["Atk", "Def", "SpA", "SpD", "Spe", "Prec", "Esq"];
+
+/** Chance em %, sem arredondar para 100% o que ainda pode falhar. */
+export const chanceText = (p: number): string => `${p >= 1 ? 100 : Math.min(99, Math.round(p * 100))}%`;

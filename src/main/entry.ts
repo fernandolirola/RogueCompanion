@@ -2,7 +2,7 @@ import { captureScene, isBattleScene } from "./capture";
 import { createAdapter, type Adapter } from "./adapter";
 import { PHASE, sum } from "./constants";
 import { damageFor } from "./damage";
-import { compareWithDex, type DexCompare } from "./dex-compare";
+import { compareWithDex, ownedLine, type DexCompare } from "./dex-compare";
 import { canUseHidden, hiddenState, redact, redactMon, type Settings, type Tab } from "./redact";
 import { catchKeep, recommend, risks, threats } from "./recommend";
 import { guessUsedReward, heldWarning, scoreRewards } from "./rewards";
@@ -244,6 +244,8 @@ function createLoop(deps: LoopDeps) {
     const now = Date.now();
     if (force || now - dexAt > DEX_REFRESH_MS) {
       dexRows = adapter.listDex();
+      const evos = new Map((adapter.readSpeciesLines() ?? []).map((l) => [l.id, l.evos.map((e) => e.name)]));
+      for (const r of dexRows) r.evos = evos.get(r.speciesId);
       dexAt = now;
       eggs = adapter.readEggs();
       pokerus = adapter.readPokerus();
@@ -540,7 +542,7 @@ function createLoop(deps: LoopDeps) {
             for (const f of battle.enemy) {
               const entry = adapter.readDex(f.speciesId, f.rootSpeciesId);
               dex.set(f.uid, compareWithDex(f, entry, true));
-              if (entry) dexIvs.set(f.uid, entry.ivs);
+              if (entry) dexIvs.set(f.uid, ownedLine(entry).ivs);
             }
             const fits = new Map<number, string>();
             const canCatch = battle.enemy.some((f) => f.catchable !== false || f.catchLater || f.shieldUp);

@@ -96,7 +96,9 @@ export type BattleSnap = { wave: number; modeId: number | null; weather: number 
   /** Tera Orb no time e a Tera deste bioma ainda não usada. */
   teraReady?: boolean; player: MonSnap[]; enemy: MonSnap[]; bench: MonSnap[] };
 
-export type DexEntry = { ivs: number[]; natureAttr: bigint; caughtAttr: bigint; caughtCount: number; abilityAttr: number; passiveAttr: number; candyCount: number; valueReduction?: number };
+export type DexEntry = { ivs: number[]; natureAttr: bigint; caughtAttr: bigint; caughtCount: number; abilityAttr: number; passiveAttr: number; candyCount: number; valueReduction?: number;
+  /** Evolução: registro do starter da linha. O jogo soma nele tudo o que é capturado em qualquer estágio. */
+  root?: { name: string; ivs: number[]; natureAttr: bigint; caughtAttr: bigint } };
 
 /** Opção da tela de recompensa ou da loja, lida do ModifierType do jogo (campo id, ex.: "MINT", "BERRY", "TM_GREAT"). */
 export type RewardOption = {
@@ -169,10 +171,13 @@ export type FaintEvent = { key: string; name: string; enemy: boolean; by: string
 export type BiomeInfo = { links: (number | [number, number])[]; pool: Record<number, Record<number, number[]>>; trainerChance: number };
 export type BiomeTable = Map<number, BiomeInfo>;
 
+/** Estágio da linha evolutiva: de quem evolui, nível (1 = item ou condição) e o texto do jogo de como evoluir. */
+export type EvoStage = { id: number; name: string; from?: number | null; level?: number | null; how?: string; caught?: boolean; iconKey?: string; iconFrame?: string };
+
 /** Dados de uma espécie (starter) para a ficha da Dex. */
 export type SpeciesDetail = {
   rootId: number; name: string; iconKey: string; iconFrame: string; types: number[];
-  line: { id: number; name: string }[];
+  line: EvoStage[];
   forms: string[]; malePercent: number | null; hasAbility2: boolean; hasHidden: boolean;
   variants: [boolean, boolean, boolean];
   caughtAttr: bigint; natureAttr: bigint; ivs: number[];

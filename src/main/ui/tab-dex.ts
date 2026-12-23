@@ -5,7 +5,7 @@ import type { DexEntry, EggInfo } from "../types";
 import type { Assets } from "./assets";
 import { STAT_LABELS, artVars, esc, plural } from "./text";
 
-export type DexRow = { speciesId: number; name: string; cost: number | null; iconKey?: string; iconFrame?: string; types?: number[]; hunted?: boolean; pokerus?: boolean } & DexEntry;
+export type DexRow = { speciesId: number; name: string; cost: number | null; iconKey?: string; iconFrame?: string; types?: number[]; hunted?: boolean; pokerus?: boolean; evos?: string[] } & DexEntry;
 export type DexFilter = "all" | "pokerus" | "hunt" | "uncaught" | "noShiny" | "passiveLocked" | "nearPassive" | "canBuy";
 export type DexSort = "dex" | "ivs" | "candy";
 
@@ -71,7 +71,10 @@ function abilities(attr: number): string {
   return out.length ? out.join(", ") : "nenhuma";
 }
 
-function card(r: DexRow, assets?: Assets, arts?: Map<number, CardArt | null> | null): string {
+/** Evolução que casa com a busca quando o nome do starter não casa. */
+const evoMatch = (r: DexRow, q: string): string | undefined => (!q || fold(r.name).includes(q) ? undefined : r.evos?.find((n) => fold(n).includes(q)));
+
+function card(r: DexRow, assets?: Assets, arts?: Map<number, CardArt | null> | null, evo?: string): string {
   const art = arts?.get(r.speciesId);
   const icon = assets && r.iconKey ? assets.icon(r.iconKey, r.iconFrame ?? "") : "";
   const candy = assets ? assets.item("candy") : "";
@@ -99,14 +102,15 @@ function card(r: DexRow, assets?: Assets, arts?: Map<number, CardArt | null> | n
 
   const ic = icon ? `<img class="ic" src="${icon}" alt="">` : '<span class="ic"></span>';
   const cls = `dx${got ? "" : " dx-un"}${got && shiny(r) ? " dx-shiny" : ""}${art ? " art" : ""}`;
+  const via = evo ? `<div class="dx-evo" title="${esc(`${r.name} evolui para ${evo}`)}">→ ${esc(evo)}</div>` : "";
   const open = `<li class="${cls}" data-root="${r.speciesId}" role="button" tabindex="0" title="${esc(tip)}" aria-label="Abrir ficha de ${esc(r.name)}">`;
   // Com arte: a ilustração ganha o topo do card, número e selos nos cantos, sprite sobre a borda.
   if (art) {
     return open + `<div class="dx-pic ${art.kind}" style="--art:url('${art.src}');${artVars(r.types)}"><span class="dx-no">#${no}</span>${marks ? `<span class="dx-marks">${marks}</span>` : ""}${ic}</div>`
-      + `<div class="dx-body"><div class="dx-name"><strong>${esc(r.name)}</strong></div>${foot}</div></li>`;
+      + `<div class="dx-body"><div class="dx-name"><strong>${esc(r.name)}</strong></div>${via}${foot}</div></li>`;
   }
   return open + `<div class="dx-top">${ic}<div class="dx-main"><div class="dx-name"><strong>${esc(r.name)}</strong></div>`
-    + `<div class="dx-sub"><span class="dx-no">#${no}</span>${marks}</div></div></div>${foot}</li>`;
+    + `<div class="dx-sub"><span class="dx-no">#${no}</span>${marks}</div>${via}</div></div>${foot}</li>`;
 }
 
 const PKRS_TIP = "Pokérus hoje: começar a run com ele rende mais doces e experiência";
@@ -150,14 +154,14 @@ export function renderDex(rows: DexRow[], filter: DexFilter, query: string, page
     + `<div class="dx-filters" role="group" aria-label="Filtro da Dex">${DEX_FILTERS.map((f) => ({ f, n: filterDex(rows, f.id).length }))
       .filter(({ f, n }) => n > 0 || f.id === "all" || f.id === filter)
       .map(({ f, n }) => `<button type="button" class="chipbtn sm" data-filter="${f.id}" aria-pressed="${f.id === filter}" title="${esc(f.tip)}">${f.label}<small>${n}</small></button>`).join("")}</div>`
-    + `<div class="dx-row2"><input type="search" class="dex-search" placeholder="Buscar" aria-label="Buscar por nome" value="${esc(query)}">`
+    + `<div class="dx-row2"><input type="search" class="dex-search" placeholder="Buscar" title="Nome do starter ou de uma evolução" aria-label="Buscar por nome do starter ou da evolução" value="${esc(query)}">`
     + `<div class="seg dx-sort" role="group" aria-label="Ordenar">${SORTS.map((s) => `<button type="button" data-sort="${s.id}" aria-pressed="${s.id === sort}" title="${esc(s.tip)}">${s.label}</button>`).join("")}</div></div></div>`
     + pokerusStrip(rows, assets) + candyStrip(candy, assets) + eggSection(eggs, rows, eggsOpen);
   if (!rows.length) {
     return head + `<div class="empty">Não encontrei a lista de Pokémon do jogo. Abra a tela de seleção de Pokémon uma vez e volte aqui.</div>`;
   }
   const q = fold(query.trim());
-  const list = sortDex(filterDex(rows, filter).filter((r) => !q || fold(r.name).includes(q)), sort);
+  const list = sortDex(filterDex(rows, filter).filter((r) => !q || fold(r.name).includes(q) || evoMatch(r, q) !== undefined), sort);
   if (!list.length) return head + `<div class="empty">Nenhum Pokémon com esse filtro.</div>`;
   const pages = Math.ceil(list.length / PAGE);
   const p = Math.min(Math.max(0, page), pages - 1);
@@ -167,5 +171,5 @@ export function renderDex(rows: DexRow[], filter: DexFilter, query: string, page
       + `<span>${p * PAGE + 1}-${p * PAGE + slice.length} / ${list.length}</span>`
       + `<button type="button" class="chipbtn sm" data-page="${p + 1}" aria-label="Próxima página" ${p >= pages - 1 ? "disabled" : ""}>›</button></div>`
     : "";
-  return head + pager + `<ul class="dx-list">${slice.map((r) => card(r, assets, arts)).join("")}</ul>` + (pages > 1 ? pager : "");
+  return head + pager + `<ul class="dx-list">${slice.map((r) => card(r, assets, arts, evoMatch(r, q))).join("")}</ul>` + (pages > 1 ? pager : "");
 }

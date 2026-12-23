@@ -33,19 +33,52 @@ const iconOf = (sp: Any) => ({ iconKey: safe(() => String(sp.getIconAtlasKey(0, 
  * Espécies que getEvolutionLevels visita a partir de sp, inclusive ela. O método é trocado só durante a chamada, para anotar;
  * o original volta no finally. null se o jogo não tem mais o método.
  */
-function evolutionLine(sp: Any): Any[] | null {
+function evolutionLine(sp: Any, tree?: Map<number, { from: number; level: number | null }>): Any[] | null {
   let owner: Any = Object.getPrototypeOf(sp);
   while (owner && !Object.prototype.hasOwnProperty.call(owner, "getEvolutionLevels")) owner = Object.getPrototypeOf(owner);
   if (!owner) return null;
   const orig = owner.getEvolutionLevels;
-  const seen: Any[] = [];
+  const seen: Any[] = [], path: Any[] = [];
   try {
-    owner.getEvolutionLevels = function (this: Any, ...args: unknown[]) { seen.push(this); return orig.apply(this, args); };
+    owner.getEvolutionLevels = function (this: Any, ...args: unknown[]) {
+      const from = path[path.length - 1], id = Number(this.speciesId);
+      seen.push(this);
+      if (tree && from && !tree.has(id)) tree.set(id, { from: Number(from.speciesId), level: null });
+      path.push(this);
+      try {
+        const list = orig.apply(this, args);
+        // A lista traz [espécie, nível] dos descendentes; só os filhos diretos são deste estágio.
+        if (tree) for (const [to, lv] of list as [number, number][]) { const e = tree.get(Number(to)); if (e && e.from === id && e.level === null) e.level = Number(lv) || null; }
+        return list;
+      } finally { path.pop(); }
+    };
     safe(() => sp.getEvolutionLevels(), []);
   } finally {
     owner.getEvolutionLevels = orig;
   }
   return seen;
+}
+
+/**
+ * Tabela de evoluções do jogo: getEvolutionLevels percorre Object.keys(pokemonEvolutions). Durante essa chamada,
+ * Object.keys guarda o objeto cujos valores são listas com speciesId e level; o original volta no finally.
+ */
+function evolutionTable(sp: Any): Record<string, Any[]> | null {
+  let table: Record<string, Any[]> | null = null;
+  const origKeys = Object.keys;
+  try {
+    Object.keys = function (o: object) {
+      if (!table && o && typeof o === "object") {
+        const v = Object.values(o)[0] as Any;
+        if (Array.isArray(v) && v[0] && "speciesId" in v[0] && "level" in v[0]) table = o as Record<string, Any[]>;
+      }
+      return origKeys(o);
+    } as typeof Object.keys;
+    safe(() => sp.getEvolutionLevels(), []);
+  } finally {
+    Object.keys = origKeys;
+  }
+  return table;
 }
 
 function moveSnap(m: Any, owner?: Any): MoveSnap {
@@ -92,7 +125,7 @@ function moveTraits(mv: Any, owner?: Any): Partial<MoveSnap> {
   else if (has("RecoilAttr") || has("HalfSacrificialAttr")) t.drawback = "recoil";
   extraTraits(t, mv, has);
   const target = safe(() => Number(mv.moveTarget), -1);
-  if (target === 4) t.spread = "all";
+  if (target === 4 || target === 2) t.spread = "all";
   else if (target === 6 || target === 8) t.spread = "both";
   if (safe(() => mv.category, 2) !== 2) {
     // Efeito extra do golpe de dano (Scald queima, Iron Head faz recuar): chance em %.
@@ -418,7 +451,12 @@ export function createAdapter(scene: unknown) {
       const d = safe(() => S.gameData.dexData[speciesId], null as Any);
       if (!d) return null;
       const st = safe(() => S.gameData.starterData[rootSpeciesId], {} as Any);
+      const r = rootSpeciesId !== speciesId ? safe(() => S.gameData.dexData[rootSpeciesId], null as Any) : null;
       return {
+        ...(r ? { root: {
+          name: safe(() => String(allSpecies().find((x: Any) => Number(x.speciesId) === rootSpeciesId).name), `#${rootSpeciesId}`),
+          ivs: safe(() => [...r.ivs], [0, 0, 0, 0, 0, 0]), natureAttr: toBig(safe(() => r.natureAttr, 0)), caughtAttr: toBig(safe(() => r.caughtAttr, 0)),
+        } } : {}),
         ivs: safe(() => [...d.ivs], [0, 0, 0, 0, 0, 0]),
         natureAttr: toBig(safe(() => d.natureAttr, 0)),
         caughtAttr: toBig(safe(() => d.caughtAttr, 0)),
@@ -550,9 +588,17 @@ export function createAdapter(scene: unknown) {
       const sp = starters.find((x: Any) => safe(() => x.speciesId, -1) === rootId);
       const dex = this.readDex(rootId, rootId);
       if (!sp || !dex) return null;
-      const seen = evolutionLine(sp) ?? [];
+      const tree = new Map<number, { from: number; level: number | null }>();
+      const seen = evolutionLine(sp, tree) ?? [];
+      const table = evolutionTable(sp);
       const line = [sp, ...seen.filter((x) => x !== sp)]
-        .map((x: Any) => ({ id: safe(() => Number(x.speciesId), -1), name: safe(() => String(x.name), "?") }))
+        .map((x: Any) => {
+          const id = safe(() => Number(x.speciesId), -1), t = tree.get(id);
+          // description é o texto do próprio jogo ("Nível 16", "Usando Pedra do Fogo"), já no idioma dele.
+          const how = t && table ? safe(() => String((table[t.from] as Any[]).find((e) => Number(e.speciesId) === id).description || ""), "") : "";
+          return { id, name: safe(() => String(x.name), "?"), from: t?.from ?? null, level: t?.level ?? null, ...(how ? { how } : {}),
+            caught: safe(() => toBig(S.gameData.dexData[id].caughtAttr) !== 0n, false), ...iconOf(x) };
+        })
         .filter((x, i, a) => x.id >= 0 && a.findIndex((y) => y.id === x.id) === i);
       const st = safe(() => S.gameData.starterData[rootId], {} as Any);
       const hasVariant = (v: number) => safe(() => String(sp.getIconAtlasKey(0, true, v)).endsWith("v"), false);
@@ -792,30 +838,14 @@ export function createAdapter(scene: unknown) {
       return safe(() => Number(ph.getRerollCost(!!S.lockModifierTiers)), null);
     },
 
-    /**
-     * Evoluções por nível: getEvolutionLevels percorre Object.keys(pokemonEvolutions). Durante essa chamada,
-     * Object.keys guarda o objeto cujos valores são listas com speciesId e level; o original volta no finally. Copia só números.
-     */
+    /** Evoluções por nível, da tabela do jogo. Copia só números. */
     readEvolutions(): Map<number, EvoInfo[]> | null {
       const sp = safe(() => (S.getPlayerParty() as Any[])[0]?.species, null as Any);
       if (!sp) return null;
-      let table: Record<string, Any[]> | null = null;
-      const origKeys = Object.keys;
-      try {
-        Object.keys = function (o: object) {
-          if (!table && o && typeof o === "object") {
-            const v = Object.values(o)[0] as Any;
-            if (Array.isArray(v) && v[0] && "speciesId" in v[0] && "level" in v[0]) table = o as Record<string, Any[]>;
-          }
-          return origKeys(o);
-        } as typeof Object.keys;
-        safe(() => sp.getEvolutionLevels(), []);
-      } finally {
-        Object.keys = origKeys;
-      }
+      const table = evolutionTable(sp);
       if (!table) return null;
       const out = new Map<number, EvoInfo[]>();
-      for (const [from, list] of Object.entries(table as Record<string, Any[]>)) {
+      for (const [from, list] of Object.entries(table)) {
         const evos = safe(() => list.filter((e: Any) => !e.item && Number(e.level) > 1)
           .map((e: Any) => ({ to: Number(e.speciesId), level: Number(e.level), conditional: !!e.condition })), [] as EvoInfo[]);
         if (evos.length) out.set(Number(from), evos);
