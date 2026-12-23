@@ -4,7 +4,7 @@ import { foeOptions, type MovePick } from "./recommend";
 import type { Accuracy, BattleSnap, MonSnap, MoveSnap, TurnLog } from "./types";
 
 /** Muda quando a conta de dano muda, para erros já corrigidos não se misturarem aos novos. */
-export const ENGINE = 2;
+export const ENGINE = 3;
 const LOW = 0.85, MID = 0.925;
 /** Folga: com a conta do jogo só o arredondamento; na estimativa, IVs, natureza e treino que não aparecem. */
 const SLACK = { game: 0.04, guess: 0.15 };
@@ -28,7 +28,7 @@ type Duel = { wave: number; me: number; foe: number; win: number };
 const all = (b: BattleSnap) => [...b.player, ...b.enemy, ...b.bench];
 const maxHp = (m: MonSnap) => (Number.isFinite(m.maxHp) && m.maxHp > 0 ? m.maxHp : averagedStats(m.baseStats, m.level)[0] ?? 1);
 /** Tudo que muda o dano no meio do turno: boosts, status, Tera, itens. */
-const shape = (m: MonSnap) => JSON.stringify([m.statStages, m.statusEffect, m.types, m.terastallized, m.abilityName, m.items, m.hpFraction, m.level, m.stats]);
+const shape = (m: MonSnap) => JSON.stringify([m.statStages, m.statusEffect, m.types, m.terastallized, m.abilityName, m.items, m.hpFraction, m.level, m.stats, m.powerBoost]);
 const field = (b: BattleSnap) => JSON.stringify([b.weather, b.terrain, b.sideTags, b.player.length, b.enemy.length]);
 /** Crítico ignora queda no ataque de quem bate, aumento na defesa do alvo e as telas. */
 const critView = (m: MonSnap, attacks: boolean): MonSnap => ({ ...m, statStages: m.statStages.map((s, i) => (i > 3 ? s : attacks === (i % 2 === 0) ? (attacks ? Math.max(0, s) : Math.min(0, s)) : s)) });

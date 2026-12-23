@@ -148,6 +148,9 @@ function moveTraits(mv: Any, owner?: Any): Partial<MoveSnap> {
   return t;
 }
 
+/** Gyro Ball e Electro Ball: o poder entregaria a velocidade escondida do inimigo. */
+const SPEED_POWER = [360, 486];
+
 /** Golpes que a IA do jogo pontua mesmo quando a condição falha (Sucker Punch, Upper Hand, Thunderclap). */
 const AI_ALWAYS = [389, 918, 909];
 
@@ -225,6 +228,16 @@ function uidOf(p: Any): number {
   return known(p) ?? raw;
 }
 
+function boostTags(p: Any): Pick<MonSnap, "powerBoost" | "statBoost"> {
+  const all = safe(() => Number(p.getTag("SUPREME_OVERLORD").getBoost()) || 1, 1);
+  const t = safe(() => (p.summonData.tags as Any[]).find((x) => typeof x.boostedType === "number" && Number(x.boostValue) > 0), null as Any);
+  const s = safe(() => (p.summonData.tags as Any[]).find((x) => /PROTOSYNTHESIS|QUARK_DRIVE/.test(String(x.tagType)) && Number(x.multiplier) > 0), null as Any);
+  return {
+    ...(all !== 1 || t ? { powerBoost: { all, ...(t ? { type: t.boostedType, mult: Number(t.boostValue) } : {}) } } : {}),
+    ...(s ? { statBoost: { stat: Number(s.stat), mult: Number(s.multiplier) } } : {}),
+  };
+}
+
 function monSnap(p: Any): MonSnap {
   const hp = safe(() => p.hp, 0);
   const maxHp = safe(() => p.getMaxHp(), 1);
@@ -248,6 +261,9 @@ function monSnap(p: Any): MonSnap {
     stats: safe(() => [...p.stats], null),
     baseStats: safe(() => [...p.species.baseStats], []),
     statStages: safe(() => [...p.summonData.statStages], []),
+    ...boostTags(p),
+    ownTypes: safe(() => { const t = p.getTypes({ includeTeraType: false }); return Array.isArray(t) && t.length ? [...t] : undefined; }, undefined),
+    gender: safe(() => Number(p.gender), undefined),
     moves: safe(() => p.moveset.filter(Boolean).map((m: Any) => moveSnap(m, p)), []),
     revealedMoveIds: safe(() => [...new Set<number>(p.getLastXMoves(0).map((t: Any) => t.move))], []),
     catchRate: safe(() => Number(p.species.catchRate) || 0, 0),
@@ -342,6 +358,22 @@ export function createAdapter(scene: unknown) {
   const keepSeed = <T>(fn: () => T): T => {
     const b = safe(() => S.currentBattle, null as Any), seed = safe(() => b.battleSeedState, undefined);
     try { return fn(); } finally { safe(() => { if (b && "battleSeedState" in b) b.battleSeedState = seed; }, undefined); }
+  };
+
+  /** Poder dos golpes variáveis pela função do jogo. Poder sorteado (Magnitude) fica de fora: mudaria a cada leitura. */
+  const livePower = (p: Any, mv: Any, foes: Any[]): Record<number, number> | null => {
+    const list = mv ? attrs(mv, "VariablePowerAttr") : [];
+    if (!list.length) return null;
+    const seed = () => safe(() => String(S.currentBattle.battleSeedState), "");
+    return keepSeed(() => {
+      const at = seed(), out: Record<number, number> = {};
+      for (const t of foes) {
+        const power = { value: Number(mv.power) };
+        if (!safe(() => { for (const a of list) a.apply(p, t, mv, [power]); return true; }, false)) return null;
+        if (power.value > 0) out[uidOf(t)] = power.value;
+      }
+      return at === seed() && Object.keys(out).length ? out : null;
+    });
   };
 
   const fieldMons = (): Any[] => [
@@ -442,7 +474,14 @@ export function createAdapter(scene: unknown) {
           return { id: safe(() => String(m.type.id), ""), count: safe(() => Number(m.stackCount) || 1, 1), ...(typeof mt === "number" ? { moveType: mt } : {}), ...(typeof berry === "number" ? { berry } : {}) };
         });
       };
-      const snap = (p: Any): MonSnap => ({ ...monSnap(p), items: itemsOf(p) });
+      const snap = (p: Any): MonSnap => {
+        const s = monSnap(p), raw = safe(() => (p.moveset as Any[]).filter(Boolean), [] as Any[]);
+        const foes = enemyRaw.includes(p) ? playerRaw : enemyRaw;
+        return { ...s, items: itemsOf(p), moves: s.moves.map((mv, i) => {
+          const live = mv.category === 2 || SPEED_POWER.includes(mv.id) ? null : livePower(p, safe(() => raw[i].getMove(), null as Any), foes);
+          return live ? { ...mv, live } : mv;
+        }) };
+      };
       const tags = safe(() => S.arena.tags as Any[], [] as Any[]);
       const sideTags = (side: 1 | 2) => tags.filter((t: Any) => Number(t.side) === 0 || Number(t.side) === side).map((t: Any) => String(t.tagType));
       return {
@@ -479,7 +518,8 @@ export function createAdapter(scene: unknown) {
             const ai: Record<number, number> = {}, aim: Record<number, number> = {}, aiTypes: Record<number, string> = {}, fails: number[] = [];
             for (const t of playerRaw) {
               const uid = uidOf(t);
-              const ok = AI_ALWAYS.includes(mv.id) || safe(() => !!m.applyConditions(p, t, -1, true), true);
+              const ok = (AI_ALWAYS.includes(mv.id) || safe(() => !!m.applyConditions(p, t, -1, true), true))
+                && !safe(() => !!S.arena.isMoveWeatherCancelled(p, m) || !!S.arena.isMoveTerrainCancelled(p, [t.getBattlerIndex()], m), false);
               const theirs = safe(() => -Number(m.getTargetBenefitScore(p, t, m)), NaN);
               let v = safe(() => Number(m.getUserBenefitScore(p, t, m)), NaN) + theirs;
               if (!ok) fails.push(uid);

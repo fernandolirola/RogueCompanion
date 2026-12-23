@@ -1,7 +1,7 @@
 import { lazy, num, tx } from "./i18n";
 import { blocksFirstKo } from "./ability-warn";
 import { BALL_MULTIPLIERS, catchChance } from "./catch";
-import { abilitiesOf, averagedStats, effectiveStat } from "./damage";
+import { abilitiesOf, averagedStats, CRIT, critChance, effectiveStat } from "./damage";
 import { SELF_FAINT } from "./move-facts";
 import type { BattleSnap, MonSnap, MoveSnap } from "./types";
 import { typeEff } from "./type-chart";
@@ -96,7 +96,7 @@ export type Risk = { uid: number; byType: { type: number; mult: number } | null;
 export type Threat = { foeUid: number; moveName: string; type: number; estimated: boolean; targetUid: number; pct: number; chance?: number; tank: { uid: number; name: string; pct: number } | null };
 
 const MIN_ROLL = 0.85;
-const CRIT = 1 / 24;
+const MID_ROLL = 0.925;
 const ROLLS = Array.from({ length: 16 }, (_, i) => (85 + i) / 100);
 /** Usos simulados exatamente; acima disso a média basta. */
 const MAX_USES = 6;
@@ -160,12 +160,6 @@ function hitChance(me: MonSnap, target: MonSnap, m: MoveSnap): number {
 
 type KoOpts = { sturdy?: boolean; crit?: boolean | number; focus?: number };
 
-/** Chance de crítico (getCriticalHitResult): 1 em 24, 8, 2 ou sempre, pelo estágio do golpe, Scope Lens, Leek e Super Luck. */
-function critChance(m: MonSnap, mv: MoveSnap): number {
-  const items = (itemCount(m, "SCOPE_LENS") > 0 ? 1 : 0) + (itemCount(m, "LEEK") > 0 ? 2 : 0);
-  const stage = (mv.critStage ?? 0) + items + (m.abilityName === "Super Luck" ? 1 : 0);
-  return 1 / [24, 8, 2, 1][Math.min(3, stage)];
-}
 const koMemo = new Map<string, number[]>();
 
 /**
@@ -412,7 +406,7 @@ function incomingWith(inc: Incoming, me: MonSnap, extra: number, s: Scen): numbe
 }
 
 /** Chance de você derrubar antes de cair: soma, por turno, de terminar agora vezes ele ainda não ter terminado. */
-function raceWin(mine: number[], theirs: number[], meFirst: boolean): number {
+function raceWin(mine: number[], theirs: number[], meFirst: boolean, pace = 0.5): number {
   let p = 0, prev = 0;
   for (let t = 0; t < HORIZON; t++) {
     const now = mine[t] - prev;
@@ -420,8 +414,8 @@ function raceWin(mine: number[], theirs: number[], meFirst: boolean): number {
     const theyDone = meFirst ? (t > 0 ? theirs[t - 1] : 0) : theirs[t];
     p += now * (1 - theyDone);
   }
-  // Luta que não termina no horizonte: meio a meio para quem ainda está de pé.
-  p += (1 - mine[HORIZON - 1]) * (1 - theirs[HORIZON - 1]) * 0.5;
+  // Luta que não termina no horizonte (chefe com escudo): vale o ritmo de cada lado.
+  p += (1 - mine[HORIZON - 1]) * (1 - theirs[HORIZON - 1]) * pace;
   return Math.max(0, Math.min(1, p));
 }
 
@@ -483,12 +477,12 @@ function allyHit(me: MonSnap, move: MoveSnap, b: BattleSnap, dmg: DmgFn): AllyHi
 const allyCost = (a: AllyHit | null) => (a ? 0.5 * a.frac + 2 * a.ko : 0);
 
 /** Um acerto num chefe com escudo (calculateBossSegmentDamage): para no escudo; a sobra atravessa mais escudos só se passar de 1, 2, 4... segmentos. */
-function shieldHit(dmg: number, hp: number, seg: number, idx: number): [number, number] {
+function shieldHit(dmg: number, hp: number, seg: number, idx: number, min = 0): [number, number] {
   if (idx <= 0) return [Math.max(0, hp - dmg), 0];
   const left = dmg - (hp - Math.round(seg * idx));
   if (left < 0) return [hp - dmg, idx];
   if (left === 0) return [hp - dmg, idx - 1];
-  const by = Math.min(Math.max(Math.floor(Math.log2(left / seg)), 0), idx);
+  const by = Math.min(Math.max(Math.floor(Math.log2(left / seg)), 0), Math.max(0, idx - min));
   const hit = Math.max(1, Math.floor(hp - seg * idx + seg * by));
   return [Math.max(0, hp - hit), idx - 1 - by];
 }
@@ -497,6 +491,8 @@ function shieldHit(dmg: number, hp: number, seg: number, idx: number): [number, 
 function koShield(t: MonSnap, perHit: number, hits: number, cp = CRIT): number[] {
   const seg = maxHpOf(t) / t.boss!.segments;
   const n = Math.max(1, Math.round(hits));
+  // A primeira forma do Eternatus nunca perde o último escudo por sobra de dano.
+  const min = t.speciesId === 890 && t.boss!.segments < 5 ? 1 : 0;
   const outs: [number, number][] = [];
   for (const r of ROLLS) { outs.push([Math.floor(perHit * r), (1 - cp) / ROLLS.length]); outs.push([Math.floor(perHit * r * 1.5), cp / ROLLS.length]); }
   let dist = new Map<string, number>([[`${Math.round(currentHpOf(t))}|${t.boss!.index}`, 1]]);
@@ -508,7 +504,7 @@ function koShield(t: MonSnap, perHit: number, hits: number, cp = CRIT): number[]
       if (hp0 <= 0) { next.set(key, (next.get(key) ?? 0) + p); continue; }
       for (const [v, w] of outs) {
         let hp = hp0, idx = i0;
-        for (let h = 0; h < n && hp > 0; h++) [hp, idx] = shieldHit(v, hp, seg, idx);
+        for (let h = 0; h < n && hp > 0; h++) [hp, idx] = shieldHit(v, hp, seg, idx, min);
         const nk = `${hp}|${idx}`;
         next.set(nk, (next.get(nk) ?? 0) + p * w);
       }
@@ -596,7 +592,10 @@ function evaluate(me: MonSnap, target: MonSnap, move: MoveSnap, b: BattleSnap, d
     const my = s.sleep > 0 ? downByTurn(koFull, bk.d, fullGoal, acc, move.drawback, lost + SLEEP_LOST * s.sleep) : mine;
     const now = incomingWith(inc, me, recoil - heal, s);
     const their = stun && f ? now.map((p, i) => stun * (i ? now[i - 1] : 0) + (1 - stun) * p) : now;
-    const race = (x: boolean) => (s.d > 0 ? raceWin(my, their, x) : my[HORIZON - 1] > 0 ? 1 : 0.5);
+    const taken = (s.d + recoil - heal) * MID_ROLL * s.acc;
+    const stand = taken > 0 ? (inc.hp / taken + inc.lost) ** 4 : Infinity, need = (turns + SLEEP_LOST * s.sleep) ** 4;
+    const pace = !Number.isFinite(need) ? 0 : Number.isFinite(stand) ? stand / (stand + need) : 0.95;
+    const race = (x: boolean) => (s.d > 0 ? raceWin(my, their, x, pace) : my[HORIZON - 1] > 0 ? 1 : 0.5);
     const flip = f ? inc.quick : quickClaw(me);
     return (1 - flip) * race(f) + flip * race(!f);
   };
@@ -993,6 +992,8 @@ const CATCH_RANK = (s: CatchStep) => (s.step === "ball" ? 4 : s.step === "weaken
 
 export const CATCH_TURNS = 4;
 const CATCH_H = CATCH_TURNS;
+/** Preparos por plano. Os dois primeiros são livres; depois só repetir o golpe que enfraquece ou aplicar o status. */
+const CATCH_PREP = 7;
 type CState = { hp: number; status: number };
 type CAction = { kind: "weaken" | "status"; move: MoveSnap; label: string; ko: number; hit: number; next: CState; leave: [number, number] | null; ally?: AllyHit | null };
 
@@ -1067,7 +1068,7 @@ export function throwSeries(n: number, chance: (ball: number, statusOn: boolean)
 type CPlan = { score: number; p: number; first: CAction | null; seq: string; ball: { i: number; p: number } | null; turns: number; balls: number; throws: number; risk: number };
 
 /**
- * Melhor sequência para um Pokémon que fica em campo: até 2 preparos e depois bolas até o horizonte.
+ * Melhor sequência para um Pokémon que fica em campo: até CATCH_PREP preparos e depois as bolas.
  * Nota = chance de capturar − custo das bolas − dano levado por turno − risco de cair.
  */
 function planCatchFor(me: MonSnap, foe: MonSnap, b: BattleSnap, dmg: DmgFn, eff: EffFn, ctx: CatchCtx, inc: Incoming, startTurns = 0, entryKo = 0): CPlan | null {
@@ -1090,7 +1091,8 @@ function planCatchFor(me: MonSnap, foe: MonSnap, b: BattleSnap, dmg: DmgFn, eff:
     if (!ball) return;
     // Bola sai mesmo dormindo; golpes de preparo esperam o Pokémon acordar.
     const k = startTurns + pre.length + (pre.length ? turnsLost(me) : 0);
-    const n = Math.min(Math.max(1, CATCH_H - (ctx.thrown?.[foe.uid] ?? 0)) - k, ctx.balls[ball.i]);
+    // Preparo não gasta bola: o custo dele é o turno, o dano levado e o risco de cair.
+    const n = Math.min(Math.max(1, CATCH_H - (ctx.thrown?.[foe.uid] ?? 0)), ctx.balls[ball.i]);
     if (n <= 0) return;
     let ok = 1 - entryKo;
     for (const a of pre) ok *= (1 - a.ko);
@@ -1125,20 +1127,27 @@ function planCatchFor(me: MonSnap, foe: MonSnap, b: BattleSnap, dmg: DmgFn, eff:
     // Bola rara custa mais em relação ao valor do alvo.
     // A chance de cada bola também conta, não só a do plano inteiro: com 4 bolas quase tudo passa de 95%,
     // e sem esse termo o planejador nunca enfraquece. Bola gasta pesa mais por isso.
-    const score = p + 0.5 * pEff - balls * ballCost(ball.i, ctx) / ballValue(foe, ctx) * 0.6 - turns * (0.02 + 0.3 * incPct / 100) - (backup ? 0.5 : 1.2) * risk - pre.reduce((a, x) => a + 0.4 * (x.ally?.frac ?? 0), 0);
+    // Alvo difícil passa das 4 bolas do plano: a nota conta as que você tem, senão preparar nunca compensa.
+    const long = 1 - (1 - Math.min(1, p)) ** (Math.max(n, Math.min(12, totalBalls)) / n);
+    const score = p + 0.7 * long + 0.5 * pEff - balls * ballCost(ball.i, ctx) / ballValue(foe, ctx) * 0.6 - turns * (0.02 + 0.3 * incPct / 100) - (backup ? 0.5 : 1.2) * risk - pre.reduce((a, x) => a + 0.4 * (x.ally?.frac ?? 0), 0);
     if (!best || score > best.score) {
       const seq = [...pre.map((a) => (a.kind === "weaken" ? "↓" : "Zz")), "●"].join(" → ");
       best = { score, p, first: pre[0] ?? null, seq, ball: chanceAt(end), turns, balls, throws: n, risk };
     }
   };
-  consider([], s0);
-  for (const a of catchActions(me, foe, s0, b, dmg, eff)) {
-    consider([a], a.next);
-    for (const a2 of catchActions(me, foe, a.next, b, dmg, eff)) {
-      if ((a2.kind === a.kind && a.kind === "status") || a2.move.cond === "first") continue;
-      consider([a, a2], a2.next);
+  const hits = new Map<number, number>();
+  const cached: DmgFn = (x, t, m) => { if (x.uid !== me.uid || t.uid !== foe.uid) return dmg(x, t, m); let d = hits.get(m.id); if (d === undefined) hits.set(m.id, d = dmg(x, t, m)); return d; };
+  const grow = (pre: CAction[], st: CState) => {
+    consider(pre, st);
+    if (pre.length >= CATCH_PREP) return;
+    for (const a of catchActions(me, foe, st, b, cached, eff)) {
+      if (pre.length && (a.move.cond === "first" || (a.kind === "status" && pre.some((x) => x.kind === "status")))) continue;
+      if (pre.length > 1 && a.kind === "weaken" && a.move.id !== pre[pre.length - 1].move.id) continue;
+      if (a.kind === "weaken" && st.hp - a.next.hp < max * 0.02) continue;
+      grow([...pre, a], a.next);
     }
-  }
+  };
+  grow([], s0);
   return best;
 }
 

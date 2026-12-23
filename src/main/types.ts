@@ -41,6 +41,8 @@ export type MoveSnap = {
   pivot?: boolean;
   /** De onde vem um golpe que dá para reaprender. */
   source?: "level" | "egg" | "tm";
+  /** Poder agora contra cada adversário em campo (uid), lido do jogo, para golpes de poder variável. */
+  live?: Record<number, number>;
   /** Golpe do inimigo: nota da IA do jogo contra cada um dos seus ativos (uid), já com efetividade e STAB. */
   ai?: Record<number, number>;
   /** Peso de cada ativo na escolha do alvo, e os tipos dele quando a nota foi lida (a Tera muda a conta). */
@@ -58,6 +60,12 @@ export type MonSnap = {
   /** Efeitos que tiram HP dele por turno agora: seed, salt, trap, curse. */
   dots?: string[];
   nature: number | null; ivs: number[] | null; stats: number[] | null; baseStats: number[]; statStages: number[];
+  /** Bônus de poder ativo: Supreme Overlord (todos os golpes) e Flash Fire ou Charge (só o tipo). */
+  /** Tipos sem a Tera: o STAB deles continua valendo. */
+  ownTypes?: number[]; gender?: number;
+  /** Protosynthesis ou Quark Drive ativos: atributo (enum Stat) e multiplicador. */
+  statBoost?: { stat: number; mult: number };
+  powerBoost?: { all: number; type?: number; mult?: number };
   moves: MoveSnap[]; revealedMoveIds: number[];
   /** Evoluções que exigem um golpe (move) ou um golpe de um tipo (type). Basta cumprir uma; vazio quando dá para evoluir sem isso. */
   evoNeeds?: { move?: number; type?: number; into: string; level: number }[];

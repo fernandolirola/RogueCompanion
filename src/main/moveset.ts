@@ -1,6 +1,6 @@
 // Nota de um conjunto de 4 golpes: lutas simuladas contra um inimigo de cada tipo, com valores esperados em vez de sorteio.
 import { lazy, tx } from "./i18n";
-import { abilitiesOf, averagedStats, estimateDamage } from "./damage";
+import { abilitiesOf, averagedStats, CRIT, critChance, estimateDamage } from "./damage";
 import { EVO_GAIN, EVO_NEAR, canEvolveWith, evoOf, evoWhen } from "./evo-moves";
 import { DELAYED, FACADE, HEX_LIKE, NEVER_KO, REST, SELF_FAINT } from "./move-facts";
 import { moveTier } from "./movesets";
@@ -11,6 +11,7 @@ import { STAT_LABELS, TYPE_LABELS } from "./ui/text";
 export type RunCtx = { wave?: number; modeId?: number | null };
 
 const GRASS = 11, FIRE = 9, ELECTRIC = 12, POISON = 3, STEEL = 8, WATER = 10, GHOST = 7, GROUND = 4, DRAGON = 15;
+const SPLASH = 150;
 const PSN = 1, TOX = 2, PAR = 3, SLP = 4, FRZ = 5, BRN = 6;
 const ENDLESS_MODES = [1, 2];
 const MAX_TURNS = 12;
@@ -85,6 +86,7 @@ function prepMove(s: SetSim, mv: MoveSnap): Prep {
   const noGuard = abilitiesOf(s.mon).includes("No Guard");
   const hustle = mv.category === 0 && abilitiesOf(s.mon).includes("Hustle") ? 0.8 : 1;
   const acc = mv.accuracy < 0 || noGuard ? 1 : Math.min(1, (mv.accuracy / 100) * hustle + wide);
+  const crit = attack ? (1 + critChance(s.mon, mv) / 2) / (1 + CRIT / 2) : 1;
   const dmg = s.foes.map((f) => {
     if (!attack) return 0;
     const e = typeEff(mv.type, f.types);
@@ -94,7 +96,7 @@ function prepMove(s: SetSim, mv: MoveSnap): Prep {
     if (mv.scale === "halfHp" || mv.scale === "matchHp") return 0;
     const own = foeStub(f, s.mon.level);
     const facade = mv.id === FACADE && ["TOXIC_ORB", "FLAME_ORB"].some((o) => itemCount(s.mon, o)) ? 2 : 1;
-    return (estimateDamage(s.mon, own, mv, e) * (mv.hits ?? 1) * facade) / f.hp;
+    return (estimateDamage(s.mon, own, mv, e) * (mv.hits ?? 1) * facade * crit) / f.hp;
   });
   const benefit = !!mv.drain || !!mv.dot || !!mv.effect || !!mv.selfStages?.some((x) => x.stages > 0) || !!mv.foeStages?.length;
   const p: Prep = {
@@ -309,11 +311,22 @@ function fights(s: SetSim, set: Prep[]): number[] {
 
 /** Golpe de status sem efeito que a simulação conheça (Protect, Stealth Rock, golpe fora da lista): vale um pouco, pela nota da espécie. */
 const unknownStatus = (p: Prep) => !p.attack && !p.opener && !p.mv.heal && !p.mv.sap && p.mv.id !== REST;
-const priorOf = (s: SetSim, p: Prep) => (SELF_FAINT.includes(p.mv.id) ? 0 : 0.004 + 0.012 * moveTier(s.mon.speciesId, p.mv.id).value);
+const priorOf = (s: SetSim, p: Prep) => (SELF_FAINT.includes(p.mv.id) || p.mv.id === SPLASH ? 0 : 0.004 + 0.012 * moveTier(s.mon.speciesId, p.mv.id).value);
+
+/** PP que o golpe precisa ter: só a parte das lutas em que ele é o que mais tira HP do conjunto, com um mínimo de 4 usos. */
+function withPp(s: SetSim, set: Prep[]): Prep[] {
+  const rate = (p: Prep, i: number) => (p.dmg[i] * p.acc) / (p.turns + p.skip);
+  return set.map((p) => {
+    if (!p.attack || p.avail >= 1) return p;
+    let led = 0, all = 0;
+    s.foes.forEach((f, i) => { all += f.weight; if (set.every((o) => o === p || rate(o, i) < rate(p, i))) led += f.weight; });
+    return { ...p, avail: Math.min(1, (p.mv.pp ?? 15) / Math.max(4, (PP_NEED * led) / all)) };
+  });
+}
 
 /** Nota do conjunto, de 0 a 100. */
 export function setScore(s: SetSim, moves: MoveSnap[]): number {
-  const set = moves.map((m) => prepMove(s, m));
+  const set = withPp(s, moves.map((m) => prepMove(s, m)));
   if (!set.length) return 0;
   const v = fights(s, set);
   let sum = 0, w = 0;
@@ -383,6 +396,8 @@ export function whyMove(s: SetSim, mv: MoveSnap, set: MoveSnap[]): string {
   if (mv.dot === "seed") bits.push(tx("tira HP por turno e cura você"));
   if (upText) bits.push(tx`${upText} ao bater`);
   if (mv.priority > 0) bits.push(tx("age primeiro"));
+  if (mv.effect?.flinch && mv.priority <= 0) bits.push(tx`${mv.effect.chance}% de fazer o alvo perder o turno`);
+  if ((mv.critStage ?? 0) > 0) bits.push(tx("acerta crítico com mais frequência"));
   const best = leads(s, mv, set);
   if (best.length) bits.push(tx`o mais forte contra ${list(best.slice(0, 3).map((x) => TYPE_LABELS[x] ?? "?"))}`);
   if (!bits.length) bits.push(s.mon.types.includes(mv.type) ? tx("dano STAB constante") : tx`cobre com ${TYPE_LABELS[mv.type] ?? "?"}`);
@@ -400,7 +415,9 @@ export function whyDrop(s: SetSim, mv: MoveSnap, set: MoveSnap[]): string {
   if (mv.drawback === "recharge") return tx("perde o turno seguinte");
   if (mv.drawback === "charge") return tx("gasta um turno carregando");
   if (mv.category === 2) return tx("ajuda menos que um golpe melhor");
-  if (set.some((o) => o.id !== mv.id && o.category !== 2 && o.type === mv.type)) return tx`repete o tipo ${TYPE_LABELS[mv.type] ?? "?"}`;
+  const twin = set.find((o) => o.id !== mv.id && o.category !== 2 && o.type === mv.type);
+  if (twin && (mv.pp ?? 15) <= 5 && (twin.pp ?? 15) >= 10) return tx`só tem ${mv.pp ?? 5} PP e acaba antes da próxima cura`;
+  if (twin) return tx`repete o tipo ${TYPE_LABELS[mv.type] ?? "?"}`;
   const w = s.mon.stats ?? s.mon.baseStats;
   if (!mv.atkFrom && (mv.category === 0 ? w[1] * 1.3 < w[3] : w[3] * 1.3 < w[1])) return tx`usa ${mv.category === 0 ? STAT_LABELS[1] : STAT_LABELS[3]}, o ataque fraco dele`;
   return tx("rende pouco nas lutas");
@@ -490,6 +507,12 @@ export function* idealSetSteps(mon: MonSnap, relearn: MoveSnap[], others: MonSna
     cur = next;
     ins.splice(ins.indexOf(pick.i), 1);
     if (pick.o) outs.splice(outs.indexOf(pick.o), 1);
+  }
+  // Troca que só pegou carona no ganho das outras não vale um cogumelo: desfaz.
+  for (const w of [...swaps].reverse()) {
+    if (w.gain >= MIN_GAIN) continue;
+    const back = cur.map((m) => (m === w.in ? w.out : m));
+    if (score(cur) - score(back) < MIN_GAIN) { cur = back; swaps.splice(swaps.indexOf(w), 1); }
   }
   const why = (m: MoveSnap) => (need && evoOf(mon, m) ? tx`precisa dele para virar ${evoWhen(mon, m)}` : whyMove(s, m, cur));
   for (const w of swaps) { w.why = why(w.in); if (need && evoOf(mon, w.in)) w.evo = evoWhen(mon, w.in); w.whyOut = whyDrop(s, w.out, cur); }

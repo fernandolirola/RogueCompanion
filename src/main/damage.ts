@@ -31,7 +31,9 @@ const SUN = [1, 8], RAIN = [2, 7];
 const FIRE = 9, WATER = 10, ROCK = 5, ICE = 14, BURN = 6;
 
 /** O que está em campo e muda o dano: clima, telas do lado do alvo e se é batalha dupla. */
-export type DamageEnv = { weather: number | null; targetTags?: string[]; doubles?: boolean };
+export type DamageEnv = { weather: number | null; targetTags?: string[]; doubles?: boolean; terrain?: number | null;
+  /** Habilidades do parceiro de quem ataca e do parceiro do alvo, em duplas. */
+  allies?: string[]; mates?: string[] };
 
 /** Multiplicador dos itens visíveis do atacante: booster do tipo do golpe (Charcoal, Mystic Water...). */
 export function itemMult(attacker: MonSnap, move: MoveSnap): number {
@@ -43,14 +45,21 @@ export function itemMult(attacker: MonSnap, move: MoveSnap): number {
 }
 
 const IMMUNE: Record<string, number> = {
-  "Earth Eater": 4, "Flash Fire": FIRE, "Well-Baked Body": FIRE, "Water Absorb": WATER, "Storm Drain": WATER, "Dry Skin": WATER,
+  "Earth Eater": 4, "Flash Fire": FIRE, "Well-Baked Body": FIRE, "Well Baked Body": FIRE, "Water Absorb": WATER, "Storm Drain": WATER, "Dry Skin": WATER,
   "Sap Sipper": 11, "Volt Absorb": 12, "Lightning Rod": 12, "Motor Drive": 12,
 };
+const UNBREAKABLE = ["Shadow Shield", "Prism Armor"];
 const IGNORES_ABILITY = ["Mold Breaker", "Teravolt", "Turboblaze"];
 
 /** Habilidades do alvo que cortam dano e que o jogo mostra. */
 function defenderMult(target: MonSnap, move: MoveSnap, eff: number): number {
-  const ab = target.abilityName, phys = move.category === 0;
+  const phys = move.category === 0;
+  let m = 1;
+  for (const ab of abilitiesOf(target)) m *= oneDefender(ab, phys, target, move, eff);
+  return m;
+}
+
+function oneDefender(ab: string, phys: boolean, target: MonSnap, move: MoveSnap, eff: number): number {
   if (IMMUNE[ab] === move.type || (ab === "Soundproof" && move.flags?.includes("sound"))) return 0;
   if (ab === "Fluffy" && move.flags?.includes("contact") && move.type !== FIRE) return 0.5;
   if ((ab === "Multiscale" || ab === "Shadow Shield") && target.hpFraction >= 0.999) return 0.5;
@@ -59,14 +68,18 @@ function defenderMult(target: MonSnap, move: MoveSnap, eff: number): number {
   if (ab === "Fur Coat" && phys) return 0.5;
   if (ab === "Ice Scales" && !phys) return 0.5;
   if ((ab === "Filter" || ab === "Solid Rock" || ab === "Prism Armor") && eff >= 2) return 0.75;
-  if (ab === "Fluffy" && move.type === FIRE) return 2;
+  if (ab === "Fluffy" && move.type === FIRE) return move.flags?.includes("contact") ? 1 : 2;
+  if (ab === "Punk Rock" && move.flags?.includes("sound")) return 0.5;
+  if (ab === "Water Bubble" && move.type === FIRE) return 0.5;
+  if (ab === "Purifying Salt" && move.type === 7) return 0.5;
+  if (ab === "Dry Skin" && move.type === FIRE) return 1.25;
   return 1;
 }
 
 const ATE = ["Pixilate", "Aerilate", "Refrigerate", "Galvanize", "Normalize"];
 const PINCH: Record<string, number> = { Overgrow: 11, Blaze: FIRE, Torrent: WATER, Swarm: 6 };
 const TYPE_ABILITY: Record<string, [number, number]> = {
-  "Water Bubble": [WATER, 2], Steelworker: [8, 1.5], "Steely Spirit": [8, 1.5], Transistor: [12, 1.3], "Dragon's Maw": [15, 1.5],
+  "Water Bubble": [WATER, 2], Steelworker: [8, 1.5], "Steely Spirit": [8, 1.5], Transistor: [12, 1.3], "Dragon's Maw": [15, 1.5], "Dragons Maw": [15, 1.5],
   "Rocky Payload": [ROCK, 1.5], "Fire Mane": [FIRE, 1.5], "Dark Aura": [16, 4 / 3], "Fairy Aura": [17, 4 / 3],
 };
 const FLAG_ABILITY: Record<string, [string, number]> = {
@@ -81,7 +94,8 @@ const hasSideEffect = (mv: MoveSnap) => !!mv.effect || !!mv.foeStages?.length ||
 
 /** Multiplicador de poder da habilidade e da passiva de quem ataca (valores de init-abilities.ts). */
 export function abilityPower(attacker: MonSnap, move: MoveSnap, eff = 1): number {
-  let m = 1;
+  const boost = attacker.powerBoost;
+  let m = (boost?.all ?? 1) * (boost?.type === move.type ? boost.mult ?? 1 : 1);
   for (const ab of abilitiesOf(attacker)) {
     const t = TYPE_ABILITY[ab], f = FLAG_ABILITY[ab];
     if (t && t[0] === move.type) m *= t[1];
@@ -96,6 +110,11 @@ export function abilityPower(attacker: MonSnap, move: MoveSnap, eff = 1): number
   return m;
 }
 
+/** Chip Away, Sacred Sword e Darkest Lariat ignoram os boosts de defesa do alvo. */
+const IGNORES_STAGES = [498, 533, 663];
+const TERRAIN_BOOST: Record<number, number> = { 2: 12, 3: 11, 4: 13 };
+const grounded = (m: MonSnap) => !m.types.includes(2) && !abilitiesOf(m).includes("Levitate");
+
 /** Fórmula do jogo com valores médios do inimigo: clima, queimadura, telas, golpe em área, itens visíveis e as habilidades mais comuns. */
 export function estimateDamage(attacker: MonSnap, target: MonSnap, move: MoveSnap, typeEffectiveness: number, env: DamageEnv | null = null): number {
   const e: DamageEnv = env ?? { weather: null };
@@ -104,27 +123,58 @@ export function estimateDamage(attacker: MonSnap, target: MonSnap, move: MoveSna
   const abs = abilitiesOf(attacker), has = (n: string) => abs.includes(n);
   const power = (move.power > 0 ? move.power : VARIABLE_POWER_GUESS) * abilityPower(attacker, move, typeEffectiveness);
   const physical = move.category === 0;
-  let atk = move.atkFrom === "foe" ? effectiveStat(target, 1) : effectiveStat(attacker, move.atkFrom === "def" ? 2 : physical ? 1 : 3);
+  const theirs = abilitiesOf(target), foeHas = (n: string) => theirs.includes(n);
+  const breaks = abs.some((x) => IGNORES_ABILITY.includes(x));
+  // Unaware ignora os boosts do outro lado.
+  const flat = (m: MonSnap) => (m.statStages.some(Boolean) ? { ...m, statStages: [] } : m);
+  const hitter = foeHas("Unaware") && !breaks ? flat(attacker) : attacker, wall = has("Unaware") || IGNORES_STAGES.includes(move.id) ? flat(target) : target;
+  const allies = e.allies ?? [], mates = e.mates ?? [];
+  let atk = move.atkFrom === "foe" ? effectiveStat(target, 1) : effectiveStat(hitter, move.atkFrom === "def" ? 2 : physical ? 1 : 3);
   const usesAtk = physical && !move.atkFrom;
   if (usesAtk && (has("Huge Power") || has("Pure Power"))) atk *= 2;
   if (usesAtk && has("Guts") && attacker.statusEffect) atk *= 1.5;
+  if (!move.atkFrom && has("Defeatist") && attacker.hpFraction <= 0.5) atk *= 0.5;
   if (usesAtk && has("Hustle")) atk *= 1.5;
-  let def = effectiveStat(target, physical || move.hitsDef ? 2 : 4);
+  if (usesAtk && has("Gorilla Tactics")) atk *= 1.5;
+  if (attacker.statBoost && attacker.statBoost.stat === (move.atkFrom === "def" ? 2 : physical ? 1 : 3)) atk *= attacker.statBoost.mult;
+  const onDef = physical || !!move.hitsDef;
+  let def = effectiveStat(wall, onDef ? 2 : 4);
+  // As quatro "of Ruin" cortam 25% de um atributo de quem não tem a mesma habilidade.
+  const atkRuin = physical ? "Tablets Of Ruin" : "Vessel Of Ruin", defRuin = onDef ? "Sword Of Ruin" : "Beads Of Ruin";
+  if ([...theirs, ...allies, ...mates].includes(atkRuin) && !has(atkRuin) && !breaks) atk *= 0.75;
+  if ([...abs, ...allies, ...mates].includes(defRuin) && !foeHas(defRuin)) def *= 0.75;
   if (weather === 3 && !physical && target.types.includes(ROCK)) def *= 1.5;
   if (weather === 5 && physical && target.types.includes(ICE)) def *= 1.5;
+  if (target.statBoost?.stat === (onDef ? 2 : 4)) def *= target.statBoost.mult;
   const base = ((2 * attacker.level) / 5 + 2) * power * atk / def / 50 + 2;
-  const stabTypes = attacker.terastallized && attacker.teraType !== null ? [...attacker.types, attacker.teraType] : attacker.types;
-  const stab = stabTypes.includes(move.type) ? (has("Adaptability") ? 2 : 1.5) : 1;
+  // Tera soma 0,5 ao STAB do tipo de origem, até 2,25. Struggle não tem tipo.
+  const own = (attacker.ownTypes ?? attacker.types).includes(move.type) ? 0.5 : 0;
+  const tera = attacker.terastallized && attacker.teraType === move.type ? 0.5 : 0;
+  const stab = move.id === 165 ? 1 : Math.min(2.25, 1 + own + tera + (own + tera > 0 && has("Adaptability") ? 0.5 : 0));
   const wx = weather === null ? 1
+    : move.id === 876 && SUN.includes(weather) ? 1.5
     : move.type === FIRE ? (SUN.includes(weather) ? 1.5 : weather === 7 ? 0 : RAIN.includes(weather) ? 0.5 : 1)
     : move.type === WATER ? (RAIN.includes(weather) ? 1.5 : weather === 8 ? 0 : SUN.includes(weather) ? 0.5 : 1) : 1;
   const burn = physical && attacker.statusEffect === BURN && !has("Guts") ? 0.5 : 1;
   const tags = e.targetTags ?? [];
-  const screen = tags.includes("AURORA_VEIL") || tags.includes(physical ? "REFLECT" : "LIGHT_SCREEN") ? (e.doubles ? 2732 / 4096 : 0.5) : 1;
+  const screen = has("Infiltrator") ? 1 : tags.includes("AURORA_VEIL") || tags.includes(physical ? "REFLECT" : "LIGHT_SCREEN") ? (e.doubles ? 2732 / 4096 : 0.5) : 1;
   const spread = e.doubles && move.spread ? 0.75 : 1;
-  const mult = stab * typeEffectiveness * wx * burn * screen * spread * itemMult(attacker, move) * (abs.some((x) => IGNORES_ABILITY.includes(x)) ? 1 : defenderMult(target, move, typeEffectiveness));
+  // Terreno: 1 enevoado, 2 elétrico, 3 gramado, 4 psíquico. Só vale para quem está no chão.
+  const land = grounded(attacker) && TERRAIN_BOOST[e.terrain ?? 0] === move.type ? 1.3 : e.terrain === 1 && move.type === 15 && grounded(target) ? 0.5 : 1;
+  const rival = has("Rivalry") && (attacker.gender ?? -1) >= 0 && (target.gender ?? -1) >= 0 ? (attacker.gender === target.gender ? 1.25 : 0.75) : 1;
+  const aura = move.type === 16 ? "Dark Aura" : move.type === 17 ? "Fairy Aura" : "";
+  const help = (allies.includes("Power Spot") ? 1.3 : 1) * (!physical && allies.includes("Battery") ? 1.3 : 1) * (move.type === 8 && allies.includes("Steely Spirit") ? 1.5 : 1)
+    * (aura && !has(aura) && [...theirs, ...allies, ...mates].includes(aura) ? 4 / 3 : 1);
+  const mult = land * rival * help * (mates.includes("Friend Guard") && !breaks ? 0.75 : 1) * stab * typeEffectiveness * wx * burn * screen * spread * itemMult(attacker, move) * defenderMult(breaks ? { ...target, abilities: theirs.filter((x) => UNBREAKABLE.includes(x)), abilityName: "" } : target, move, typeEffectiveness);
   return mult ? Math.max(1, Math.floor(base * mult)) : 0;
 }
+
+const suppressed = (b?: BattleSnap) => !!b && [...b.player, ...b.enemy].some((m) => abilitiesOf(m).some((a) => a === "Cloud Nine" || a === "Air Lock"));
+
+const partners = (b: BattleSnap | undefined, m: MonSnap): string[] => {
+  const side = [b?.player, b?.enemy].find((s) => s?.some((x) => x.uid === m.uid)) ?? [];
+  return side.filter((x) => x.uid !== m.uid && x.hpFraction > 0).flatMap(abilitiesOf);
+};
 
 const hpOf = (m: MonSnap) => (Number.isFinite(m.hp) ? m.hp : (averagedStats(m.baseStats, m.level)[0] ?? 1) * m.hpFraction);
 const holds = (m: MonSnap) => (m.items ?? []).reduce((a, i) => a + i.count, 0) > 0;
@@ -158,7 +208,7 @@ export function livePower(a: MonSnap, t: MonSnap, m: MoveSnap): number {
   }
   if (m.scale === "userHp") return Math.max(1, Math.floor(m.power * hp));
   if (m.scale === "boosts") return m.power + 20 * a.statStages.reduce((x, s) => x + Math.max(0, s), 0);
-  return m.power;
+  return m.live?.[t.uid] ?? m.power;
 }
 
 export type DamageCtx = {
@@ -177,16 +227,39 @@ export function damageFor(ctx: DamageCtx, attacker: MonSnap, target: MonSnap, mo
   const b = ctx.battle;
   const targetIsFoe = !!b?.enemy.some((f) => f.uid === target.uid);
   const env: DamageEnv = {
-    weather: ctx.weather ?? b?.weather ?? null,
+    weather: suppressed(b) ? null : ctx.weather ?? b?.weather ?? null,
+    terrain: b?.terrain,
+    allies: partners(b, attacker), mates: partners(b, target),
     targetTags: b ? (targetIsFoe ? b.sideTags?.enemy : b.sideTags?.player) : undefined,
     doubles: !!b && (targetIsFoe ? b.enemy.length : b.player.length) > 1,
   };
-  const eff = ctx.effectiveness(target, move.type, attacker);
+  let eff = ctx.effectiveness(target, move.type, attacker);
+  if (move.id === 165) eff = 1;
+  // Thousand Arrows acerta voadores; Flying Press soma o tipo voador.
+  if (move.id === 614 && eff === 0 && !grounded(target)) eff = 1;
+  if (move.id === 560) eff *= ctx.effectiveness(target, 2, attacker);
+  // Photon Geyser e Tera Blast (com Tera) usam o maior dos dois ataques.
+  if (move.id === 722 || (move.id === 851 && attacker.terastallized)) move = { ...move, category: effectiveStat(attacker, 1) > effectiveStat(attacker, 3) ? 0 : 1 };
   // Synchronoise só acerta quem divide um tipo com o usuário.
   if (move.id === 485 && !target.types.some((x) => attacker.types.includes(x))) return 0;
+  // Shell Side Arm usa a categoria que bate mais forte, sem contar habilidades.
+  if (move.id === 801) move = { ...move, category: effectiveStat(attacker, 1) / effectiveStat(target, 2) > effectiveStat(attacker, 3) / effectiveStat(target, 4) ? 0 : 1 };
+  // Spit Up sem Stockpile não faz nada.
+  if (move.id === 255 && !move.live) return 0;
   const fixed = move.category === 2 || eff <= 0 ? null : fixedDamage(attacker, target, move);
   if (fixed !== null) return fixed;
   // Freeze-Dry é super efetivo contra Água, que normalmente resiste a gelo.
   const real = move.id === 573 && target.types.includes(WATER) ? eff * 4 : eff;
-  return estimateDamage(attacker, target, { ...move, power: livePower(attacker, target, move) }, real, env);
+  const hit = estimateDamage(attacker, target, { ...move, power: livePower(attacker, target, move) }, real, env);
+  // False Swipe e Hold Back sempre deixam 1 de HP.
+  return move.id === 206 || move.id === 610 ? Math.min(hit, Math.max(0, Math.floor(hpOf(target)) - 1)) : hit;
+}
+
+export const CRIT = 1 / 24;
+/** Chance de crítico (getCriticalHitResult): 1 em 24, 8, 2 ou sempre, pelo estágio do golpe, Scope Lens, Leek e Super Luck. */
+export function critChance(m: MonSnap, mv: MoveSnap): number {
+  const has = (id: string) => (m.items ?? []).some((i) => i.id === id && i.count > 0);
+  const items = (has("SCOPE_LENS") ? 1 : 0) + (has("LEEK") ? 2 : 0);
+  const stage = (mv.critStage ?? 0) + items + (abilitiesOf(m).includes("Super Luck") ? 1 : 0);
+  return 1 / [24, 8, 2, 1][Math.min(3, stage)];
 }
