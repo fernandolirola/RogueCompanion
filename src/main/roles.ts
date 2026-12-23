@@ -1,4 +1,5 @@
 // Papel de cada Pokémon pelos atributos e pelo conjunto de golpes: base para natureza, itens, Tera e encontros.
+import { tx } from "./i18n";
 import { abilitiesOf } from "./damage";
 import { natureEffect } from "./constants";
 import type { MonSnap } from "./types";
@@ -35,8 +36,8 @@ export const natureValue = (n: number, w: number[]) => {
 
 export const role = (m: MonSnap) => {
   const w = statWeights(m);
-  if (Math.max(w[1], w[3]) <= Math.max(w[2], w[4])) return "tanque";
-  return w[1] >= 0.6 ? "atacante físico" : w[3] >= 0.6 ? "atacante especial" : "atacante misto";
+  if (Math.max(w[1], w[3]) <= Math.max(w[2], w[4])) return tx("tanque");
+  return w[1] >= 0.6 ? tx("atacante físico") : w[3] >= 0.6 ? tx("atacante especial") : tx("atacante misto");
 };
 
 /** Força do melhor golpe de dano: poder com STAB vezes o ataque usado. */

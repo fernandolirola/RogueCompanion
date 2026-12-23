@@ -1,3 +1,4 @@
+import { lazy, tx } from "../i18n";
 import { DEX_SHINY_BIT, passiveCandyCost, sum, PASSIVE_UNLOCKED_BIT } from "../constants";
 import type { CandyPick } from "../candy";
 import type { CardArt } from "../bridge-client";
@@ -9,7 +10,7 @@ export type DexRow = { speciesId: number; name: string; cost: number | null; ico
 export type DexFilter = "all" | "pokerus" | "hunt" | "uncaught" | "noShiny" | "passiveLocked" | "nearPassive" | "canBuy";
 export type DexSort = "dex" | "ivs" | "candy";
 
-const DEX_FILTERS: Array<{ id: DexFilter; label: string; tip: string }> = [
+const DEX_FILTERS: Array<{ id: DexFilter; label: string; tip: string }> = lazy([
   { id: "all", label: "Todos", tip: "Todos" },
   { id: "pokerus", label: "PKRS", tip: "Pokérus hoje" },
   { id: "hunt", label: "★", tip: "Na lista de caça" },
@@ -18,13 +19,13 @@ const DEX_FILTERS: Array<{ id: DexFilter; label: string; tip: string }> = [
   { id: "passiveLocked", label: "Passiva", tip: "Passiva bloqueada" },
   { id: "nearPassive", label: "Quase", tip: "80% ou mais dos doces da passiva" },
   { id: "canBuy", label: "Liberar", tip: "Já tem doces para liberar a passiva" },
-];
+]);
 
-const SORTS: Array<{ id: DexSort; label: string; tip: string }> = [
+const SORTS: Array<{ id: DexSort; label: string; tip: string }> = lazy([
   { id: "dex", label: "Nº", tip: "Número da Dex" },
   { id: "ivs", label: "IV", tip: "Soma dos IVs" },
   { id: "candy", label: "Doce", tip: "Mais perto da passiva" },
-];
+]);
 
 const PAGE = 60;
 
@@ -67,8 +68,8 @@ function countNatures(attr: bigint): number {
 }
 
 function abilities(attr: number): string {
-  const out = [attr & 1 ? "1" : "", attr & 2 ? "2" : "", attr & 4 ? "oculta" : ""].filter(Boolean);
-  return out.length ? out.join(", ") : "nenhuma";
+  const out = [attr & 1 ? "1" : "", attr & 2 ? "2" : "", attr & 4 ? tx("oculta") : ""].filter(Boolean);
+  return out.length ? out.join(", ") : tx("nenhuma");
 }
 
 /** Evolução que casa com a busca quando o nome do starter não casa. */
@@ -84,9 +85,9 @@ function card(r: DexRow, assets?: Assets, arts?: Map<number, CardArt | null> | n
   const iv = ivTotal(r);
   const nat = countNatures(r.natureAttr);
   const tip = got
-    ? [`${r.name} #${no}`, `IVs ${r.ivs.map((v, i) => `${STAT_LABELS[i]} ${v}`).join(" ")}`, `${nat} ${plural(nat, "natureza", "naturezas")} · Hab. ${abilities(r.abilityAttr)}`,
-      passiveUnlocked(r) ? "Passiva liberada" : `Passiva: ${r.candyCount}/${cost ?? "?"} doces`].join("\n")
-    : `${r.name} #${no}\nNão capturado`;
+    ? [`${r.name} #${no}`, `IVs ${r.ivs.map((v, i) => `${STAT_LABELS[i]} ${v}`).join(" ")}`, tx`${nat} ${plural(nat, tx("natureza"), tx("naturezas"))} · Hab. ${abilities(r.abilityAttr)}`,
+      passiveUnlocked(r) ? tx("Passiva liberada") : tx`Passiva: ${r.candyCount}/${cost ?? "?"} doces`].join("\n")
+    : `${r.name} #${no}\n${tx("Não capturado")}`;
 
   let foot = "";
   if (got) {
@@ -102,8 +103,8 @@ function card(r: DexRow, assets?: Assets, arts?: Map<number, CardArt | null> | n
 
   const ic = icon ? `<img class="ic" src="${icon}" alt="">` : '<span class="ic"></span>';
   const cls = `dx${got ? "" : " dx-un"}${got && shiny(r) ? " dx-shiny" : ""}${art ? " art" : ""}`;
-  const via = evo ? `<div class="dx-evo" title="${esc(`${r.name} evolui para ${evo}`)}">→ ${esc(evo)}</div>` : "";
-  const open = `<li class="${cls}" data-root="${r.speciesId}" role="button" tabindex="0" title="${esc(tip)}" aria-label="Abrir ficha de ${esc(r.name)}">`;
+  const via = evo ? `<div class="dx-evo" title="${esc(tx`${r.name} evolui para ${evo}`)}">→ ${esc(evo)}</div>` : "";
+  const open = `<li class="${cls}" data-root="${r.speciesId}" role="button" tabindex="0" title="${esc(tip)}" aria-label="${tx`Abrir ficha de ${esc(r.name)}`}">`;
   // Com arte: a ilustração ganha o topo do card, número e selos nos cantos, sprite sobre a borda.
   if (art) {
     return open + `<div class="dx-pic ${art.kind}" style="--art:url('${art.src}');${artVars(r.types)}"><span class="dx-no">#${no}</span>${marks ? `<span class="dx-marks">${marks}</span>` : ""}${ic}</div>`
@@ -118,12 +119,12 @@ const PKRS_TIP = "Pokérus hoje: começar a run com ele rende mais doces e exper
 /** Doces prontos (ou quase) para passiva ou redução de custo, dos starters mais fortes. */
 function candyStrip(list: CandyPick[], assets?: Assets): string {
   if (!list.length) return "";
-  return `<div class="pkrs-strip candy-strip"><span class="pkrs-cap" title="Doces prontos ou quase para passiva (P) ou custo menor (−1), dos starters mais fortes">🍬</span>`
+  return `<div class="pkrs-strip candy-strip"><span class="pkrs-cap" title="${tx("Doces prontos ou quase para passiva (P) ou custo menor (−1), dos starters mais fortes")}">🍬</span>`
     + list.map((c) => {
       const ic = assets && c.iconKey ? assets.icon(c.iconKey, c.iconFrame) : "";
       const ready = c.have >= c.need;
       const what = c.kind === "passive" ? "P" : "−1";
-      const tip = `${c.name}: ${c.kind === "passive" ? "liberar passiva" : "baixar o custo em 1"}, ${c.have}/${c.need} doces${ready ? "" : `, faltam ${c.need - c.have}`}`;
+      const tip = tx`${c.name}: ${c.kind === "passive" ? tx("liberar passiva") : tx("baixar o custo em 1")}, ${c.have}/${c.need} doces${ready ? "" : tx`, faltam ${c.need - c.have}`}`;
       return `<button type="button" class="pkrs-mon cdy${ready ? " ready" : ""}" data-root="${c.id}" title="${esc(tip)}">${ic ? `<img src="${ic}" alt="">` : esc(c.name)}<b>${what}</b></button>`;
     }).join("") + `</div>`;
 }
@@ -131,45 +132,45 @@ function candyStrip(list: CandyPick[], assets?: Assets): string {
 function pokerusStrip(rows: DexRow[], assets?: Assets): string {
   const list = rows.filter((r) => r.pokerus);
   if (!list.length) return "";
-  return `<div class="pkrs-strip" title="${PKRS_TIP}"><span class="pkrs">PKRS</span><span class="pkrs-cap">Hoje</span>`
+  return `<div class="pkrs-strip" title="${tx(PKRS_TIP)}"><span class="pkrs">PKRS</span><span class="pkrs-cap">${tx("Hoje")}</span>`
     + list.map((r) => { const ic = assets && r.iconKey ? assets.icon(r.iconKey, r.iconFrame ?? "") : "";
-      return `<button type="button" class="pkrs-mon${caught(r) ? "" : " un"}" data-root="${r.speciesId}" aria-label="Abrir ficha de ${esc(r.name)}">${ic ? `<img src="${ic}" alt="">` : ""}${esc(r.name)}</button>`; }).join("")
+      return `<button type="button" class="pkrs-mon${caught(r) ? "" : " un"}" data-root="${r.speciesId}" aria-label="${tx`Abrir ficha de ${esc(r.name)}`}">${ic ? `<img src="${ic}" alt="">` : ""}${esc(r.name)}</button>`; }).join("")
     + `</div>`;
 }
 
-const EGG_TIERS = ["Comum", "Raro", "Épico", "Lendário", "Manaphy"];
+const EGG_TIERS = lazy(["Comum", "Raro", "Épico", "Lendário", "Manaphy"]);
 
 function eggSection(eggs: EggInfo[], rows: DexRow[], open: boolean): string {
   if (!eggs.length) return "";
   const names = new Map(rows.map((r) => [r.speciesId, r.name]));
   const list = [...eggs].sort((a, b) => a.hatchWaves - b.hatchWaves).map((e) => {
     const name = e.speciesId !== null ? names.get(e.speciesId) : undefined;
-    return `<span class="egg t${e.tier}" title="Ovo ${EGG_TIERS[e.tier] ?? ""}">🥚 ${name ? `${esc(name)}, ` : ""}<b>${e.hatchWaves}</b> ${e.hatchWaves === 1 ? "onda" : "ondas"}</span>`;
+    return `<span class="egg t${e.tier}" title="${tx`Ovo ${EGG_TIERS[e.tier] ?? ""}`}">🥚 ${name ? `${esc(name)}, ` : ""}<b>${e.hatchWaves}</b> ${e.hatchWaves === 1 ? tx("onda") : tx("ondas")}</span>`;
   }).join("");
-  return `<details class="more fold eggs" data-eggs${open ? " open" : ""}><summary>Ovos (${eggs.length})</summary><div class="egglist">${list}</div></details>`;
+  return `<details class="more fold eggs" data-eggs${open ? " open" : ""}><summary>${tx`Ovos (${eggs.length})`}</summary><div class="egglist">${list}</div></details>`;
 }
 
 export function renderDex(rows: DexRow[], filter: DexFilter, query: string, page = 0, sort: DexSort = "dex", assets?: Assets, eggs: EggInfo[] = [], eggsOpen = false, arts: Map<number, CardArt | null> | null = null, candy: CandyPick[] = []): string {
   const head = `<div class="dx-bar">`
-    + `<div class="dx-filters" role="group" aria-label="Filtro da Dex">${DEX_FILTERS.map((f) => ({ f, n: filterDex(rows, f.id).length }))
+    + `<div class="dx-filters" role="group" aria-label="${tx("Filtro da Dex")}">${DEX_FILTERS.map((f) => ({ f, n: filterDex(rows, f.id).length }))
       .filter(({ f, n }) => n > 0 || f.id === "all" || f.id === filter)
       .map(({ f, n }) => `<button type="button" class="chipbtn sm" data-filter="${f.id}" aria-pressed="${f.id === filter}" title="${esc(f.tip)}">${f.label}<small>${n}</small></button>`).join("")}</div>`
-    + `<div class="dx-row2"><input type="search" class="dex-search" placeholder="Buscar" title="Nome do starter ou de uma evolução" aria-label="Buscar por nome do starter ou da evolução" value="${esc(query)}">`
-    + `<div class="seg dx-sort" role="group" aria-label="Ordenar">${SORTS.map((s) => `<button type="button" data-sort="${s.id}" aria-pressed="${s.id === sort}" title="${esc(s.tip)}">${s.label}</button>`).join("")}</div></div></div>`
+    + `<div class="dx-row2"><input type="search" class="dex-search" placeholder="${tx("Buscar")}" title="${tx("Nome do starter ou de uma evolução")}" aria-label="${tx("Buscar por nome do starter ou da evolução")}" value="${esc(query)}">`
+    + `<div class="seg dx-sort" role="group" aria-label="${tx("Ordenar")}">${SORTS.map((s) => `<button type="button" data-sort="${s.id}" aria-pressed="${s.id === sort}" title="${esc(s.tip)}">${s.label}</button>`).join("")}</div></div></div>`
     + pokerusStrip(rows, assets) + candyStrip(candy, assets) + eggSection(eggs, rows, eggsOpen);
   if (!rows.length) {
-    return head + `<div class="empty">Não encontrei a lista de Pokémon do jogo. Abra a tela de seleção de Pokémon uma vez e volte aqui.</div>`;
+    return head + `<div class="empty">${tx("Não encontrei a lista de Pokémon do jogo. Abra a tela de seleção de Pokémon uma vez e volte aqui.")}</div>`;
   }
   const q = fold(query.trim());
   const list = sortDex(filterDex(rows, filter).filter((r) => !q || fold(r.name).includes(q) || evoMatch(r, q) !== undefined), sort);
-  if (!list.length) return head + `<div class="empty">Nenhum Pokémon com esse filtro.</div>`;
+  if (!list.length) return head + `<div class="empty">${tx("Nenhum Pokémon com esse filtro.")}</div>`;
   const pages = Math.ceil(list.length / PAGE);
   const p = Math.min(Math.max(0, page), pages - 1);
   const slice = list.slice(p * PAGE, p * PAGE + PAGE);
   const pager = pages > 1
-    ? `<div class="dx-pager"><button type="button" class="chipbtn sm" data-page="${p - 1}" aria-label="Página anterior" ${p === 0 ? "disabled" : ""}>‹</button>`
+    ? `<div class="dx-pager"><button type="button" class="chipbtn sm" data-page="${p - 1}" aria-label="${tx("Página anterior")}" ${p === 0 ? "disabled" : ""}>‹</button>`
       + `<span>${p * PAGE + 1}-${p * PAGE + slice.length} / ${list.length}</span>`
-      + `<button type="button" class="chipbtn sm" data-page="${p + 1}" aria-label="Próxima página" ${p >= pages - 1 ? "disabled" : ""}>›</button></div>`
+      + `<button type="button" class="chipbtn sm" data-page="${p + 1}" aria-label="${tx("Próxima página")}" ${p >= pages - 1 ? "disabled" : ""}>›</button></div>`
     : "";
   return head + pager + `<ul class="dx-list">${slice.map((r) => card(r, assets, arts, evoMatch(r, q))).join("")}</ul>` + (pages > 1 ? pager : "");
 }

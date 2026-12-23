@@ -1,3 +1,4 @@
+import { lazy, num, tx } from "./i18n";
 import { blocksFirstKo } from "./ability-warn";
 import { BALL_MULTIPLIERS, catchChance } from "./catch";
 import { abilitiesOf, averagedStats, effectiveStat } from "./damage";
@@ -274,7 +275,7 @@ export type FoeOption = { move: MoveSnap; targetUid: number | null; p: number };
 
 
 /**
- * Escolha do inimigo como o jogo faz (EnemyPokemon.getNextMove, docs/enemy-ai.md):
+ * Escolha do inimigo como o jogo faz (EnemyPokemon.getNextMove):
  * golpe que nocauteia alguém vence sempre; senão nota = (±2 por super efetivo × peso do atributo + poder/5) × efetividade × STAB.
  * Selvagem comum pega o melhor em 5/8 e desce um a cada 3/8; chefe e treinador descem só quando a nota seguinte é parecida.
  * Alvo: proporcional à nota de cada alvo, cortando quem tem menos da metade do melhor.
@@ -638,9 +639,9 @@ function bestFor(me: MonSnap, b: BattleSnap, dmg: DmgFn, inc: Incoming, skip: Se
   return { opts, best };
 }
 
-const STATUS_PT = ["", "envenenado", "envenenado gravemente", "paralisado", "dormindo", "congelado", "queimado"];
-const BOOST_PT = ["HP", "Atk", "Def", "SpA", "SpD", "Spe", "Prec", "Esq"];
-const STATUS_SHORT = ["", "envenena", "envenena", "paralisa", "faz dormir", "congela", "queima"];
+const STATUS_PT = lazy(["", "envenenado", "envenenado gravemente", "paralisado", "dormindo", "congelado", "queimado"]);
+const BOOST_PT = lazy(["HP", "Atk", "Def", "SpA", "SpD", "Spe", "Prec", "Esq"]);
+const STATUS_SHORT = lazy(["", "envenena", "envenena", "paralisa", "faz dormir", "congela", "queima"]);
 const shortTurns = (t: number) => `${Math.max(1, Math.round(t))}t`;
 
 /** Golpes de pó (Spore, Sleep Powder, Stun Spore, Poison Powder): Grama e Overcoat são imunes. */
@@ -708,29 +709,29 @@ function afterStatus(me: MonSnap, foe: MonSnap, m: MoveSnap, b: BattleSnap, dmg:
     sleep = m.inflict === 4 || m.inflict === 5;
     foes = foes.map((f) => (f.uid === foe.uid ? { ...f, statusEffect: m.inflict!, sleepTurns: undefined } : f));
     text = STATUS_SHORT[m.inflict] ?? "";
-    const why = sleep ? "perde turnos" : m.inflict === 3 ? "fica mais lento e às vezes perde o turno" : m.inflict === 6 ? "perde HP todo turno e bate mais fraco no físico" : "perde HP todo turno";
-    tip = `${foe.name} fica ${STATUS_PT[m.inflict]} e ${why}`;
+    const why = sleep ? tx("perde turnos") : m.inflict === 3 ? tx("fica mais lento e às vezes perde o turno") : m.inflict === 6 ? tx("perde HP todo turno e bate mais fraco no físico") : tx("perde HP todo turno");
+    tip = tx`${foe.name} fica ${STATUS_PT[m.inflict]} e ${why}`;
   } else if (m.dot) {
     if (dotFraction(m.dot, foe) <= 0 || eff(foe, m.type, me) <= 0) return null;
     if (m.dot === "curse") cost = 0.5;
     foes = foes.map((f) => (f.uid === foe.uid ? { ...f, dots: [...(f.dots ?? []), m.dot!] } : f));
-    text = "tira HP"; tip = `${foe.name} perde ${m.dot === "curse" ? "25%" : "12%"} do HP por turno${m.dot === "seed" ? " e você recupera" : ""}`;
+    text = tx("tira HP"); tip = tx`${foe.name} perde ${m.dot === "curse" ? "25%" : "12%"} do HP por turno${m.dot === "seed" ? ` ${tx("e você recupera")}` : ""}`;
   } else if (drops.length) {
     foes = foes.map((f) => ((m.spread || f.uid === foe.uid) && dropsLand(f) ? withStages(f, drops) : f));
     if (foes.every((f, i) => f.statStages.every((v, k) => v >= (b.enemy[i].statStages[k] ?? 0)))) return null;
-    text = `${stagesText(drops)} nele`; tip = `${m.spread && b.enemy.length > 1 ? "Os inimigos ficam" : `${foe.name} fica`} com ${stagesText(drops)}`;
+    text = tx`${stagesText(drops)} nele`; tip = tx`${m.spread && b.enemy.length > 1 ? tx("Os inimigos ficam") : tx`${foe.name} fica`} com ${stagesText(drops)}`;
   } else if (m.guard) {
     const tags = b.sideTags?.player ?? [];
     if (tags.includes("AURORA_VEIL") || (m.guard === "phys" && tags.includes("REFLECT")) || (m.guard === "spec" && tags.includes("LIGHT_SCREEN"))) return null;
     if (m.guard === "both" && b.weather !== 4 && b.weather !== 5) return null;
     guard = m.guard;
-    text = "corta o dano"; tip = `Seu lado leva menos dano ${m.guard === "both" ? "" : m.guard === "phys" ? "físico " : "especial "}por 5 turnos`;
+    text = tx("corta o dano"); tip = tx`Seu lado leva menos dano ${m.guard === "both" ? "" : m.guard === "phys" ? `${tx("físico")} ` : `${tx("especial")} `}por 5 turnos`;
   } else if (m.id === TAILWIND && !b.tailwind?.player) {
     b2 = { ...b, tailwind: { player: true, enemy: !!b.tailwind?.enemy } };
-    text = "dobra a velocidade"; tip = "Seu lado fica com o dobro da velocidade";
+    text = tx("dobra a velocidade"); tip = tx("Seu lado fica com o dobro da velocidade");
   } else if (m.id === TRICK_ROOM) {
     b2 = { ...b, trickRoom: !b.trickRoom };
-    text = "inverte a ordem"; tip = b.trickRoom ? "Quem é mais rápido volta a agir primeiro" : "Quem é mais lento age primeiro";
+    text = tx("inverte a ordem"); tip = b.trickRoom ? tx("Quem é mais rápido volta a agir primeiro") : tx("Quem é mais lento age primeiro");
   } else return null;
 
   b2 = { ...b2, enemy: foes, player: b2.player.map((p) => (p.uid === me.uid ? me2 : p)) };
@@ -778,7 +779,7 @@ function planFor(me: MonSnap, best: Opt | null, b: BattleSnap, dmg: DmgFn, eff: 
   const worst = pct(inc.d, me), hpPct = me.hpFraction * 100;
   const heal = best && best.ko1 >= 0.9 ? undefined : status.find((m) => m.heal);
   if (heal && hpPct <= 50 && worst < heal.heal! * 100) {
-    return { moveName: heal.name, kind: "heal", text: `+${Math.round(heal.heal! * 100)}% HP`, tip: `Cura ${Math.round(heal.heal! * 100)}% e ele tira até ${worst}%`, main: !best || best.win < 0.6 };
+    return { moveName: heal.name, kind: "heal", text: `+${Math.round(heal.heal! * 100)}% HP`, tip: tx`Cura ${Math.round(heal.heal! * 100)}% e ele tira até ${worst}%`, main: !best || best.win < 0.6 };
   }
   const foe = best?.target ?? b.enemy.find((f) => !skip.has(f.uid)) ?? b.enemy[0];
   if (!foe) return undefined;
@@ -824,7 +825,8 @@ function planFor(me: MonSnap, best: Opt | null, b: BattleSnap, dmg: DmgFn, eff: 
     const p100 = (x: number) => `${Math.round(x * 100)}%`;
     pick = { gain, plan: {
       moveName: m.name, kind: af.kind, text: `${af.text}${next ? ` → ${next}` : ""}`, main: gain >= PLAN_MAIN, effect: af.text, next, win, nowWin: stay.win,
-      tip: `${af.tip}${acc < 0.995 ? ` (acerta ${p100(acc)})` : ""}\n${next ? `Depois ${next}: ` : ""}${p100(win)} de vencer, contra ${p100(stay.win)} atacando já\nA luta custa ${p100(ok.s.lost)} do HP, contra ${p100(stay.lost)}${left > 0 && af.kind === "boost" ? "\nO aumento continua contra os próximos do treinador" : ""}`,
+      tip: `${af.tip}${acc < 0.995 ? ` ${tx`(acerta ${p100(acc)})`}` : ""}\n${tx`${next ? `${tx`Depois ${next}:`} ` : ""}${p100(win)} de vencer, contra ${p100(stay.win)} atacando já`}\n${tx`A luta custa ${p100(ok.s.lost)} do HP, contra ${p100(stay.lost)}${left > 0 && af.kind === "boost" ? `
+${tx("O aumento continua contra os próximos do treinador")}` : ""}`}`,
     } };
   }
   return pick?.plan;
@@ -943,13 +945,13 @@ function catchPlan(me: MonSnap, foe: MonSnap, b: BattleSnap, dmg: DmgFn, eff: Ef
   const status = me.moves.filter((m) => m.category === 2 && m.ppLeft !== 0 && (m.inflict === 4 || m.inflict === 3) && statusLands(foe, m, b) && eff(foe, m.type, me) > 0 && hitChance(me, foe, m) >= 0.75)
     .sort((x, y) => (y.inflict === 4 ? 1 : 0) - (x.inflict === 4 ? 1 : 0));
   const ball = (tip: string): CatchStep => ({ ...base, step: "ball", moveName: null, leave: null, koChance: 0, tip, ballPct, danger });
-  if (ballPct !== null && ballPct >= BALL_GOOD) return ball(`A melhor bola já tem ${chanceText(ballPct)}`);
+  if (ballPct !== null && ballPct >= BALL_GOOD) return ball(tx`A melhor bola já tem ${chanceText(ballPct)}`);
   // Quem captura cai neste turno: melhor arriscar a bola do que perder o Pokémon enfraquecendo.
-  if (danger && ballPct !== null && ballPct >= 0.3) return ball(`Você pode cair neste turno; a bola tem ${chanceText(ballPct)}`);
+  if (danger && ballPct !== null && ballPct >= 0.3) return ball(tx`Você pode cair neste turno; a bola tem ${chanceText(ballPct)}`);
   if (foe.hpFraction <= LOW_HP) {
     const st = !foe.statusEffect ? status[0] : undefined;
-    if (st) return { ...base, step: "status", moveName: st.name, leave: null, koChance: 0, tip: `${st.inflict === 4 ? "Sono" : "Paralisia"} aumenta a chance da bola`, ballPct, danger };
-    return ball("HP baixo: hora da bola");
+    if (st) return { ...base, step: "status", moveName: st.name, leave: null, koChance: 0, tip: tx`${st.inflict === 4 ? tx("Sono") : tx("Paralisia")} aumenta a chance da bola`, ballPct, danger };
+    return ball(tx("HP baixo: hora da bola"));
   }
   let safe: { m: MoveSnap; d: number; v: number } | null = null, risky: { m: MoveSnap; d: number; ko: number } | null = null;
   // O alvo precisa sobrar com mais que o dano de fim de turno, senão o veneno ou a areia derrubam.
@@ -972,13 +974,13 @@ function catchPlan(me: MonSnap, foe: MonSnap, b: BattleSnap, dmg: DmgFn, eff: Ef
     if (ko === 0) { if (!safe || d * keep > safe.v) safe = { m, d, v: d * keep }; continue; }
     if (!risky || ko < risky.ko) risky = { m, d, ko };
   }
-  const chipTip = chip >= 1 ? " (já conta o dano de fim de turno)" : "";
-  if (safe) return { ...base, step: "weaken", moveName: safe.m.name, leave: leaveOf(safe.d), koChance: 0, tip: `${safe.m.name} não nocauteia${FALSE_SWIPE.has(safe.m.id) ? " (sempre deixa 1 HP)" : ""}${chipTip}`, ballPct, danger };
-  if (risky && risky.ko <= 0.05) return { ...base, step: "weaken", moveName: risky.m.name, leave: leaveOf(risky.d), koChance: risky.ko, tip: `${risky.m.name} só nocauteia com crítico (${Math.round(risky.ko * 100)}%)${chipTip}`, ballPct, danger };
+  const chipTip = chip >= 1 ? ` ${tx("(já conta o dano de fim de turno)")}` : "";
+  if (safe) return { ...base, step: "weaken", moveName: safe.m.name, leave: leaveOf(safe.d), koChance: 0, tip: tx`${safe.m.name} não nocauteia${FALSE_SWIPE.has(safe.m.id) ? ` ${tx("(sempre deixa 1 HP)")}` : ""}${chipTip}`, ballPct, danger };
+  if (risky && risky.ko <= 0.05) return { ...base, step: "weaken", moveName: risky.m.name, leave: leaveOf(risky.d), koChance: risky.ko, tip: tx`${risky.m.name} só nocauteia com crítico (${Math.round(risky.ko * 100)}%)${chipTip}`, ballPct, danger };
   const st = !foe.statusEffect ? status[0] : undefined;
-  if (st) return { ...base, step: "status", moveName: st.name, leave: null, koChance: 0, tip: "Todo golpe de dano pode nocautear; use status e jogue a bola", ballPct, danger };
-  if (risky && risky.ko < 0.5 && !(ballPct !== null && ballPct >= 0.3)) return { ...base, step: "weaken", moveName: risky.m.name, leave: leaveOf(risky.d), koChance: risky.ko, tip: `Golpe mais fraco, ${Math.round(risky.ko * 100)}% de chance de nocautear${chipTip}`, ballPct, danger };
-  return ball("Qualquer golpe pode nocautear: jogue a bola já");
+  if (st) return { ...base, step: "status", moveName: st.name, leave: null, koChance: 0, tip: tx("Todo golpe de dano pode nocautear; use status e jogue a bola"), ballPct, danger };
+  if (risky && risky.ko < 0.5 && !(ballPct !== null && ballPct >= 0.3)) return { ...base, step: "weaken", moveName: risky.m.name, leave: leaveOf(risky.d), koChance: risky.ko, tip: tx`Golpe mais fraco, ${Math.round(risky.ko * 100)}% de chance de nocautear${chipTip}`, ballPct, danger };
+  return ball(tx("Qualquer golpe pode nocautear: jogue a bola já"));
 }
 
 const CATCH_RANK = (s: CatchStep) => (s.step === "ball" ? 4 : s.step === "weaken" && s.koChance === 0 ? 3 : s.step === "status" ? 2 : s.step === "weaken" ? 1 : 0);
@@ -1154,13 +1156,13 @@ function catchPlanner(b: BattleSnap, foe: MonSnap, dmg: DmgFn, eff: EffFn, ctx: 
   const { plan, switchTo, actor } = pick;
   const ballName = plan.ball ? ["Poké", "Great", "Ultra", "Rogue", "Master"][plan.ball.i] : "";
   const common = { ...base, ballPct: plan.ball?.p ?? null, ball: plan.ball?.i ?? null, seq: plan.seq, planPct: plan.p, throws: plan.throws, danger: false, risk: plan.risk };
-  const tipEnd = `${plan.seq.replace(/●/, `${ballName} Ball`)}\n${chanceText(plan.p)} jogando até ${plan.throws} ${plan.throws === 1 ? "bola" : "bolas"}, ~${String(Math.max(1, Math.round(plan.balls * 10) / 10)).replace(".", ",")} em média`;
+  const tipEnd = `${plan.seq.replace(/●/, `${ballName} Ball`)}\n${tx`${chanceText(plan.p)} jogando até ${plan.throws} ${plan.throws === 1 ? tx("bola") : tx("bolas")}, ~${num(Math.max(1, Math.round(plan.balls * 10) / 10))} em média`}`;
   if (switchTo) {
-    return { actor, step: { ...common, step: "switch", moveName: plan.first?.label ?? null, leave: null, koChance: 0, switchTo: { uid: switchTo.uid, name: switchTo.name }, tip: `Troque para ${switchTo.name}, que prepara melhor\nDepois ${tipEnd}` } };
+    return { actor, step: { ...common, step: "switch", moveName: plan.first?.label ?? null, leave: null, koChance: 0, switchTo: { uid: switchTo.uid, name: switchTo.name }, tip: `${tx`Troque para ${switchTo.name}, que prepara melhor`}\n${tx`Depois ${tipEnd}`}` } };
   }
   const f = plan.first;
-  if (!f) return { actor, step: { ...common, step: "ball", moveName: null, leave: null, koChance: 0, tip: `Bola já\n${tipEnd}` } };
-  return { actor, step: { ...common, step: f.kind, moveName: f.label, leave: f.leave, koChance: f.ko, tip: `${f.label} primeiro\n${tipEnd}` } };
+  if (!f) return { actor, step: { ...common, step: "ball", moveName: null, leave: null, koChance: 0, tip: `${tx("Bola já")}\n${tipEnd}` } };
+  return { actor, step: { ...common, step: f.kind, moveName: f.label, leave: f.leave, koChance: f.ko, tip: `${tx`${f.label} primeiro`}\n${tipEnd}` } };
 }
 
 function verdictOf(o: Opt, inc: Incoming): Verdict {
@@ -1192,7 +1194,7 @@ export function recommend(b: BattleSnap, dmg: DmgFn, eff: EffFn, catchUids: Set<
     const lead = planned ? steps.find((x) => x.me.uid === planned.actor.uid)! : [...steps].sort((x, y) => CATCH_RANK(y.s) - CATCH_RANK(x.s))[0];
     return steps.map(({ me, s }): MovePick => ({
       attackerUid: me.uid,
-      catchStep: me === lead.me ? withAlly(me, s, b, dmg) : { ...s, step: "hold", moveName: null, leave: null, koChance: 0, tip: "Na captura, só um ataca; este espera ou usa golpe sem dano" },
+      catchStep: me === lead.me ? withAlly(me, s, b, dmg) : { ...s, step: "hold", moveName: null, leave: null, koChance: 0, tip: tx("Na captura, só um ataca; este espera ou usa golpe sem dano") },
     }));
   }
   const spare = catchKeep(b, catchUids, catchCtx);

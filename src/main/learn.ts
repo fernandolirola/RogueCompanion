@@ -1,3 +1,4 @@
+import { tx } from "./i18n";
 import { moveTier, tierTip, type MoveTier } from "./movesets";
 import { DELAYED } from "./move-facts";
 import { EVO_GAIN, canEvolveWith, evoOf, evoWhen } from "./evo-moves";
@@ -21,7 +22,7 @@ export function bestSwap(mon: MonSnap, move: MoveSnap, others: MonSnap[], ctx: R
   if (mon.moves.some((m) => m.id === move.id)) return none;
   const now = setScore(sim, mon.moves);
   const can = canEvolveWith(mon, mon.moves), unlocks = !can && !!evoOf(mon, move);
-  const forEvo = `precisa dele para virar ${evoWhen(mon, move)}`;
+  const forEvo = tx`precisa dele para virar ${evoWhen(mon, move)}`;
   if (mon.moves.length < 4) {
     const set = [...mon.moves, move];
     const gain = Math.max(0, setScore(sim, set) - now);
@@ -59,7 +60,7 @@ function directSwap(sim: SetSim, mon: MonSnap, move: MoveSnap): Swap | null {
     const set = mon.moves.map((m) => (m === d ? move : m));
     if (canEvolveWith(mon, mon.moves) ? !canEvolveWith(mon, set) : evoOf(mon, move)) continue;
     const gain = setScore(sim, set) - now;
-    if (gain >= -SLACK && (!out || gain > out.gain)) out = { drop: d, gain, why: whyMove(sim, move, set), whyOut: "mesmo tipo, com menos poder" };
+    if (gain >= -SLACK && (!out || gain > out.gain)) out = { drop: d, gain, why: whyMove(sim, move, set), whyOut: tx("mesmo tipo, com menos poder") };
   }
   return out;
 }
@@ -77,13 +78,13 @@ export function adviseLearn(mon: MonSnap, move: MoveSnap, party: MonSnap[], ctx:
     return { name: mv.name, value: Math.max(0, Math.round((all - setScore(sim, set.filter((o) => o !== mv))) * 10)), isNew: mv === move, ...(evoOf(mon, mv) ? { evo: true } : {}), tier: t.tier, tierTip: tierTip(t, mon.name) };
   });
   const keep = mon.moves.find((m) => evoOf(mon, m)), key = keep ?? (evoOf(mon, move) ? move : undefined);
-  const evo = key && { evo: `${keep ? "Fique com" : "Aprenda"} ${key.name}: precisa dele para virar ${evoWhen(mon, key)}` };
+  const evo = key && { evo: tx`${keep ? tx("Fique com") : tx("Aprenda")} ${key.name}: precisa dele para virar ${evoWhen(mon, key)}` };
   const best = bestSwap(mon, move, others, ctx, sim), direct = directSwap(sim, mon, move);
   // Com ganhos parecidos sai a versão mais fraca do mesmo golpe, e os outros tipos ficam.
   const swap = direct && (best.gain < MIN_GAIN || direct.gain >= best.gain - SLACK) ? direct : best;
   // Fora isso, ganho menor que MIN_GAIN é ruído da simulação.
   if (!swap.drop || (swap !== direct && swap.gain < MIN_GAIN)) {
-    return { mon: mon.name, rows, replace: null, reason: `${move.name} não melhora os golpes de ${mon.name}.`, ...evo };
+    return { mon: mon.name, rows, replace: null, reason: tx`${move.name} não melhora os golpes de ${mon.name}.`, ...evo };
   }
   return { mon: mon.name, rows, replace: swap.drop.name, reason: `${move.name}: ${swap.why}. ${swap.drop.name}: ${swap.whyOut}.`, ...evo };
 }

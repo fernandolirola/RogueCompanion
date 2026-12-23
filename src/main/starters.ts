@@ -1,3 +1,4 @@
+import { lazy, tx } from "./i18n";
 import { passiveCandyCost, sum, PASSIVE_UNLOCKED_BIT } from "./constants";
 import { guideFor, strengthOf, type GuideRole } from "./guide";
 import { TYPE_CHART, typeEff } from "./type-chart";
@@ -38,8 +39,8 @@ export type TeamSuggestion = {
 export type TeamOpts = { max?: number; lockedIds?: number[]; pins?: number[]; bans?: number[]; variant?: number; hunt?: number[]; eternatus?: boolean; style?: TeamStyle | null;
   /** Garante um starter com Pokérus no time (o de nota mais alta que cabe), se nenhum já estiver. */
   pkrs?: boolean };
-const ROLE_TIPS: Record<string, string> = { Físico: "Ataque alto", Especial: "Ataque especial alto", Rápido: "Velocidade 100 ou mais", Tanque: "HP e defesas altos",
-  Suporte: "Enfraquece chefes com Leech Seed, Salt Cure ou status", Economia: "Traz itens ou dinheiro só por estar no time" };
+const ROLE_TIPS: Record<string, string> = lazy({ Físico: "Ataque alto", Especial: "Ataque especial alto", Rápido: "Velocidade 100 ou mais", Tanque: "HP e defesas altos",
+  Suporte: "Enfraquece chefes com Leech Seed, Salt Cure ou status", Economia: "Traz itens ou dinheiro só por estar no time" });
 
 function rolesOf(st: number[] | undefined): string[] {
   if (!st || st.length < 6) return [];
@@ -69,7 +70,7 @@ function scoreStarter(st: StarterInfo, dex: DexEntry, pokerus: boolean, hunted =
   const r = rate(final);
   const reasons: { tag: string; tip: string }[] = [];
   let score = r.v;
-  if (r.grade !== undefined && r.grade >= 85) reasons.push({ tag: "Forte", tip: `${final.name} entre os mais fortes do PokeRogue com o que você já liberou` });
+  if (r.grade !== undefined && r.grade >= 85) reasons.push({ tag: tx("Forte"), tip: tx`${final.name} entre os mais fortes do PokeRogue com o que você já liberou` });
   const guide = guideFor(st.id, unlocks);
   const roles = rolesOf(final.stats);
   if (guide) {
@@ -77,24 +78,24 @@ function scoreStarter(st: StarterInfo, dex: DexEntry, pokerus: boolean, hunted =
     const role = GUIDE_ROLE[guide.role];
     if (role && guide.ready) { score = Math.max(score, GUIDE_FLOOR[guide.tier]); roles.push(role); }
     const what = guide.why ? `: ${guide.why}` : "";
-    if (guide.ready) reasons.push({ tag: `Guia ${guide.tier}`, tip: `DexBattler ${guide.tier}${what}` });
-    else reasons.push({ tag: `Guia ${guide.tier}*`, tip: `DexBattler ${guide.tier}${what}. Falta liberar parte disso` });
+    if (guide.ready) reasons.push({ tag: tx`Guia ${guide.tier}`, tip: `DexBattler ${guide.tier}${what}` });
+    else reasons.push({ tag: tx`Guia ${guide.tier}*`, tip: tx`DexBattler ${guide.tier}${what}. Falta liberar parte disso` });
   }
   const ivs = sum(dex.ivs);
   score += (ivs / 186) * 8;
   if (ivs >= 150) reasons.push({ tag: `IV ${ivs}`, tip: `IVs ${ivs}/186` });
-  if (unlocks.passive) { score += 3; reasons.push({ tag: "Passiva", tip: "Passiva liberada" }); }
+  if (unlocks.passive) { score += 3; reasons.push({ tag: tx("Passiva"), tip: tx("Passiva liberada") }); }
   if (dex.abilityAttr & 4) score += 3;
   score += Math.min(4, st.eggMoves) * 0.75;
-  if (st.eggMoves >= 2) reasons.push({ tag: `Ovo ${st.eggMoves}`, tip: `${st.eggMoves} golpes de ovo liberados` });
+  if (st.eggMoves >= 2) reasons.push({ tag: tx`Ovo ×${st.eggMoves}`, tip: tx`${st.eggMoves} golpes de ovo liberados` });
   if (pokerus) score += 3;
   // Perto da passiva: usar na run rende os doces que faltam.
   const pCost = passiveCandyCost(st.cost);
   if (!(dex.passiveAttr & PASSIVE_UNLOCKED_BIT) && dex.candyCount >= pCost * 0.7) {
     score += 2;
-    reasons.push({ tag: dex.candyCount >= pCost ? "Liberar P" : "Quase P", tip: `${dex.candyCount}/${pCost} doces para a passiva` });
+    reasons.push({ tag: dex.candyCount >= pCost ? tx("Liberar P") : tx("Quase P"), tip: tx`${dex.candyCount}/${pCost} doces para a passiva` });
   }
-  if (hunted) { score += 10; reasons.push({ tag: "Caça", tip: "Na sua lista de caça: a run rende doces dele" }); }
+  if (hunted) { score += 10; reasons.push({ tag: tx("Caça"), tip: tx("Na sua lista de caça: a run rende doces dele") }); }
   return { id: st.id, name: st.name, iconKey: st.iconKey, iconFrame: st.iconFrame, cost: st.cost, score: Math.round(score),
     final: final.name, types: final.types, reasons, pokerus, roles };
 }
@@ -200,7 +201,7 @@ function buildPool(screen: StarterScreen, dex: Map<number, DexEntry>, o: PoolOpt
     }
     pool.push(p);
   }
-  const filter = monoType !== null ? `Só ${TYPE_LABELS[monoType] ?? "?"}` : gen !== undefined ? `Só geração ${gen}` : null;
+  const filter = monoType !== null ? tx`Só ${TYPE_LABELS[monoType] ?? "?"}` : gen !== undefined ? tx`Só geração ${gen}` : null;
   return { pool, filter };
 }
 

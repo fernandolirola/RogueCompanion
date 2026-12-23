@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "RogueCompanion",
-  "version": "0.2.0",
-  "description": "Painel de batalha, run, Dex e recompensas ao lado do PokeRogue.",
+  "version": "0.3.0",
+  "description": "Battle, run, Dex and rewards panel beside PokeRogue.",
   "permissions": [
     "storage"
   ],

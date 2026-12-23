@@ -15,11 +15,11 @@ It reads your current battle and suggests a move for each of your Pokémon, when
 </div>
 
 > [!NOTE]
-> The panel's text is in Brazilian Portuguese. The screenshots use sample teams and battles.
+> The panel is in English. You can switch it to Brazilian Portuguese in the ⚙ options. The screenshots use sample teams and battles.
 
 ## Features
 
-### Battle (Batalha)
+### Battle
 
 <img src="docs/images/plan.png" width="280" align="right" alt="Battle tab warning that Earthquake also hits the partner and suggesting Bulk Up before attacking">
 
@@ -30,7 +30,7 @@ It reads your current battle and suggests a move for each of your Pokémon, when
 - Shows the enemy's most dangerous attack and who on your team takes it best.
 - Marks enemies worth catching, such as a species missing from your Dex or one that would improve your team.
 
-The catch plan says whether to weaken the target first, which ball to throw and the chance of catching it. That chance allows for missed status moves and for the target waking up between throws. It does not allow for your own Pokémon fainting along the way.
+The catch plan says whether to weaken the target first, which ball to throw and the chance of catching it. That chance allows for missed status moves, for the target waking up between throws and for your own Pokémon fainting along the way.
 
 <br clear="right">
 
@@ -44,7 +44,7 @@ When another Pokémon on your team has a better matchup, the panel names it and 
 
 ### Team building
 
-On the starter screen, the panel suggests a team that fits your points. Click **＋** to add one Pokémon to your team in the game, or **Adicionar time** to add them all. Each one comes with the suggested nature and ability, picked from those you have unlocked. You still review the team and start the run yourself.
+On the starter screen, the panel suggests a team that fits your points. Click **＋** to add one Pokémon to your team in the game, or **Add team** to add them all. Each one comes with the suggested nature and ability, picked from those you have unlocked. You still review the team and start the run yourself.
 
 ### Double battles
 
@@ -75,11 +75,19 @@ The Run tab, shown at the top of this page, has:
 - Search by the name of an evolution: "Blastoise" finds Squirtle.
 - Open a starter to see its evolution tree, what you have left to unlock and which biomes it appears in.
 
-### Rewards (Recompensas)
+### Rewards
 
 <img src="docs/images/rewards.png" width="280" align="right" alt="Rewards tab recommending Leftovers and a Hyper Potion from the shop">
 
 After a battle, the panel rates each reward for your current team, says whether a reroll is worth the money and points out useful items in the shop.
+
+<br clear="right">
+
+### Mystery events
+
+<img src="docs/images/training.png" width="280" align="right" alt="Training Session event recommending the Medium option, with the nature to pick for Garchomp, Charizard and Blastoise">
+
+When a mystery event appears, the panel suggests which option to pick. In a Training Session it also lists the nature or ability to choose for each Pokémon.
 
 <br clear="right">
 
@@ -93,7 +101,7 @@ Press <kbd>Alt</kbd>+<kbd>C</kbd> to shrink the panel to a strip that shows only
 
 The extension is not on the Chrome Web Store, so you load it by hand.
 
-1. Get the `RogueCompanion` folder. Either extract the zip you were sent, or [build it from source](#development), which creates a folder called `dist`.
+1. Get the `RogueCompanion` folder. Either download the zip from the [latest release](https://github.com/fernandolirola/RogueCompanion/releases/latest) and extract it, or [build it from source](#development), which creates a folder called `dist`.
 2. Open `chrome://extensions`.
 3. Turn on **Developer mode** in the top right corner.
 4. Click **Load unpacked** and pick the folder that contains `manifest.json`.
@@ -105,9 +113,9 @@ Keep the folder where it is, because Chrome loads the extension from there.
 
 A gold dot on the ⚙ button means there is a new version. Open the options and follow the steps there:
 
-1. Click **Baixar** to download the zip.
+1. Click **Download** to get the zip.
 2. Extract it and copy the `RogueCompanion` folder over your old one and replace the files.
-3. Click **Recarregar extensão**.
+3. Click **Reload extension**.
 4. Reload the game page, ideally between battles.
 
 ## Keyboard shortcuts
@@ -118,7 +126,7 @@ A gold dot on the ⚙ button means there is a new version. Open the options and 
 | <kbd>Alt</kbd>+<kbd>C</kbd> | Turn compact mode on or off |
 | <kbd>Alt</kbd>+<kbd>R</kbd> | Show or hide the panel |
 
-The ⚙ button opens the options: sounds for shinies and good catches, card art in the Dex, and export or import of your settings. The panel can sit at the side of the game or float over it.
+The ⚙ button opens the options: the language, sounds for shinies and good catches, card art in the Dex, and export or import of your settings. The panel can sit at the side of the game or float over it.
 
 ## Privacy and fair play
 
@@ -126,7 +134,7 @@ The ⚙ button opens the options: sounds for shinies and good catches, card art 
 - Settings and run history stay in your browser.
 - The extension asks GitHub at most once an hour whether there is a new version. The request contains nothing about you or your game.
 - Card art is off by default. When you turn it on, the extension downloads card images from public image sites.
-- Enemy IVs, nature and moves that the game hides stay hidden unless you turn on **Mostrar informação escondida**. The panel warns you that this amounts to cheating, and the option never works in the Daily Run.
+- Enemy IVs, nature and moves that the game hides stay hidden unless you turn on **Show hidden information**. The panel warns you that this amounts to cheating, and the option never works in the Daily Run.
 
 ## If something stops working
 
@@ -140,7 +148,6 @@ You need Node.js 20 or newer.
 npm ci
 npm run build      # writes the extension to dist/
 npm run typecheck
-npm test
 npm run pack       # builds and writes the zip to release/
 ```
 
@@ -149,9 +156,8 @@ npm run pack       # builds and writes the zip to release/
 | `src/main` | Reads the game, calculates the suggestions and draws the panel |
 | `src/isolated` | Saves settings and run history in the browser |
 | `src/background.ts` | Downloads and caches the optional card art |
-| `tests` | Tests that run without the game |
 | `tools` | Scripts that generate the data files and the panel previews |
-| `docs` | Design notes, in Portuguese |
+| `docs` | Images used on this page |
 
 To retake the screenshots on this page, run `node tools/preview/shoot.mjs --readme`. Set `PW_CHROME` to the path of your Chrome or Chromium executable first.
 

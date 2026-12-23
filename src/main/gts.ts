@@ -1,4 +1,5 @@
 // Encontro GTS: nota de cada oferta pelo que entra no time menos o que sai.
+import { tx } from "./i18n";
 import { linePower, teamFit } from "./catch-suggest";
 import { teamPower } from "./moveset";
 import type { DexCompare } from "./dex-compare";
@@ -34,7 +35,7 @@ export function rankGts(groups: GtsGroup[], party: MonSnap[], lines: StarterInfo
       const ivSum = o.ivs ? o.ivs.reduce((a, v) => a + v, 0) : null;
       const cmp = dex(o);
       const f = team && lines ? teamFit(o.speciesId, rest, team, lines) : null;
-      const fit = f ? [f.covers.length ? `cobre ${labels(f.covers)}` : "", f.resists.length ? `resiste a ${labels(f.resists)}` : ""].filter(Boolean).join(", ") : null;
+      const fit = f ? [f.covers.length ? tx`cobre ${labels(f.covers)}` : "", f.resists.length ? tx`resiste a ${labels(f.resists)}` : ""].filter(Boolean).join(", ") : null;
       const verdict = cmp?.nature?.rank.verdict ?? null;
       const score = (linePower(o, lines) - linePower(g.mine, lines)) * 1.5 - (carry ? 2 : 0)
         + (f ? Math.min(2.5, f.fit * 0.25) : 0)

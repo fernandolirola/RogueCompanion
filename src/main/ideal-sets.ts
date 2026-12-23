@@ -1,4 +1,5 @@
 // Set ideal do time em segundo plano: a busca roda em fatias curtas entre os quadros, com cache por Pokémon.
+import { getLang } from "./i18n";
 import { EVO_NEAR } from "./evo-moves";
 import { idealSetSteps, type IdealSet, type RunCtx } from "./moveset";
 import type { MonSnap, MoveSnap } from "./types";
@@ -37,7 +38,7 @@ export function createIdealSets(schedule: (f: () => void, ms: number) => void = 
       let pending = 0;
       for (const m of party) {
         const others = party.filter((p) => p !== m);
-        const key = JSON.stringify([m.speciesId, m.moves.map((x) => x.id), Math.floor(m.level / 5), m.evoNeeds?.map((n) => [n.move, n.type, n.level - m.level <= EVO_NEAR, n.level <= m.level]), m.nature, m.abilities, m.items, band, ctx.modeId, others.map((o) => o.moves.map((x) => x.type))]);
+        const key = JSON.stringify([getLang(), m.speciesId, m.moves.map((x) => x.id), Math.floor(m.level / 5), m.evoNeeds?.map((n) => [n.move, n.type, n.level - m.level <= EVO_NEAR, n.level <= m.level]), m.nature, m.abilities, m.items, band, ctx.modeId, others.map((o) => o.moves.map((x) => x.type))]);
         const old = done.get(m.uid);
         // Enquanto recalcula, mostra o resultado antigo só se os golpes ainda são os mesmos.
         const same = old?.set && m.moves.length && old.set.moves.filter((x) => !x.isNew).every((x) => m.moves.some((y) => y.id === x.move.id)) && old.set.swaps.every((w) => m.moves.some((y) => y.id === w.out.id));

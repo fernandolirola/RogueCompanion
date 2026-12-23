@@ -1,3 +1,4 @@
+import { getLang, setLang, tx } from "./i18n";
 import { captureScene, isBattleScene } from "./capture";
 import { createAdapter, type Adapter } from "./adapter";
 import { PHASE, sum } from "./constants";
@@ -51,9 +52,9 @@ type LoopDeps = {
 
 /** Guarda só o último resultado; refaz quando alguma dependência muda. */
 function memoLast<T>(): (deps: unknown[], make: () => T) => T {
-  let last: { deps: unknown[]; value: T } | null = null;
+  let last: { deps: unknown[]; value: T; lang: string } | null = null;
   return (deps, make) => {
-    if (!last || last.deps.length !== deps.length || last.deps.some((d, i) => d !== deps[i])) last = { deps, value: make() };
+    if (!last || last.lang !== getLang() || last.deps.length !== deps.length || last.deps.some((d, i) => d !== deps[i])) last = { deps, value: make(), lang: getLang() };
     return last.value;
   };
 }
@@ -342,7 +343,7 @@ function createLoop(deps: LoopDeps) {
   });
   bindRunActions(panel.body("run"), () => tracker.current(), () => past);
   const ADD_FAIL = {
-    full: "o time já tem 6", points: "faltam pontos", refused: "o jogo recusou (desafio ou Pokémon não capturado)", busy: "feche o menu aberto no jogo e tente de novo",
+    full: tx("o time já tem 6"), points: tx("faltam pontos"), refused: tx("o jogo recusou (desafio ou Pokémon não capturado)"), busy: tx("feche o menu aberto no jogo e tente de novo"),
   } as const;
   /** Põe os sugeridos no time do jogo, um por vez: cada um espera o jogo carregar o anterior. */
   const addStarters = async (list: { id: number; name: string }[]) => {
@@ -359,7 +360,7 @@ function createLoop(deps: LoopDeps) {
       }
     } catch (e) {
       console.warn("[RogueCompanion] adicionar ao time", e);
-      failed.push("Não consegui adicionar. O jogo pode ter sido atualizado");
+      failed.push(tx("Não consegui adicionar. O jogo pode ter sido atualizado"));
     }
     addUi.adding = false;
     addUi.addMsg = failed.length ? `${failed.join(". ")}.` : "";
@@ -440,12 +441,12 @@ function createLoop(deps: LoopDeps) {
   let broken: string[] = [];
   function checkHealth(phase: string | null, raw: BattleSnap | null): void {
     let problem: string | null = null;
-    if (phase === null) problem = "Não consigo ler a fase do jogo.";
-    else if (phase === "CommandPhase" && !raw) problem = "Em batalha, mas não consigo ler a batalha.";
-    else if (raw && [...raw.player, ...raw.enemy].some((m) => m.baseStats.length !== 6 || !m.types.length)) problem = "Dados de Pokémon incompletos.";
-    else if (raw && raw.player.some((m) => !m.moves.length)) problem = "Não consigo ler os golpes do seu time.";
+    if (phase === null) problem = tx("Não consigo ler a fase do jogo.");
+    else if (phase === "CommandPhase" && !raw) problem = tx("Em batalha, mas não consigo ler a batalha.");
+    else if (raw && [...raw.player, ...raw.enemy].some((m) => m.baseStats.length !== 6 || !m.types.length)) problem = tx("Dados de Pokémon incompletos.");
+    else if (raw && raw.player.some((m) => !m.moves.length)) problem = tx("Não consigo ler os golpes do seu time.");
     badReads = problem ? badReads + 1 : 0;
-    panel.setHealth(badReads >= 6 ? `${problem} O jogo pode ter sido atualizado; as sugestões podem estar erradas.` : brokenText(broken));
+    panel.setHealth(badReads >= 6 ? tx`${problem} O jogo pode ter sido atualizado; as sugestões podem estar erradas.` : brokenText(broken));
   }
   /** Partes que somem caladas quando o jogo muda por dentro: uma conferência por segundo, até cada uma funcionar. */
   function checkParts(phase: string | null, raw: BattleSnap | null): void {
@@ -453,22 +454,32 @@ function createLoop(deps: LoopDeps) {
     checkedAt = Date.now();
     const starters = phase === "SelectStarterPhase", playing = !!raw;
     broken = selfCheck([
-      { label: "lista da Dex", ok: () => (starters || playing ? adapter.listDex().length > 0 : null) },
-      { label: "linhas evolutivas", ok: () => (starters || playing ? !!adapter.readSpeciesLines()?.some((l) => l.evos.length) : null) },
-      { label: "níveis de evolução", ok: () => (playing ? !!(evoTable ??= adapter.readEvolutions() ?? null) : null) },
-      { label: "biomas", ok: () => (playing ? !!biomeTable : null) },
-      { label: "sugestão de time", ok: () => (starters ? !!adapter.readStarterScreen() && adapter.readStarters().some((x) => x.cost > 0) : null) },
-      { label: "adicionar ao time", ok: () => (starters ? adapter.canAddStarter() : null) },
-      { label: "recompensas", ok: () => (phase === PHASE.rewards ? !!adapter.readRewardOptions()?.length : null) },
-      { label: "cálculo de dano do jogo", ok: () => {
+      { label: tx("lista da Dex"), ok: () => (starters || playing ? adapter.listDex().length > 0 : null) },
+      { label: tx("linhas evolutivas"), ok: () => (starters || playing ? !!adapter.readSpeciesLines()?.some((l) => l.evos.length) : null) },
+      { label: tx("níveis de evolução"), ok: () => (playing ? !!(evoTable ??= adapter.readEvolutions() ?? null) : null) },
+      { label: tx("biomas"), ok: () => (playing ? !!biomeTable : null) },
+      { label: tx("sugestão de time"), ok: () => (starters ? !!adapter.readStarterScreen() && adapter.readStarters().some((x) => x.cost > 0) : null) },
+      { label: tx("adicionar ao time"), ok: () => (starters ? adapter.canAddStarter() : null) },
+      { label: tx("recompensas"), ok: () => (phase === PHASE.rewards ? !!adapter.readRewardOptions()?.length : null) },
+      { label: tx("cálculo de dano do jogo"), ok: () => {
         const me = raw?.player[0], foe = raw?.enemy[0], m = me?.moves.find((x) => x.category !== 2);
         return phase === "CommandPhase" && me && foe && m ? adapter.simulateDamage(me.uid, foe.uid, m.id) !== null : null;
       } },
     ]);
   }
 
+  let drawnLang = getLang();
   function tick(): void {
     newTick();
+    if (drawnLang !== getLang()) {
+      // Textos guardados no outro idioma: refaz tudo que aparece na tela.
+      drawnLang = getLang();
+      for (const k of Object.keys(lastSig)) delete lastSig[k as Tab];
+      learnCache = null;
+      detailCache = null;
+      sheetCache.clear();
+      checkedAt = 0;
+    }
     tryBiomes();
     try {
       const s = deps.getSettings();
@@ -568,7 +579,7 @@ function createLoop(deps: LoopDeps) {
       }
 
       const mini = (html: string) => { if (s.compact) panel.setMini(html); };
-      const learnMini = learn && miniNote(learn.replace ?? "Não vale aprender", learn.replace ? "Golpe novo no lugar de" : "Golpe novo");
+      const learnMini = learn && miniNote(learn.replace ?? tx("Não vale aprender"), learn.replace ? tx("Golpe novo no lugar de") : tx("Golpe novo"));
       if (tab === "battle") {
         if (!battle) {
           const pins = s.starterPins ?? [];
@@ -582,9 +593,9 @@ function createLoop(deps: LoopDeps) {
           const enc = phase === "MysteryEncounterPhase" ? adapter.readEncounter() ?? null : null;
           const me = enc ? adviseEncounter(enc, adapter.readParty(), adapter.readRewardContext().money, (adapter.readCatchContext().balls ?? []).reduce((x, y) => x + y, 0)) : null;
           const trade = gts?.flatMap((r) => r.offers.filter((o) => o.best).map((o) => `${r.mine.name} → ${o.mon.name}`))[0];
-          mini(learnMini ?? (gts ? miniNote(trade ?? "Não troque ninguém", "GTS") : me ? miniNote(me.label, me.name) : miniMessage("Nenhuma batalha agora")));
+          mini(learnMini ?? (gts ? miniNote(trade ?? tx("Não troque ninguém"), "GTS") : me ? miniNote(me.label, me.name) : miniMessage(tx("Nenhuma batalha agora"))));
           draw("battle", JSON.stringify(["none", next, learn, team, tiers, starterUi, addUi, pins, builds, gts, me]), () => encounterSection(me) + gtsSection(gts, assets) + buildSection(builds, assets) + starterSection(team, assets, { ...starterUi, pins, canHunt: hunt.length > 0, canPkrs: pokerus.length > 0, canAdd: team !== undefined && adapter.canAddStarter(), ...addUi }, tiers) + learnSection(learn) + nextBiomeSection(next)
-            + (learn || team !== undefined || gts || me ? "" : emptyState(assets, "pb", "Nenhuma batalha agora. O painel atualiza sozinho quando um inimigo aparecer.")));
+            + (learn || team !== undefined || gts || me ? "" : emptyState(assets, "pb", tx("Nenhuma batalha agora. O painel atualiza sozinho quando um inimigo aparecer."))));
         } else {
           const eff = (def: MonSnap, type: number, atk: MonSnap) => adapter.effectiveness(def.uid, type, atk.uid, !allow);
           const damage = damageWith(allow);
@@ -618,14 +629,14 @@ function createLoop(deps: LoopDeps) {
                 // Time cheio: só vale se entra no lugar de alguém e o time fica melhor (atributos, IVs, cobertura, fraquezas).
                 if (party.length >= 6) {
                   const up = upgradeFor(f, party, lines);
-                  if (up) fits.set(f.uid, `No lugar de ${up.out.name} | ${swapLines(up).slice(1).join("\n")}`);
+                  if (up) fits.set(f.uid, tx`No lugar de ${up.out.name} | ${swapLines(up).slice(1).join("\n")}`);
                   continue;
                 }
                 const fit = teamFit(f.speciesId, party, tm, lines);
                 // Só sugere quem fica forte: forma final com total alto.
                 if (!fit || fit.bst < 420) continue;
-                const what = [fit.stage !== f.name ? `Evolui para ${fit.stage}` : "", fit.covers.length ? `Cobre ${typeNames(fit.covers)}` : "", fit.resists.length ? `Resiste a ${typeNames(fit.resists)}` : ""].filter(Boolean).join("\n");
-                fits.set(f.uid, `Bom pro time | ${what}`);
+                const what = [fit.stage !== f.name ? tx`Evolui para ${fit.stage}` : "", fit.covers.length ? tx`Cobre ${typeNames(fit.covers)}` : "", fit.resists.length ? tx`Resiste a ${typeNames(fit.resists)}` : ""].filter(Boolean).join("\n");
+                fits.set(f.uid, tx`Bom pro time | ${what}`);
               }
             }
             // Bipe mais grave, uma vez por inimigo, para captura boa pro time ou da lista de caça.
@@ -662,7 +673,7 @@ function createLoop(deps: LoopDeps) {
               body.querySelectorAll<HTMLElement>(".hp i[data-to]").forEach((i) => { i.style.width = `${i.dataset.to}%`; });
             }));
           }
-          mini(learnMini ?? (battleMini || miniMessage("Sem jogada sugerida")));
+          mini(learnMini ?? (battleMini || miniMessage(tx("Sem jogada sugerida"))));
         }
       } else if (tab === "run") {
         const party = adapter.readParty();
@@ -699,12 +710,12 @@ function createLoop(deps: LoopDeps) {
         const cost = scored ? adapter.readRerollCost() ?? null : null;
         const reroll = cost != null ? { cost, money: ctx.money } : null;
         const top = scored?.filter((x) => x.source === "reward").sort((a, b) => b.score - a.score)[0];
-        mini(top ? miniNote(top.name, "Recompensa", top.score >= RECOMMEND_SCORE ? "" : "dimmed") : miniMessage("Lendo as recompensas…"));
+        mini(top ? miniNote(top.name, tx("Recompensa"), top.score >= RECOMMEND_SCORE ? "" : "dimmed") : miniMessage(tx("Lendo as recompensas…")));
         draw("rewards", JSON.stringify([scored, held, reroll]), () => renderRewards(scored, held, assets, reroll));
       }
     } catch (e) {
       for (const k of Object.keys(lastSig)) delete lastSig[k as Tab];
-      panel.showMessage(READ_ERROR);
+      panel.showMessage(tx(READ_ERROR));
       console.warn("[RogueCompanion]", e);
     }
   }
@@ -741,20 +752,21 @@ export async function start(): Promise<void> {
   if (document.readyState !== "complete") await new Promise((r) => addEventListener("load", r, { once: true }));
   const settings = await loadSettings();
   let current: Settings = settings;
+  setLang(settings.lang === "pt" ? "pt" : "en");
   let loop: ReturnType<typeof createLoop> | null = null;
   const panel = mountPanel({
     settings,
     save: saveSettings,
-    onSettings: (s) => { current = s; },
+    onSettings: (s) => { const other = s.lang !== current.lang; current = s; if (other) loop?.tick(); },
     onTab: (tab) => loop?.userPickedTab(tab),
     app: document.getElementById("app"),
   });
-  panel.setBody(panel.currentTab(), LOADING_HTML);
+  panel.setBody(panel.currentTab(), loadingHtml());
 
-  const scene = await captureWithRetry(() => captureScene(isBattleScene), () => panel.showMessage(READ_ERROR));
+  const scene = await captureWithRetry(() => captureScene(isBattleScene), () => panel.showMessage(tx(READ_ERROR)));
   let adapter: ReturnType<typeof createAdapter> | null = null;
   try { if (scene) adapter = createAdapter(scene); } catch { /* mostra a mensagem abaixo */ }
-  if (!adapter) { panel.showMessage(READ_ERROR); return; }
+  if (!adapter) { panel.showMessage(tx(READ_ERROR)); return; }
 
   const assets = createAssets(adapter.textures(), adapter.windowType());
   panel.setContext({ game: adapter.game(), theme: { windowImage: assets.windowImage(), colors: assets.windowColors() } });
@@ -764,7 +776,7 @@ export async function start(): Promise<void> {
   setInterval(() => loop!.tick(), TICK_MS);
 }
 
-const LOADING_HTML = `<div class="skel" role="status" aria-label="Procurando o jogo"><i></i><i></i><i class="short"></i><i></i><i class="short"></i></div>`;
+const loadingHtml = () => `<div class="skel" role="status" aria-label="${tx("Procurando o jogo")}"><i></i><i></i><i class="short"></i><i></i><i class="short"></i></div>`;
 
 if (location.hostname === "pokerogue.net") {
   void start();

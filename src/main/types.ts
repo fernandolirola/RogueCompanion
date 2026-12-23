@@ -113,6 +113,8 @@ export type RewardOption = {
   boostType?: number; stat?: number; teraType?: number;
   /** ModifierTier: 0 comum, 1 ótimo, 2 ultra, 3 rogue, 4 master, 5 luxo. */
   tier?: number;
+  /** Item de evolução: no que cada membro (uid) vira com este item, pela regra do jogo. */
+  evolves?: Record<number, { name: string; bst: number }>;
   /** Mentas: uids cujo starter ganharia essa natureza na Dex. */
   unlocksFor?: number[];
 };

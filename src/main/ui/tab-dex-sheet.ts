@@ -1,3 +1,4 @@
+import { num, tx } from "../i18n";
 import { DEX_FEMALE_BIT, DEX_FORM_FIRST_BIT, DEX_MALE_BIT, DEX_SHINY_BIT, DEX_VARIANT2_BIT, DEX_VARIANT3_BIT, PASSIVE_UNLOCKED_BIT, biomeName, passiveCandyCost } from "../constants";
 import type { BiomeChance, Route } from "../biomes";
 import { TOD_NAMES } from "../biomes";
@@ -13,14 +14,14 @@ export type SheetRoutes = { biome: number; withMap: Route | null; withoutMap: Ro
 function fmtPct(p: number): string {
   const v = p * 100;
   if (v > 0 && v < 0.1) return "<0,1%";
-  return `${v >= 10 ? Math.round(v) : v.toFixed(1).replace(".", ",")}%`;
+  return `${v >= 10 ? Math.round(v) : num(v.toFixed(1))}%`;
 }
 
 
 function routeRow(kind: string, tip: string, r: Route | null, extra = ""): string {
-  if (!r) return `<div class="rt"><span class="rt-k" title="${esc(tip)}">${kind}</span><span class="meta">sem caminho</span></div>`;
-  const chips = r.steps.map((st) => `<span class="rt-b${st.chance < 0.999 ? " maybe" : ""}"${st.chance < 0.999 ? ` title="Ligação aparece ${fmtPct(st.chance)} das vezes"` : ""}>${esc(biomeName(st.biome))}${st.chance < 0.999 ? `<small>${fmtPct(st.chance)}</small>` : ""}</span>`);
-  return `<div class="rt"><div class="rt-k" title="${esc(tip)}">${kind}<span class="rt-w" title="Chega na onda ${r.arriveWave}${extra}">${r.arriveWave}</span></div>`
+  if (!r) return `<div class="rt"><span class="rt-k" title="${esc(tip)}">${kind}</span><span class="meta">${tx("sem caminho")}</span></div>`;
+  const chips = r.steps.map((st) => `<span class="rt-b${st.chance < 0.999 ? " maybe" : ""}"${st.chance < 0.999 ? ` title="${tx`Ligação aparece ${fmtPct(st.chance)} das vezes`}"` : ""}>${esc(biomeName(st.biome))}${st.chance < 0.999 ? `<small>${fmtPct(st.chance)}</small>` : ""}</span>`);
+  return `<div class="rt"><div class="rt-k" title="${esc(tip)}">${kind}<span class="rt-w" title="${tx`Chega na onda ${r.arriveWave}${extra}`}">${r.arriveWave}</span></div>`
     + `<div class="rt-p">${chips.join('<i aria-hidden="true">›</i>')}</div></div>`;
 }
 
@@ -35,39 +36,39 @@ function progressHtml(d: SpeciesDetail): string {
   const c = d.caughtAttr;
   const got = c !== 0n;
   // Captura: capturado, shiny 1-3 nas cores do jogo e gêneros (bits de DexAttr).
-  const cap: [boolean, string, string, string][] = [[got, "cap", "Capturado", "●"], [has(c, DEX_SHINY_BIT), "s1", "Shiny", "✦"]];
-  if (d.variants[1]) cap.push([has(c, DEX_VARIANT2_BIT), "s2", "Shiny variante 2", "✦"]);
-  if (d.variants[2]) cap.push([has(c, DEX_VARIANT3_BIT), "s3", "Shiny variante 3", "✦"]);
-  if (d.malePercent !== null && d.malePercent > 0) cap.push([has(c, DEX_MALE_BIT), "g", "Macho", "♂"]);
-  if (d.malePercent !== null && d.malePercent < 100) cap.push([has(c, DEX_FEMALE_BIT), "g", "Fêmea", "♀"]);
-  let h = tile("Captura", cap.filter((x) => x[0]).length, cap.length, `<div class="pg-row">${cap.map(([on, cls, tip, t]) => dot(on, `big ${cls}`, `${tip}${on ? "" : " (falta)"}`, t)).join("")}</div>`);
+  const cap: [boolean, string, string, string][] = [[got, "cap", tx("Capturado"), "●"], [has(c, DEX_SHINY_BIT), "s1", "Shiny", "✦"]];
+  if (d.variants[1]) cap.push([has(c, DEX_VARIANT2_BIT), "s2", tx("Shiny variante 2"), "✦"]);
+  if (d.variants[2]) cap.push([has(c, DEX_VARIANT3_BIT), "s3", tx("Shiny variante 3"), "✦"]);
+  if (d.malePercent !== null && d.malePercent > 0) cap.push([has(c, DEX_MALE_BIT), "g", tx("Macho"), "♂"]);
+  if (d.malePercent !== null && d.malePercent < 100) cap.push([has(c, DEX_FEMALE_BIT), "g", tx("Fêmea"), "♀"]);
+  let h = tile(tx("Captura"), cap.filter((x) => x[0]).length, cap.length, `<div class="pg-row">${cap.map(([on, cls, tip, t]) => dot(on, `big ${cls}`, `${tip}${on ? "" : ` ${tx("(falta)")}`}`, t)).join("")}</div>`);
 
   const missing = missingNatures(d.natureAttr);
   const nat = 25 - missing.length;
-  h += tile("Naturezas", nat, 25, `<div class="pg-bar"><i style="width:${(nat / 25) * 100}%"></i></div>`, missing.length && missing.length < 25 ? `Faltam: ${missing.join(", ")}` : "");
+  h += tile(tx("Naturezas"), nat, 25, `<div class="pg-bar"><i style="width:${(nat / 25) * 100}%"></i></div>`, missing.length && missing.length < 25 ? tx`Faltam: ${missing.join(", ")}` : "");
 
-  const ab: [boolean, string, string][] = [[(d.abilityAttr & 1) !== 0, "1", "Habilidade 1"]];
-  if (d.hasAbility2) ab.push([(d.abilityAttr & 2) !== 0, "2", "Habilidade 2"]);
-  if (d.hasHidden) ab.push([(d.abilityAttr & 4) !== 0, "H", "Habilidade oculta"]);
-  h += tile("Habilidades", ab.filter((x) => x[0]).length, ab.length, `<div class="pg-row">${ab.map(([on, t, tip]) => dot(on, "slot", tip, t)).join("")}</div>`);
+  const ab: [boolean, string, string][] = [[(d.abilityAttr & 1) !== 0, "1", tx("Habilidade 1")]];
+  if (d.hasAbility2) ab.push([(d.abilityAttr & 2) !== 0, "2", tx("Habilidade 2")]);
+  if (d.hasHidden) ab.push([(d.abilityAttr & 4) !== 0, "H", tx("Habilidade oculta")]);
+  h += tile(tx("Habilidades"), ab.filter((x) => x[0]).length, ab.length, `<div class="pg-row">${ab.map(([on, t, tip]) => dot(on, "slot", tip, t)).join("")}</div>`);
 
   const passive = (d.passiveAttr & PASSIVE_UNLOCKED_BIT) !== 0;
   const cost = d.cost ? passiveCandyCost(d.cost) : null;
   const candyPct = passive ? 100 : cost ? Math.min(100, (d.candyCount / cost) * 100) : 0;
-  h += tile("Passiva", passive ? 1 : 0, 1, passive ? `<div class="pg-ok">✓ Liberada</div>` : `<div class="pg-candy"><b>${d.candyCount}</b><small>/${cost ?? "?"}</small></div><div class="pg-bar"><i style="width:${candyPct}%"></i></div>`,
-    passive ? "" : `${d.candyCount} de ${cost ?? "?"} doces para a passiva`);
+  h += tile(tx("Passiva"), passive ? 1 : 0, 1, passive ? `<div class="pg-ok">${tx("✓ Liberada")}</div>` : `<div class="pg-candy"><b>${d.candyCount}</b><small>/${cost ?? "?"}</small></div><div class="pg-bar"><i style="width:${candyPct}%"></i></div>`,
+    passive ? "" : tx`${d.candyCount} de ${cost ?? "?"} doces para a passiva`);
 
   const max = d.ivs.filter((v) => v === 31).length;
   h += tile("IVs", got ? max : 0, 6, `<div class="pg-ivs">${d.ivs.map((v, i) => `<span title="${STAT_LABELS[i]} ${v}"><i class="${v === 31 ? "max" : v >= 25 ? "hi" : ""}" style="height:${got ? Math.max(8, (v / 31) * 100) : 0}%"></i><b>${got ? v : "-"}</b><small>${STAT_LABELS[i]}</small></span>`).join("")}</div>`, "", true);
 
   const eggs = popcount(d.eggMoves & 15);
   const red = Math.min(2, d.valueReduction);
-  h += tile("Golpes de ovo", eggs, 4, `<div class="pg-row">${[0, 1, 2, 3].map((k) => dot((d.eggMoves & (1 << k)) !== 0, "pg-egg", `Golpe de ovo ${k + 1}`, "<b></b>")).join("")}</div>`);
-  h += tile("Custo", red, 2, `<div class="pg-row">${[0, 1].map((k) => dot(k < red, "slot", `Redução de custo ${k + 1}`, "−1")).join("")}</div>`, d.cost !== null ? `Custo atual ${d.cost}` : "");
+  h += tile(tx("Golpes de ovo"), eggs, 4, `<div class="pg-row">${[0, 1, 2, 3].map((k) => dot((d.eggMoves & (1 << k)) !== 0, "pg-egg", tx`Golpe de ovo ${k + 1}`, "<b></b>")).join("")}</div>`);
+  h += tile(tx("Custo"), red, 2, `<div class="pg-row">${[0, 1].map((k) => dot(k < red, "slot", tx`Redução de custo ${k + 1}`, "−1")).join("")}</div>`, d.cost !== null ? tx`Custo atual ${d.cost}` : "");
 
   if (d.forms.length > 1) {
     const f = d.forms.map((name, i) => [has(c, DEX_FORM_FIRST_BIT << BigInt(i)), name] as const);
-    h += tile("Formas", f.filter((x) => x[0]).length, f.length, `<div class="pg-row wrap">${f.map(([on, n]) => `<span class="pg-f${on ? " on" : ""}">${esc(n)}</span>`).join("")}</div>`, "", true);
+    h += tile(tx("Formas"), f.filter((x) => x[0]).length, f.length, `<div class="pg-row wrap">${f.map(([on, n]) => `<span class="pg-f${on ? " on" : ""}">${esc(n)}</span>`).join("")}</div>`, "", true);
   }
   return `<div class="pg-grid">${h}</div>`;
 }
@@ -79,13 +80,13 @@ export function evolutionHtml(line: EvoStage[], assets?: Assets): string {
   if (!root || !kids(root.id).length) return "";
   const node = (x: EvoStage): string => {
     const icon = assets && x.iconKey ? assets.icon(x.iconKey, x.iconFrame ?? "") : "";
-    const how = x === root ? "" : (x.level ?? 0) > 1 ? `Nv ${x.level}` : x.how || "Item ou condição";
+    const how = x === root ? "" : (x.level ?? 0) > 1 ? tx`Nv ${x.level}` : x.how || tx("Item ou condição");
     const next = kids(x.id);
-    return `<li><div class="evo${x.caught ? "" : " un"}" title="${esc([x.name, x.how ?? "", x.caught ? "Registrado na Dex" : "Falta na Dex"].filter(Boolean).join("\n"))}">${icon ? `<img class="ic" src="${icon}" alt="">` : ""}`
-      + `<span class="evo-t"><strong>${esc(x.name)}</strong>${how ? `<small>${esc(how)}</small>` : ""}</span><i class="evo-c" aria-label="${x.caught ? "Registrado na Dex" : "Falta na Dex"}">${x.caught ? "✓" : "falta"}</i></div>`
+    return `<li><div class="evo${x.caught ? "" : " un"}" title="${esc([x.name, x.how ?? "", x.caught ? tx("Registrado na Dex") : tx("Falta na Dex")].filter(Boolean).join("\n"))}">${icon ? `<img class="ic" src="${icon}" alt="">` : ""}`
+      + `<span class="evo-t"><strong>${esc(x.name)}</strong>${how ? `<small>${esc(how)}</small>` : ""}</span><i class="evo-c" aria-label="${x.caught ? tx("Registrado na Dex") : tx("Falta na Dex")}">${x.caught ? "✓" : tx("falta")}</i></div>`
       + (next.length ? `<ul>${next.map(node).join("")}</ul>` : "") + `</li>`;
   };
-  return `<section><h2>Evoluções</h2><ul class="evo-tree">${node(root)}</ul></section>`;
+  return `<section><h2>${tx("Evoluções")}</h2><ul class="evo-tree">${node(root)}</ul></section>`;
 }
 
 function sightingHtml(c: BiomeChance): string {
@@ -97,9 +98,9 @@ function sightingHtml(c: BiomeChance): string {
   }).join("");
   const stat = (v: number | null, k: string, tip: string) => `<div${v === null ? ' class="none"' : ""} title="${tip}"><b>${v === null ? "-" : fmtPct(v)}</b><small>${k}</small></div>`;
   return `<div class="bm-name">${esc(biomeName(c.biome))}</div><div class="bm-forms">${forms}</div><div class="bm-stats">`
-    + stat(c.pWild, "batalha", "Chance em cada batalha comum")
-    + stat(c.pBoss > 0 ? c.pBoss : null, "chefe", c.pBoss > 0 ? "Chance na onda de chefe do bioma" : "Não aparece na onda de chefe")
-    + stat(c.pPass, "passagem", "Chance de ver ao menos uma vez passando pelo bioma") + `</div>`;
+    + stat(c.pWild, tx("batalha"), tx("Chance em cada batalha comum"))
+    + stat(c.pBoss > 0 ? c.pBoss : null, tx("chefe"), c.pBoss > 0 ? tx("Chance na onda de chefe do bioma") : tx("Não aparece na onda de chefe"))
+    + stat(c.pPass, tx("passagem"), tx("Chance de ver ao menos uma vez passando pelo bioma")) + `</div>`;
 }
 
 export function renderSheet(
@@ -110,28 +111,28 @@ export function renderSheet(
   const icon = assets ? assets.icon(d.iconKey, d.iconFrame) : "";
   const caught = d.caughtAttr !== 0n;
   const pct = completionPct(items);
-  let h = `<div class="sheet"><div class="sh-bar"><button type="button" class="btn back" data-act="dex-back">‹ Voltar</button>`
-    + `<button type="button" class="btn hunt-btn" data-act="hunt-toggle" aria-pressed="${hunting}">${hunting ? "★ Caçando" : "☆ Caçar"}</button></div>`
-    + (art ? `<div class="sh-art ${art.kind}" style="--art:url('${art.src}');${artVars(d.types)}" aria-label="Arte de ${esc(d.name)}">` : "")
+  let h = `<div class="sheet"><div class="sh-bar"><button type="button" class="btn back" data-act="dex-back">${tx("‹ Voltar")}</button>`
+    + `<button type="button" class="btn hunt-btn" data-act="hunt-toggle" aria-pressed="${hunting}">${hunting ? tx("★ Caçando") : tx("☆ Caçar")}</button></div>`
+    + (art ? `<div class="sh-art ${art.kind}" style="--art:url('${art.src}');${artVars(d.types)}" aria-label="${tx`Arte de ${esc(d.name)}`}">` : "")
     + `<div class="sh-head"${arts ? ` data-art="${-d.rootId}"` : ""}>${icon ? `<img class="ic" src="${icon}" alt="">` : ""}<div class="grow"><div class="name">${esc(d.name)}<span class="dx-no">#${String(d.rootId).padStart(4, "0")}</span></div>`
-    + `<div class="sh-pct"><div class="dx-prog${pct === 100 ? " ready" : ""}" role="img" aria-label="${pct}% completo"><i style="width:${pct}%"></i></div><span>${pct}% completo</span></div></div></div>${art ? "</div>" : ""}`;
+    + `<div class="sh-pct"><div class="dx-prog${pct === 100 ? " ready" : ""}" role="img" aria-label="${tx`${pct}% completo`}"><i style="width:${pct}%"></i></div><span>${tx`${pct}% completo`}</span></div></div></div>${art ? "</div>" : ""}`;
 
   const where = chances === null
-    ? `<p class="meta">Os biomas aparecem quando o jogo carregar um bioma (na tela de título ou numa run).</p>`
+    ? `<p class="meta">${tx("Os biomas aparecem quando o jogo carregar um bioma (na tela de título ou numa run).")}</p>`
     : !chances.length
-      ? `<p class="meta">Não aparece na natureza em nenhum bioma. Pode vir de ovos, eventos ou outras fontes.</p>`
+      ? `<p class="meta">${tx("Não aparece na natureza em nenhum bioma. Pode vir de ovos, eventos ou outras fontes.")}</p>`
       : `<ul class="bm-list">${chances.slice(0, 6).map((c) => `<li class="card bm">${sightingHtml(c)}</li>`).join("")}</ul>`;
 
   const routeHtml = routes.length
-    ? `<section><h2 title="Rotas do modo Clássico saindo de Town. O número no fim é a onda em que você chega. Ligações tracejadas só aparecem às vezes.">Rotas</h2>${routes.map((r) => `<details class="card bm-route"${r === routes[0] ? " open" : ""}>`
-      + `<summary><span class="bm-name">${esc(biomeName(r.biome))}</span><span class="rt-reach" title="Chance de passar por ${esc(biomeName(r.biome))} numa run sem Mapa">${fmtPct(r.reachWithoutMap)}</span></summary>`
-      + routeRow("Mapa", "Com Mapa: você escolhe o próximo bioma entre os que aparecerem", r.withMap, r.withMap && r.withMap.chance < 0.999 ? `. Ligações aparecem ${fmtPct(r.withMap.chance)} das vezes` : "")
-      + routeRow("Sorte", "Sem Mapa: caminho mais provável", r.withoutMap, r.withoutMap ? `. Este caminho sai ${fmtPct(r.withoutMap.chance)} das vezes` : "")
+    ? `<section><h2 title="${tx("Rotas do modo Clássico saindo de Town. O número no fim é a onda em que você chega. Ligações tracejadas só aparecem às vezes.")}">${tx("Rotas")}</h2>${routes.map((r) => `<details class="card bm-route"${r === routes[0] ? " open" : ""}>`
+      + `<summary><span class="bm-name">${esc(biomeName(r.biome))}</span><span class="rt-reach" title="${tx`Chance de passar por ${esc(biomeName(r.biome))} numa run sem Mapa`}">${fmtPct(r.reachWithoutMap)}</span></summary>`
+      + routeRow(tx("Mapa"), tx("Com Mapa: você escolhe o próximo bioma entre os que aparecerem"), r.withMap, r.withMap && r.withMap.chance < 0.999 ? tx`. Ligações aparecem ${fmtPct(r.withMap.chance)} das vezes` : "")
+      + routeRow(tx("Sorte"), tx("Sem Mapa: caminho mais provável"), r.withoutMap, r.withoutMap ? tx`. Este caminho sai ${fmtPct(r.withoutMap.chance)} das vezes` : "")
       + `</details>`).join("")}</section>`
     : "";
 
-  const whereSec = `<section><h2 title="Chances sem contar a sorte (Luck)\nEm ondas altas pode vir já evoluído">Onde encontrar</h2>${where}</section>`;
-  const todoSec = `<section><h2>O que falta</h2>${progressHtml(d)}</section>`;
+  const whereSec = `<section><h2 title="${tx("Chances sem contar a sorte (Luck)")}\n${tx("Em ondas altas pode vir já evoluído")}">${tx("Onde encontrar")}</h2>${where}</section>`;
+  const todoSec = `<section><h2>${tx("O que falta")}</h2>${progressHtml(d)}</section>`;
   h += evolutionHtml(d.line, assets);
   h += caught ? todoSec + whereSec + routeHtml : whereSec + routeHtml + todoSec;
   return h + `</div>`;

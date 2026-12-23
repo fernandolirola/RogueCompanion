@@ -1,3 +1,4 @@
+import { tx } from "./i18n";
 import { abilityBit, natureBit, DEX_FORM_FIRST_BIT, DEX_GENDER_BITS, DEX_SHINY_BIT, DEX_VARIANT_BITS, NATURE_NAMES, PASSIVE_UNLOCKED_BIT } from "./constants";
 import { natureValue, statWeights } from "./roles";
 import type { DexEntry, MonSnap } from "./types";
@@ -66,16 +67,16 @@ export function compareWithDex(enemy: MonSnap, stage: DexEntry | null, wild = fa
   const newVariant = !newSpecies && !newShiny && enemy.shiny && (missing & DEX_VARIANT_BITS) !== 0n;
   const goodNewNature = !!nature && nature.isNew && nature.rank.verdict === "boa";
   const reasons = [
-    newSpecies ? "Espécie nova" : "",
-    missingStage !== undefined ? `Falta na Dex: você tem ${missingStage}, mas ${enemy.name} ainda não foi registrado` : "",
-    newShiny ? "Shiny novo" : "",
-    newForm ? (enemy.formName ? `Forma nova: ${enemy.formName}` : "Forma nova") : "",
-    newGender ? ((missing & 8n) ? "Fêmea nova" : "Macho novo") : "",
-    newVariant ? "Variante shiny nova" : "",
+    newSpecies ? tx("Espécie nova") : "",
+    missingStage !== undefined ? tx`Falta na Dex: você tem ${missingStage}, mas ${enemy.name} ainda não foi registrado` : "",
+    newShiny ? tx("Shiny novo") : "",
+    newForm ? (enemy.formName ? tx`Forma nova: ${enemy.formName}` : tx("Forma nova")) : "",
+    newGender ? ((missing & 8n) ? tx("Fêmea nova") : tx("Macho novo")) : "",
+    newVariant ? tx("Variante shiny nova") : "",
     wild && enemy.shiny && !newShiny && !newVariant ? "Shiny" : "",
-    !newSpecies && ability.isNew ? `Habilidade ${ability.name}` : "",
-    perfectIvs.length ? `IV 31 em ${perfectIvs.map((s) => STAT_LABELS[s]).join(", ")}` : "",
-    goodNewNature ? `Natureza ${NATURE_NAMES[nature!.id]}` : "",
+    !newSpecies && ability.isNew ? tx`Habilidade ${ability.name}` : "",
+    perfectIvs.length ? tx`IV 31 em ${perfectIvs.map((s) => STAT_LABELS[s]).join(", ")}` : "",
+    goodNewNature ? tx`Natureza ${NATURE_NAMES[nature!.id]}` : "",
   ].filter(Boolean);
 
   return { reasons, perfectIvs, newSpecies, ...(missingStage !== undefined ? { missingStage } : {}), newShiny, nature, ability, passive };

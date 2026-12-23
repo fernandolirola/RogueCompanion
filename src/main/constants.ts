@@ -1,4 +1,5 @@
-// Valores verificados no código do PokeRogue. Ver docs/findings.md.
+import { tx } from "./i18n";
+// Valores verificados no código do PokeRogue.
 
 export const DAILY_MODE_ID = 3;
 
@@ -59,6 +60,6 @@ export const BIOME_NAMES: Record<number, string> = {
   25: "Space", 26: "Construction Site", 27: "Jungle", 28: "Fairy Cave", 29: "Temple", 30: "Slum", 31: "Snowy Forest",
   40: "Island", 41: "Laboratory", 50: "End",
 };
-export const biomeName = (id: number): string => BIOME_NAMES[id] ?? `Bioma ${id}`;
+export const biomeName = (id: number): string => BIOME_NAMES[id] ?? tx`Bioma ${id}`;
 export const BIOME_TOWN = 0;
 export const BIOME_END = 50;

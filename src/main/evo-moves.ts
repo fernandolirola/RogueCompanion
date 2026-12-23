@@ -1,4 +1,5 @@
 // Evolução que exige um golpe (Clobbopus com Taunt) ou um golpe de um tipo: o jogo confere os 4 golpes ao subir de nível.
+import { tx } from "./i18n";
 import type { MonSnap, MoveSnap } from "./types";
 
 /** Pontos que o golpe da evolução soma na troca: acima do que qualquer golpe comum costuma render. */
@@ -17,5 +18,5 @@ export const canEvolveWith = (mon: MonSnap, set: MoveSnap[]) => !mon.evoNeeds?.l
 /** "Grapploct no Nv35", ou "ao subir de nível" quando o nível já chegou. */
 export function evoWhen(mon: MonSnap, m: MoveSnap): string {
   const n = evoOf(mon, m);
-  return n ? `${n.into} ${n.level > mon.level ? `no Nv${n.level}` : "ao subir de nível"}` : "";
+  return n ? `${n.into} ${n.level > mon.level ? tx`no Nv${n.level}` : tx("ao subir de nível")}` : "";
 }

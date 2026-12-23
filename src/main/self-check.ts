@@ -1,3 +1,4 @@
+import { tx } from "./i18n";
 /** Leitura do jogo a conferir. ok: true funciona, false falhou, null não dá para saber agora. */
 export type Check = { label: string; ok: () => boolean | null };
 
@@ -24,4 +25,4 @@ export function createSelfCheck(): (checks: Check[]) => string[] {
 }
 
 export const brokenText = (labels: string[]) =>
-  labels.length ? `O jogo foi atualizado e isto parou de funcionar: ${labels.join(", ")}. O resto continua normal. Veja em ⚙ se há versão nova.` : null;
+  labels.length ? tx`O jogo foi atualizado e isto parou de funcionar: ${labels.join(", ")}. O resto continua normal. Veja em ⚙ se há versão nova.` : null;

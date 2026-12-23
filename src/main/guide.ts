@@ -1,4 +1,5 @@
 // Tiers de starters da DexBattler (tools/make_guide.py) e a força de uma linha com o que o jogador já liberou.
+import { tx } from "./i18n";
 import grades from "./data/grades.json";
 import data from "./data/guide.json";
 import type { StarterInfo } from "./types";
@@ -18,7 +19,7 @@ export function guideFor(rootId: number, u: Unlocks | null): GuideEntry | null {
   if (!e) return null;
   const eggs = g.egg[String(rootId)] ?? [];
   const ready = !u || (e[2].every((m) => (u.eggBits & (1 << eggs.indexOf(m))) !== 0) && (!e[3] || u.passive) && (!e[4] || (u.abilityAttr & e[4]) !== 0));
-  return { tier: TIERS[e[0]], role: ROLES[e[1]], why: e[5], ready };
+  return { tier: TIERS[e[0]], role: ROLES[e[1]], why: e[5] && tx(e[5]), ready };
 }
 
 /** Quanto os melhores golpes caem sem os de ovo que faltam (0 = nada, 100 = tudo). */

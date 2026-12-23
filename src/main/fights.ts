@@ -1,5 +1,6 @@
 // Preparo para as lutas fixas do Clássico: quem pode vir, o que ameaça o time, que tipo de golpe falta e quem segura a luta.
 // As espécies vêm das listas públicas do jogo. O sorteio da run não é lido: só o que já apareceu em batalha estreita a lista.
+import { tx } from "./i18n";
 import fightsJson from "./data/fights.json";
 import { abilitiesOf, averagedStats, estimateDamage } from "./damage";
 import { ABSORB } from "./moveset";
@@ -216,7 +217,7 @@ export function upcomingFights(party: MonSnap[], wave: number, modeId: number | 
   const e = EVIL_BOSSES.find((w) => w > wave);
   if (e && soon("evil", e)) {
     const x = trainerPool([e], "evil");
-    out.push(plan("evil", e, e, "Chefe da equipe vilã", x.foes, x.who, x.sure, wave, party, false));
+    out.push(plan("evil", e, e, tx("Chefe da equipe vilã"), x.foes, x.who, x.sure, wave, party, false));
   }
   const elite = ELITE.filter((w) => w > wave);
   if (elite.length && soon("e4", elite[0])) {
@@ -225,7 +226,7 @@ export function upcomingFights(party: MonSnap[], wave: number, modeId: number | 
   }
   if (soon("champion", CHAMPION)) {
     const x = trainerPool([CHAMPION], "e4");
-    out.push(plan("champion", CHAMPION, CHAMPION, "Campeão", x.foes, x.who, x.sure, wave, party, teraOrb));
+    out.push(plan("champion", CHAMPION, CHAMPION, tx("Campeão"), x.foes, x.who, x.sure, wave, party, teraOrb));
   }
   if (soon("final", FINAL)) out.push(plan("final", FINAL, FINAL, "Eternatus", [eternatus()], [], true, wave, party, teraOrb));
   return out.sort((a, b) => a.wave - b.wave).slice(0, 3);

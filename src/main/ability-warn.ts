@@ -1,7 +1,8 @@
 // Habilidades do inimigo que mudam a conta da jogada. O jogo mostra a habilidade, então vale sem informação escondida.
+import { lazy } from "./i18n";
 import type { MonSnap } from "./types";
 
-const WARN: Record<string, string> = {
+const WARN: Record<string, string> = lazy({
   Sturdy: "Com HP cheio, fica com 1 HP em vez de cair",
   Multiscale: "Com HP cheio, leva metade do dano",
   "Shadow Shield": "Com HP cheio, leva metade do dano",
@@ -16,7 +17,7 @@ const WARN: Record<string, string> = {
   "Beast Boost": "Fica mais forte a cada nocaute",
   "Speed Boost": "Fica mais rápido a cada turno",
   Regenerator: "Recupera HP ao sair de campo",
-};
+});
 
 export const abilityWarning = (m: MonSnap | undefined): string | null => (m ? WARN[m.abilityName] ?? null : null);
 

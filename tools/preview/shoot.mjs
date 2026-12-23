@@ -1,5 +1,5 @@
 // Monta páginas de prévia do painel com os estados falsos e tira capturas com Playwright.
-// Uso: node tools/preview/shoot.mjs [saída]  (padrão .impeccable/review)
+// Uso: node tools/preview/shoot.mjs [saída]  (padrão dist-preview)
 //      node tools/preview/shoot.mjs --readme   só as cenas do README, cortadas na altura do conteúdo, em docs/images
 import { build } from "esbuild";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -8,11 +8,11 @@ import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 
 const readme = process.argv[2] === "--readme";
-const out = resolve(readme ? ".impeccable/review" : process.argv[2] ?? ".impeccable/review");
+const out = resolve(readme ? "dist-preview" : process.argv[2] ?? "dist-preview");
 const images = readme ? resolve("docs/images") : out;
 /** Cenas usadas no README. */
-const README = ["duo", "plan", "switch", "run", "sheet", "search", "dex", "rewards", "mini"];
-const TAB = { run: "Run", last: "Run", team: "Run", fights: "Run", sets: "Run", accuracy: "Run", dex: "Dex", search: "Dex", sheet: "Dex", rewards: "Recompensas" };
+const README = ["duo", "plan", "switch", "run", "sheet", "search", "dex", "rewards", "training", "mini"];
+const TAB = { run: "Run", last: "Run", team: "Run", fights: "Run", sets: "Run", accuracy: "Run", dex: "Dex", search: "Dex", sheet: "Dex", rewards: "Rewards" };
 mkdirSync(out, { recursive: true });
 mkdirSync(images, { recursive: true });
 const bundle = resolve(out, "_fixtures.mjs");
@@ -20,7 +20,7 @@ await build({ entryPoints: ["tools/preview/fixtures.ts"], bundle: true, platform
 const { scenes, CSS } = await import(pathToFileURL(bundle).href);
 
 const SKIN = "https://pokerogue.net/images/ui/windows/window_1.png";
-const tabs = (on) => ["Batalha", "Run", "Dex", "Recompensas"].map((t) => `<button role="tab"${t === on ? ' aria-selected="true"' : ""}>${t}</button>`).join("");
+const tabs = (on) => ["Battle", "Run", "Dex", "Rewards"].map((t) => `<button role="tab"${t === on ? ' aria-selected="true"' : ""}>${t}</button>`).join("");
 const page = (body, tab) => `<!doctype html><html><head><meta charset="utf-8">
 <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
 <style>@font-face{font-family:"emerald";src:url(https://pokerogue.net/fonts/pokemon-emerald-pro.ttf)}html,body{margin:0;background:#000}</style></head><body>
@@ -32,7 +32,7 @@ const ctx = await browser.newContext({ viewport: { width: 340, height: 1000 }, d
 for (const [name, html] of Object.entries(scenes())) {
   if (readme && !README.includes(name)) continue;
   const file = resolve(out, `${name}.html`);
-  writeFileSync(file, page(html, TAB[name] ?? "Batalha"));
+  writeFileSync(file, page(html, TAB[name] ?? "Battle"));
   const p = await ctx.newPage();
   if (name === "mini") await p.setViewportSize({ width: 1100, height: 120 });
   if (name === "minifloat") await p.setViewportSize({ width: 400, height: 160 });

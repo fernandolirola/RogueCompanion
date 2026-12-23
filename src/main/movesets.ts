@@ -1,4 +1,5 @@
 // Tiers de golpes do PokeRogue, gerados por tools/make_grades.py a partir dos dados do jogo (golpes por nível, TM e ovo).
+import { tx } from "./i18n";
 import data from "./data/grades.json";
 
 const table = data as unknown as { s: Record<string, [number, number][]>; g: Record<string, number> };
@@ -24,7 +25,7 @@ export function moveTier(speciesId: number, moveId: number): MoveTier {
 }
 
 export const tierTip = (t: MoveTier, mon: string) => t.source === "species"
-  ? `Tier ${t.tier} para ${mon}: ${Math.round(t.value * 100)}% do melhor golpe que ele aprende no PokeRogue`
+  ? tx`Tier ${t.tier} para ${mon}: ${Math.round(t.value * 100)}% do melhor golpe que ele aprende no PokeRogue`
   : t.source === "unused"
-    ? `Tier ${t.tier}: ${mon} não aprende por nível, TM ou ovo; nota geral do golpe um degrau abaixo`
-    : `Tier ${t.tier} no geral, pelo poder e custo do golpe`;
+    ? tx`Tier ${t.tier}: ${mon} não aprende por nível, TM ou ovo; nota geral do golpe um degrau abaixo`
+    : tx`Tier ${t.tier} no geral, pelo poder e custo do golpe`;

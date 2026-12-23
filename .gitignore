@@ -1,7 +1,4 @@
-.superpowers/
 node_modules/
 dist/
-dist-test/
-.impeccable/review/
-.impeccable/mocks/serve.log
+dist-preview/
 release/

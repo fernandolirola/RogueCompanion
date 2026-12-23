@@ -1,3 +1,4 @@
+import { tx } from "./i18n";
 import { natureEffect, sum } from "./constants";
 import { TYPE_CHART, TYPE_COUNT, typeEff, uncoveredBy, type TeamAnalysis } from "./type-chart";
 import { guideFor, strengthOf, unlocksOf } from "./guide";
@@ -56,14 +57,14 @@ function missingRole(party: MonSnap[], root: StarterInfo, s: Stage): { role: str
   const sides = party.map(side);
   const phys = sides.filter((x) => x === "p").length, spec = sides.filter((x) => x === "s").length;
   if (Math.max(atk, spa) >= 95) {
-    if (phys + spec < 2) return { role: phys + spec ? "segundo atacante" : "atacante principal", value: 2.5 };
-    if (!phys && atk > spa) return { role: "atacante físico", value: 1.5 };
-    if (!spec && spa > atk) return { role: "atacante especial", value: 1.5 };
+    if (phys + spec < 2) return { role: phys + spec ? tx("segundo atacante") : tx("atacante principal"), value: 2.5 };
+    if (!phys && atk > spa) return { role: tx("atacante físico"), value: 1.5 };
+    if (!spec && spa > atk) return { role: tx("atacante especial"), value: 1.5 };
   }
-  if (guide?.ready && guide.role === "sup") return { role: "suporte contra chefes", value: 1.2 };
-  if (guide?.ready && guide.role === "eco") return { role: "itens ou dinheiro de graça", value: 1.2 };
+  if (guide?.ready && guide.role === "sup") return { role: tx("suporte contra chefes"), value: 1.2 };
+  if (guide?.ready && guide.role === "eco") return { role: tx("itens ou dinheiro de graça"), value: 1.2 };
   const tanky = (b: number[]) => (b[0] ?? 0) + (b[2] ?? 0) + (b[4] ?? 0) >= 270;
-  if (hp + def + spd >= 270 && !party.some((m) => tanky(m.baseStats))) return { role: "tanque", value: 1.2 };
+  if (hp + def + spd >= 270 && !party.some((m) => tanky(m.baseStats))) return { role: tx("tanque"), value: 1.2 };
   return null;
 }
 

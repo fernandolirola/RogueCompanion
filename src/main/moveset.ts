@@ -1,4 +1,5 @@
 // Nota de um conjunto de 4 golpes: lutas simuladas contra um inimigo de cada tipo, com valores esperados em vez de sorteio.
+import { lazy, tx } from "./i18n";
 import { abilitiesOf, averagedStats, estimateDamage } from "./damage";
 import { EVO_GAIN, EVO_NEAR, canEvolveWith, evoOf, evoWhen } from "./evo-moves";
 import { DELAYED, FACADE, HEX_LIKE, NEVER_KO, REST, SELF_FAINT } from "./move-facts";
@@ -358,51 +359,51 @@ function leads(s: SetSim, mv: MoveSnap, set: MoveSnap[]): number[] {
   return out;
 }
 
-const list = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} e ${xs[xs.length - 1]}`);
-const STATUS_WHY: Record<number, string> = { [PSN]: "envenena", [TOX]: "envenena cada vez mais", [PAR]: "paralisa", [SLP]: "faz dormir", [FRZ]: "congela", [BRN]: "queima" };
+const list = (xs: string[]) => (xs.length < 2 ? xs.join("") : tx`${xs.slice(0, -1).join(", ")} e ${xs[xs.length - 1]}`);
+const STATUS_WHY: Record<number, string> = lazy({ [PSN]: "envenena", [TOX]: "envenena cada vez mais", [PAR]: "paralisa", [SLP]: "faz dormir", [FRZ]: "congela", [BRN]: "queima" });
 
 /** Por que o golpe entra no conjunto, em poucas palavras. */
 export function whyMove(s: SetSim, mv: MoveSnap, set: MoveSnap[]): string {
   const up = (mv.selfStages ?? []).filter((x) => x.stages > 0);
-  const upText = up.length ? `sobe ${list([...new Set(up.flatMap((x) => x.stats))].map((x) => STAT_LABELS[x] ?? "?"))}` : "";
+  const upText = up.length ? tx`sobe ${list([...new Set(up.flatMap((x) => x.stats))].map((x) => STAT_LABELS[x] ?? "?"))}` : "";
   if (mv.category === 2) {
-    if (mv.id === REST) return "cura tudo, mas dorme 2 turnos";
-    if (mv.sap) return "cura e baixa o ataque do alvo";
-    if (mv.heal) return `cura ${Math.round(mv.heal * 100)}% do HP`;
-    if (mv.dot === "seed") return "tira HP por turno e cura você";
-    if (mv.dot === "curse") return "tira 25% do HP do alvo por turno";
-    if (upText || mv.boost) return upText || `sobe ${list((mv.boost?.stats ?? []).map((x) => STAT_LABELS[x] ?? "?"))}`;
-    if (mv.inflict) return STATUS_WHY[mv.inflict] ?? "status no alvo";
-    if (mv.guard) return "corta o dano que o time leva";
-    return "efeito útil fora do dano";
+    if (mv.id === REST) return tx("cura tudo, mas dorme 2 turnos");
+    if (mv.sap) return tx("cura e baixa o ataque do alvo");
+    if (mv.heal) return tx`cura ${Math.round(mv.heal * 100)}% do HP`;
+    if (mv.dot === "seed") return tx("tira HP por turno e cura você");
+    if (mv.dot === "curse") return tx("tira 25% do HP do alvo por turno");
+    if (upText || mv.boost) return upText || tx`sobe ${list((mv.boost?.stats ?? []).map((x) => STAT_LABELS[x] ?? "?"))}`;
+    if (mv.inflict) return STATUS_WHY[mv.inflict] ?? tx("status no alvo");
+    if (mv.guard) return tx("corta o dano que o time leva");
+    return tx("efeito útil fora do dano");
   }
   const bits: string[] = [];
-  if (mv.drain) bits.push(`cura ${Math.round(mv.drain * 100)}% do dano`);
-  if (mv.dot === "salt") bits.push("tira HP por turno, bom em chefe");
-  if (mv.dot === "seed") bits.push("tira HP por turno e cura você");
-  if (upText) bits.push(`${upText} ao bater`);
-  if (mv.priority > 0) bits.push("age primeiro");
+  if (mv.drain) bits.push(tx`cura ${Math.round(mv.drain * 100)}% do dano`);
+  if (mv.dot === "salt") bits.push(tx("tira HP por turno, bom em chefe"));
+  if (mv.dot === "seed") bits.push(tx("tira HP por turno e cura você"));
+  if (upText) bits.push(tx`${upText} ao bater`);
+  if (mv.priority > 0) bits.push(tx("age primeiro"));
   const best = leads(s, mv, set);
-  if (best.length) bits.push(`o mais forte contra ${list(best.slice(0, 3).map((x) => TYPE_LABELS[x] ?? "?"))}`);
-  if (!bits.length) bits.push(s.mon.types.includes(mv.type) ? "dano STAB constante" : `cobre com ${TYPE_LABELS[mv.type] ?? "?"}`);
+  if (best.length) bits.push(tx`o mais forte contra ${list(best.slice(0, 3).map((x) => TYPE_LABELS[x] ?? "?"))}`);
+  if (!bits.length) bits.push(s.mon.types.includes(mv.type) ? tx("dano STAB constante") : tx`cobre com ${TYPE_LABELS[mv.type] ?? "?"}`);
   return bits.slice(0, 2).join(", ");
 }
 
 /** Problema do golpe que sai. */
 export function whyDrop(s: SetSim, mv: MoveSnap, set: MoveSnap[]): string {
-  if (mv.cond === "focus") return "falha se você apanhar antes";
-  if (mv.cond === "foeAsleep") return "só funciona com o alvo dormindo";
-  if (mv.cond === "selfAsleep") return "só funciona dormindo";
-  if (mv.cond === "first") return "só funciona no primeiro turno";
-  if (mv.cond === "rare") return "quase nunca funciona";
-  if (mv.drawback === "selfKo") return "derruba você junto";
-  if (mv.drawback === "recharge") return "perde o turno seguinte";
-  if (mv.drawback === "charge") return "gasta um turno carregando";
-  if (mv.category === 2) return "ajuda menos que um golpe melhor";
-  if (set.some((o) => o.id !== mv.id && o.category !== 2 && o.type === mv.type)) return `repete o tipo ${TYPE_LABELS[mv.type] ?? "?"}`;
+  if (mv.cond === "focus") return tx("falha se você apanhar antes");
+  if (mv.cond === "foeAsleep") return tx("só funciona com o alvo dormindo");
+  if (mv.cond === "selfAsleep") return tx("só funciona dormindo");
+  if (mv.cond === "first") return tx("só funciona no primeiro turno");
+  if (mv.cond === "rare") return tx("quase nunca funciona");
+  if (mv.drawback === "selfKo") return tx("derruba você junto");
+  if (mv.drawback === "recharge") return tx("perde o turno seguinte");
+  if (mv.drawback === "charge") return tx("gasta um turno carregando");
+  if (mv.category === 2) return tx("ajuda menos que um golpe melhor");
+  if (set.some((o) => o.id !== mv.id && o.category !== 2 && o.type === mv.type)) return tx`repete o tipo ${TYPE_LABELS[mv.type] ?? "?"}`;
   const w = s.mon.stats ?? s.mon.baseStats;
-  if (!mv.atkFrom && (mv.category === 0 ? w[1] * 1.3 < w[3] : w[3] * 1.3 < w[1])) return `usa ${mv.category === 0 ? STAT_LABELS[1] : STAT_LABELS[3]}, o ataque fraco dele`;
-  return "rende pouco nas lutas";
+  if (!mv.atkFrom && (mv.category === 0 ? w[1] * 1.3 < w[3] : w[3] * 1.3 < w[1])) return tx`usa ${mv.category === 0 ? STAT_LABELS[1] : STAT_LABELS[3]}, o ataque fraco dele`;
+  return tx("rende pouco nas lutas");
 }
 
 export type IdealSwap = { out: MoveSnap; in: MoveSnap; why: string; whyOut: string; gain: number;
@@ -490,7 +491,7 @@ export function* idealSetSteps(mon: MonSnap, relearn: MoveSnap[], others: MonSna
     ins.splice(ins.indexOf(pick.i), 1);
     if (pick.o) outs.splice(outs.indexOf(pick.o), 1);
   }
-  const why = (m: MoveSnap) => (need && evoOf(mon, m) ? `precisa dele para virar ${evoWhen(mon, m)}` : whyMove(s, m, cur));
+  const why = (m: MoveSnap) => (need && evoOf(mon, m) ? tx`precisa dele para virar ${evoWhen(mon, m)}` : whyMove(s, m, cur));
   for (const w of swaps) { w.why = why(w.in); if (need && evoOf(mon, w.in)) w.evo = evoWhen(mon, w.in); w.whyOut = whyDrop(s, w.out, cur); }
   return { uid: mon.uid, name: mon.name, iconKey: mon.iconKey, iconFrame: mon.iconFrame, now, score: score(cur),
     moves: cur.map((move) => ({ move, isNew: !own.has(move.id), why: why(move) })), swaps };

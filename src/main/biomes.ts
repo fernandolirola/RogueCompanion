@@ -1,4 +1,5 @@
 // Regras de src/field/arena.ts (sorteio de faixa) e src/phases/select-biome-phase.ts (troca de bioma).
+import { lazy } from "./i18n";
 import { BIOME_TOWN } from "./constants";
 import type { BiomeInfo, BiomeTable } from "./types";
 
@@ -6,7 +7,7 @@ import type { BiomeInfo, BiomeTable } from "./types";
 export const TIER_ODDS = [356 / 512, 124 / 512, 26 / 512, 5 / 512, 1 / 512, 44 / 64, 14 / 64, 5 / 64, 1 / 64];
 /** Peso de cada hora do dia nas ondas: Dawn, Day, Dusk, Night ((onda + deslocamento) % 40). */
 const TOD_WEIGHTS = [5 / 40, 15 / 40, 5 / 40, 15 / 40];
-export const TOD_NAMES = ["Amanhecer", "Dia", "Entardecer", "Noite"];
+export const TOD_NAMES = lazy(["Amanhecer", "Dia", "Entardecer", "Noite"]);
 /** Trocas livres de bioma no Clássico: depois das ondas 10..180; a da 190 vai direto para End. */
 const CLASSIC_FREE_SWITCHES = 18;
 

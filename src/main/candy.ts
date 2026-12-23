@@ -1,4 +1,5 @@
 // Onde gastar doces: passiva e redução de custo, com as contas de src/data/balance/starters.ts do PokeRogue.
+import { tx } from "./i18n";
 import data from "./data/grades.json";
 import { PASSIVE_UNLOCKED_BIT, passiveCandyCost } from "./constants";
 import type { DexEntry, MonSnap, StarterInfo } from "./types";
@@ -48,11 +49,11 @@ export function catchCandy(enemy: MonSnap, dex: DexEntry | null, lines: StarterI
   const base = baseCost(l.cost, red);
   const gain = (enemy.shiny ? 5 : 1) * (enemy.boss ? 2 : 1);
   const passive = !(dex.passiveAttr & PASSIVE_UNLOCKED_BIT);
-  const [what, need] = passive ? ["a passiva", passiveCandyCost(base)] : red < 2 ? ["reduzir o custo", REDUCTION[base - 1][red]] : ["um ovo", EGG[base - 1]];
+  const [what, need] = passive ? [tx("a passiva"), passiveCandyCost(base)] : red < 2 ? [tx("reduzir o custo"), REDUCTION[base - 1][red]] : [tx("um ovo"), EGG[base - 1]];
   const battles = Math.ceil(FRIEND_CAP[base - 1] / FRIEND_PER_BATTLE);
   return {
     text: `+${gain} 🍬 ${dex.candyCount}/${need}`,
-    tip: `${l.name} é um starter forte: capturar dá ${gain} ${gain === 1 ? "doce" : "doces"} (${dex.candyCount}/${need} para ${what}). No time, ganha 1 doce a cada ~${battles} batalhas pela amizade`,
+    tip: tx`${l.name} é um starter forte: capturar dá ${gain} ${gain === 1 ? tx("doce") : tx("doces")} (${dex.candyCount}/${need} para ${what}). No time, ganha 1 doce a cada ~${battles} batalhas pela amizade`,
   };
 }
 

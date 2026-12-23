@@ -4,6 +4,7 @@ import type { BattleSnap, MonSnap } from "./types";
 export type Tab = "battle" | "run" | "dex" | "rewards";
 
 export type Settings = {
+  lang: "en" | "pt";
   showHidden: boolean;
   cheatWarningAccepted: boolean;
   mode: "side" | "float";
@@ -26,6 +27,7 @@ export type Settings = {
 };
 
 export const DEFAULT_SETTINGS: Settings = {
+  lang: "en",
   showHidden: false,
   cheatWarningAccepted: false,
   mode: "side",

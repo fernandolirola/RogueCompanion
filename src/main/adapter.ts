@@ -1,3 +1,4 @@
+import { tx } from "./i18n";
 import { TIER_ODDS } from "./biomes";
 import { PHASE, natureBit, PASSIVE_UNLOCKED_BIT } from "./constants";
 import { BALL_MULTIPLIERS, catchChance, catchMath, type CaptureLog } from "./catch";
@@ -282,12 +283,24 @@ export function createAdapter(scene: unknown) {
     if (needs.length && needs.every(Boolean)) {
       const names = new Map((evolutionLine(sp) ?? []).map((x: Any) => [Number(x.speciesId), safe(() => String(x.name), "")]));
       out = needs.map((c: Any, i: number) => ({ ...(c.key === EVO_MOVE_TYPE ? { type: Number(c.pkmnType) } : { move: Number(c.move) }),
-        into: names.get(Number(evos[i].speciesId)) || "a próxima forma", level: Number(evos[i].level) || 1 }));
+        into: names.get(Number(evos[i].speciesId)) || tx("a próxima forma"), level: Number(evos[i].level) || 1 }));
     }
     needCache.set(key, out);
     return out;
   };
   const withNeeds = (p: Any): Pick<MonSnap, "evoNeeds"> => { const n = safe(() => evoNeeds(p), undefined); return n ? { evoNeeds: n } : {}; };
+
+  /** Mesma busca do EvolutionItemModifier do jogo: a primeira evolução com este item cuja condição vale. */
+  const itemEvolution = (p: Any, item: number): { name: string; bst: number } | null => {
+    for (const [sp, fusion] of [[p.species, false], [p.fusionSpecies, true]] as [Any, boolean][]) {
+      if (!sp) continue;
+      evoList ??= evolutionTable(sp);
+      const evo = (evoList?.[Number(sp.speciesId)] ?? []).find((e: Any) => Number(e.item) === item && safe(() => !!e.validate(p, fusion, e.item), false));
+      const to = evo && (evolutionLine(sp) ?? []).find((x: Any) => Number(x.speciesId) === Number(evo.speciesId));
+      if (to) return { name: String(to.name), bst: (to.baseStats as number[]).reduce((a, x) => a + x, 0) };
+    }
+    return null;
+  };
 
   const starterHandler = (): Any | null => {
     const h = safe(() => S.ui.handlers.find((x: Any) => Array.isArray(x?.partyStarterIds)), null as Any);
@@ -676,7 +689,7 @@ export function createAdapter(scene: unknown) {
         types: typesOf(sp),
         ...iconOf(sp),
         line,
-        forms: safe(() => (sp.forms as Any[]).map((f: Any, i: number) => String(f.formName || f.formKey || `Forma ${i + 1}`)), []),
+        forms: safe(() => (sp.forms as Any[]).map((f: Any, i: number) => String(f.formName || f.formKey || tx`Forma ${i + 1}`)), []),
         malePercent: safe(() => (sp.malePercent === null ? null : Number(sp.malePercent)), null),
         hasAbility2: safe(() => sp.ability2 !== sp.ability1, true),
         hasHidden: safe(() => !!sp.abilityHidden, true),
@@ -752,6 +765,9 @@ export function createAdapter(scene: unknown) {
         r.tier = num(safe(() => t.tier, undefined));
         const pts = num(safe(() => t.restorePoints, undefined)), pct = num(safe(() => t.restorePercent, undefined));
         if (pts !== undefined || pct !== undefined) r.heal = { points: pts ?? 0, percent: pct ?? 0 };
+        const evoItem = num(safe(() => t.evolutionItem, undefined));
+        if (evoItem !== undefined) r.evolves = Object.fromEntries(party.filter((p: Any) => r.usableBy?.includes(safe(() => p.id, -1)))
+          .map((p: Any) => [safe(() => p.id, -1), safe(() => itemEvolution(p, evoItem), null)]).filter(([, e]) => e));
         const moveId = num(safe(() => t.moveId, undefined));
         if (moveId !== undefined) {
           const Ctor = safe(() => party.find((p: Any) => p.moveset?.[0])?.moveset[0].constructor, null as Any);

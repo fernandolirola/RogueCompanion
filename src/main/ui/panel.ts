@@ -1,3 +1,4 @@
+import { getLang, setLang, tx } from "../i18n";
 import { checkUpdate, clearArtCache, reloadExtension } from "../bridge-client";
 import type { Settings, Tab } from "../redact";
 import { CSS } from "./styles";
@@ -35,6 +36,7 @@ export function parseBackup(raw: unknown): Partial<Settings> | null {
   const v = s.settings, out: Partial<Settings> = {};
   if (v.mode === "side" || v.mode === "float") out.mode = v.mode;
   if (TABS.some((t) => t.id === v.tab)) out.tab = v.tab as Tab;
+  if (v.lang === "en" || v.lang === "pt") out.lang = v.lang;
   if (typeof v.shinySound === "boolean") out.shinySound = v.shinySound;
   if (typeof v.catchSound === "boolean") out.catchSound = v.catchSound;
   if (typeof v.compact === "boolean") out.compact = v.compact;
@@ -50,6 +52,9 @@ export function parseBackup(raw: unknown): Partial<Settings> | null {
   if (Array.isArray(v.folded) && v.folded.every((x) => typeof x === "string")) out.folded = v.folded as string[];
   return Object.keys(out).length ? out : null;
 }
+
+/** Textos da casca iguais nos dois idiomas. */
+const SAME = new Set(["RogueCompanion", "Rogue", "Companion", "Run", "Dex"]);
 
 /** Dicas que só existem no title viram alcançáveis pelo teclado: o selo ganha foco e a dica aparece num balão. */
 const TIP_SEL = "li[title],span[title],b[title],small[title],em[title],i[title],div.pick[title],div.risk[title],div.threat[title],div.plan[title]";
@@ -86,11 +91,12 @@ export function mountPanel(opts: PanelOpts) {
       </div>
     </header>
     <div class="opts" id="rc-opts" hidden>
+      <div class="bk lang">Idioma <div class="seg" role="group" aria-label="Idioma"><button type="button" data-lang="en" lang="en">English</button><button type="button" data-lang="pt" lang="pt-BR">Português</button></div></div>
       <label class="switch"><input type="checkbox" role="switch" id="rc-hidden"> Mostrar informação escondida</label>
       <label class="switch"><input type="checkbox" role="switch" id="rc-sound"> Som quando aparecer shiny</label>
       <label class="switch"><input type="checkbox" role="switch" id="rc-csound"> Som para captura boa</label>
       <label class="switch" title="Baixa da pokemontcg.io a arte de uma carta de cada Pokémon que aparece na Dex"><input type="checkbox" role="switch" id="rc-cards"> Artes de cartas na Dex</label>
-      <span class="chip hidden-state off">${HIDDEN_STATE_TEXT.off}</span>
+      <span class="chip hidden-state off">Info escondida desligada</span>
       <div class="bk"><button type="button" class="btn" data-act="export-settings">Exportar configurações</button><button type="button" class="btn" data-act="import-settings">Importar</button><button type="button" class="btn" data-act="clear-art" title="Apaga as artes guardadas; elas são baixadas de novo quando aparecerem">Limpar artes</button><input type="file" accept="application/json,.json" id="rc-import" hidden></div>
       <div class="bk"><a class="btn upd" data-act="update" target="_blank" rel="noreferrer" hidden></a><button type="button" class="btn" data-act="check-update">Procurar atualização</button><span class="meta upd-msg" role="status"></span></div>
       <div class="upd-steps" hidden><ol><li>Extraia o zip e copie a pasta RogueCompanion por cima da sua, substituindo os arquivos.</li><li><button type="button" class="btn" data-act="reload-ext">Recarregar extensão</button></li><li>Recarregue a página do jogo, de preferência entre batalhas.</li></ol></div>
@@ -110,6 +116,21 @@ export function mountPanel(opts: PanelOpts) {
     </div>
   </div>
 </aside>`;
+  // A casca é escrita em português; guarda cada texto para traduzir na abertura e a cada troca de idioma.
+  const shell: Array<{ key: string; put: (s: string) => void }> = [];
+  for (const el of root.querySelectorAll<HTMLElement>("aside, aside *")) {
+    if (el.closest("[data-lang]")) continue;
+    for (const a of ["title", "aria-label"]) { const key = el.getAttribute(a); if (key) shell.push({ key, put: (x) => el.setAttribute(a, x) }); }
+    for (const n of el.childNodes) {
+      const text = n.nodeType === 3 ? n.nodeValue ?? "" : "", key = text.trim();
+      if (/[a-zà-ú]{2}/i.test(key)) shell.push({ key, put: (x) => { n.nodeValue = text.replace(key, () => x); } });
+    }
+  }
+  const relabel = () => {
+    for (const { key, put } of shell) if (SAME.has(key) === false) put(tx(key));
+    root.querySelectorAll<HTMLElement>("[data-lang]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.lang === getLang())));
+  };
+  relabel();
   const tipBox = document.createElement("div");
   tipBox.className = "ftip";
   tipBox.setAttribute("role", "tooltip");
@@ -139,12 +160,21 @@ export function mountPanel(opts: PanelOpts) {
     gear.setAttribute("aria-expanded", String(!optsBox.hidden));
   });
   let current: Tab = settings.tab;
+  const shown = new Map<string, unknown>();
 
   const update = (p: Partial<Settings>) => {
     Object.assign(settings, p);
     opts.save(p);
+    if (p.lang && p.lang !== getLang()) {
+      setLang(p.lang);
+      relabel();
+      shown.clear();
+      bkMsg.textContent = "";
+      void lookForUpdate(false);
+    }
     opts.onSettings?.({ ...settings });
   };
+  root.querySelectorAll<HTMLElement>("[data-lang]").forEach((b) => b.addEventListener("click", () => update({ lang: b.dataset.lang as Settings["lang"] })));
   const sound = $<HTMLInputElement>("#rc-sound");
   sound.addEventListener("change", () => update({ shinySound: sound.checked }));
   const csound = $<HTMLInputElement>("#rc-csound");
@@ -204,12 +234,12 @@ export function mountPanel(opts: PanelOpts) {
   const bkMsg = $<HTMLElement>(".bk-msg");
   const fileIn = $<HTMLInputElement>("#rc-import");
   $<HTMLElement>("[data-act=clear-art]").addEventListener("click", async () => {
-    bkMsg.textContent = (await clearArtCache()) ? "Artes apagadas." : "Não consegui apagar as artes.";
+    bkMsg.textContent = (await clearArtCache()) ? tx("Artes apagadas.") : tx("Não consegui apagar as artes.");
   });
   $<HTMLElement>("[data-act=export-settings]").addEventListener("click", () => {
     const { showHidden: _s, cheatWarningAccepted: _c, ...rest } = settings;
-    download("roguecompanion-configuracoes.json", JSON.stringify({ roguecompanion: 1, settings: rest }, null, 2), "application/json");
-    bkMsg.textContent = "Configurações exportadas.";
+    download("roguecompanion-settings.json", JSON.stringify({ roguecompanion: 1, settings: rest }, null, 2), "application/json");
+    bkMsg.textContent = tx("Configurações exportadas.");
   });
   $<HTMLElement>("[data-act=import-settings]").addEventListener("click", () => fileIn.click());
   fileIn.addEventListener("change", async () => {
@@ -218,33 +248,33 @@ export function mountPanel(opts: PanelOpts) {
     if (!f) return;
     try {
       const p = parseBackup(JSON.parse(await f.text()));
-      if (!p) { bkMsg.textContent = "Arquivo não é um backup do RogueCompanion."; return; }
+      if (!p) { bkMsg.textContent = tx("Arquivo não é um backup do RogueCompanion."); return; }
       update(p);
       syncSwitches();
       applyMode();
       setTab(settings.tab);
       opts.onTab?.(settings.tab);
-      bkMsg.textContent = `Importado. Lista de caça: ${settings.hunt.length} Pokémon.`;
+      bkMsg.textContent = tx`Importado. Lista de caça: ${settings.hunt.length} Pokémon.`;
     } catch {
-      bkMsg.textContent = "Não consegui ler o arquivo.";
+      bkMsg.textContent = tx("Não consegui ler o arquivo.");
     }
   });
 
   const updLink = $<HTMLAnchorElement>("[data-act=update]"), updMsg = $<HTMLElement>(".upd-msg"), updSteps = $<HTMLElement>(".upd-steps");
   const lookForUpdate = async (force: boolean) => {
-    if (force) updMsg.textContent = "Procurando...";
+    if (force) updMsg.textContent = tx("Procurando...");
     const u = await checkUpdate(force), v = u?.latest?.version;
     updLink.hidden = !v;
-    if (u?.latest) { updLink.textContent = `Baixar a ${v}`; updLink.href = u.latest.url; }
+    if (u?.latest) { updLink.textContent = tx`Baixar a ${v}`; updLink.href = u.latest.url; }
     // Só um ponto na engrenagem: o botão fica dentro das opções.
     gear.classList.toggle("new", !!v);
-    gear.title = v ? `Opções (versão ${v} disponível)` : "";
-    updMsg.textContent = u ? (v ? `Você está na ${u.current}.` : `Versão ${u.current}, a mais nova.`) : force ? "Não consegui falar com o GitHub." : "";
+    gear.title = v ? tx`Opções (versão ${v} disponível)` : "";
+    updMsg.textContent = u ? (v ? tx`Você está na ${u.current}.` : tx`Versão ${u.current}, a mais nova.`) : force ? tx("Não consegui falar com o GitHub.") : "";
   };
   $<HTMLElement>("[data-act=check-update]").addEventListener("click", () => void lookForUpdate(true));
   updLink.addEventListener("click", () => { updSteps.hidden = false; });
   $<HTMLElement>("[data-act=reload-ext]").addEventListener("click", async () => {
-    updMsg.textContent = (await reloadExtension()) ? "Extensão recarregada. Agora recarregue a página do jogo." : "Não consegui. Recarregue pela página chrome://extensions.";
+    updMsg.textContent = (await reloadExtension()) ? tx("Extensão recarregada. Agora recarregue a página do jogo.") : tx("Não consegui. Recarregue pela página chrome://extensions.");
   });
   void lookForUpdate(false);
 
@@ -376,7 +406,6 @@ export function mountPanel(opts: PanelOpts) {
   setTab(current);
 
   // O laço chama estes a cada tick: só mexe na página quando o valor muda.
-  const shown = new Map<string, unknown>();
   const changed = (key: string, value: unknown) => shown.get(key) !== value && !!shown.set(key, value);
   const setMini = (html: string) => { if (changed("mini", html)) $<HTMLElement>(".mini-list").innerHTML = html; };
 
