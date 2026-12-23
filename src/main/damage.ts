@@ -42,9 +42,17 @@ export function itemMult(attacker: MonSnap, move: MoveSnap): number {
   return m;
 }
 
+const IMMUNE: Record<string, number> = {
+  "Earth Eater": 4, "Flash Fire": FIRE, "Well-Baked Body": FIRE, "Water Absorb": WATER, "Storm Drain": WATER, "Dry Skin": WATER,
+  "Sap Sipper": 11, "Volt Absorb": 12, "Lightning Rod": 12, "Motor Drive": 12,
+};
+const IGNORES_ABILITY = ["Mold Breaker", "Teravolt", "Turboblaze"];
+
 /** Habilidades do alvo que cortam dano e que o jogo mostra. */
 function defenderMult(target: MonSnap, move: MoveSnap, eff: number): number {
   const ab = target.abilityName, phys = move.category === 0;
+  if (IMMUNE[ab] === move.type || (ab === "Soundproof" && move.flags?.includes("sound"))) return 0;
+  if (ab === "Fluffy" && move.flags?.includes("contact") && move.type !== FIRE) return 0.5;
   if ((ab === "Multiscale" || ab === "Shadow Shield") && target.hpFraction >= 0.999) return 0.5;
   if (ab === "Thick Fat" && (move.type === FIRE || move.type === ICE)) return 0.5;
   if (ab === "Heatproof" && move.type === FIRE) return 0.5;
@@ -114,8 +122,43 @@ export function estimateDamage(attacker: MonSnap, target: MonSnap, move: MoveSna
   const tags = e.targetTags ?? [];
   const screen = tags.includes("AURORA_VEIL") || tags.includes(physical ? "REFLECT" : "LIGHT_SCREEN") ? (e.doubles ? 2732 / 4096 : 0.5) : 1;
   const spread = e.doubles && move.spread ? 0.75 : 1;
-  const mult = stab * typeEffectiveness * wx * burn * screen * spread * itemMult(attacker, move) * defenderMult(target, move, typeEffectiveness);
-  return wx ? Math.max(1, Math.floor(base * mult)) : 0;
+  const mult = stab * typeEffectiveness * wx * burn * screen * spread * itemMult(attacker, move) * (abs.some((x) => IGNORES_ABILITY.includes(x)) ? 1 : defenderMult(target, move, typeEffectiveness));
+  return mult ? Math.max(1, Math.floor(base * mult)) : 0;
+}
+
+const hpOf = (m: MonSnap) => (Number.isFinite(m.hp) ? m.hp : (averagedStats(m.baseStats, m.level)[0] ?? 1) * m.hpFraction);
+const holds = (m: MonSnap) => (m.items ?? []).reduce((a, i) => a + i.count, 0) > 0;
+
+/** Dano que não passa pela fórmula: nível, metade do HP, nocaute direto, valor fixo e contra-ataques (sem golpe recebido, 1). */
+function fixedDamage(a: MonSnap, t: MonSnap, m: MoveSnap): number | null {
+  if (m.scale === "level" || m.id === 149) return a.level;
+  if (m.scale === "halfHp") return Math.max(1, Math.floor(hpOf(t) / 2));
+  if (m.scale === "matchHp") return Math.max(0, Math.floor(hpOf(t) - hpOf(a)));
+  if (m.scale === "ohko") return a.level < t.level ? 0 : Math.ceil(hpOf(t));
+  if (m.id === 49) return 20;
+  if (m.id === 82) return 40;
+  if (m.id === 515) return Math.floor(hpOf(a));
+  return [68, 243, 368, 894].includes(m.id) ? 1 : null;
+}
+
+/** Poder agora, para golpes que dependem do HP, do status ou dos itens de quem está em campo. */
+export function livePower(a: MonSnap, t: MonSnap, m: MoveSnap): number {
+  const hp = a.hpFraction, status = t.statusEffect ?? 0, own = a.statusEffect ?? 0;
+  switch (m.id) {
+    case 175: case 179: return hp < 0.0417 ? 200 : hp < 0.1042 ? 150 : hp < 0.2083 ? 100 : hp < 0.3542 ? 80 : hp < 0.6875 ? 40 : 20;
+    case 378: case 462: return Math.max(1, Math.floor(120 * t.hpFraction));
+    case 912: return Math.max(1, Math.floor(100 * t.hpFraction));
+    case 512: return holds(a) ? m.power : m.power * 2;
+    case 282: return holds(t) ? m.power * 1.5 : m.power;
+    case 362: return t.hpFraction <= 0.5 ? m.power * 2 : m.power;
+    case 506: case 844: return status ? m.power * 2 : m.power;
+    case 474: return status === 1 || status === 2 ? m.power * 2 : m.power;
+    case 263: return own === 1 || own === 2 || own === 3 || own === BURN ? m.power * 2 : m.power;
+    case 754: case 755: return effectiveStat(a, 5) >= effectiveStat(t, 5) ? m.power * 2 : m.power;
+  }
+  if (m.scale === "userHp") return Math.max(1, Math.floor(m.power * hp));
+  if (m.scale === "boosts") return m.power + 20 * a.statStages.reduce((x, s) => x + Math.max(0, s), 0);
+  return m.power;
 }
 
 export type DamageCtx = {
@@ -138,5 +181,12 @@ export function damageFor(ctx: DamageCtx, attacker: MonSnap, target: MonSnap, mo
     targetTags: b ? (targetIsFoe ? b.sideTags?.enemy : b.sideTags?.player) : undefined,
     doubles: !!b && (targetIsFoe ? b.enemy.length : b.player.length) > 1,
   };
-  return estimateDamage(attacker, target, move, ctx.effectiveness(target, move.type, attacker), env);
+  const eff = ctx.effectiveness(target, move.type, attacker);
+  // Synchronoise só acerta quem divide um tipo com o usuário.
+  if (move.id === 485 && !target.types.some((x) => attacker.types.includes(x))) return 0;
+  const fixed = move.category === 2 || eff <= 0 ? null : fixedDamage(attacker, target, move);
+  if (fixed !== null) return fixed;
+  // Freeze-Dry é super efetivo contra Água, que normalmente resiste a gelo.
+  const real = move.id === 573 && target.types.includes(WATER) ? eff * 4 : eff;
+  return estimateDamage(attacker, target, { ...move, power: livePower(attacker, target, move) }, real, env);
 }

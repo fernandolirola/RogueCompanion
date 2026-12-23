@@ -4,7 +4,7 @@ import { foeOptions, type MovePick } from "./recommend";
 import type { Accuracy, BattleSnap, MonSnap, MoveSnap, TurnLog } from "./types";
 
 /** Muda quando a conta de dano muda, para erros já corrigidos não se misturarem aos novos. */
-export const ENGINE = 1;
+export const ENGINE = 2;
 const LOW = 0.85, MID = 0.925;
 /** Folga: com a conta do jogo só o arredondamento; na estimativa, IVs, natureza e treino que não aparecem. */
 const SLACK = { game: 0.04, guess: 0.15 };
@@ -28,8 +28,11 @@ type Duel = { wave: number; me: number; foe: number; win: number };
 const all = (b: BattleSnap) => [...b.player, ...b.enemy, ...b.bench];
 const maxHp = (m: MonSnap) => (Number.isFinite(m.maxHp) && m.maxHp > 0 ? m.maxHp : averagedStats(m.baseStats, m.level)[0] ?? 1);
 /** Tudo que muda o dano no meio do turno: boosts, status, Tera, itens. */
-const shape = (m: MonSnap) => JSON.stringify([m.statStages, m.statusEffect, m.types, m.terastallized, m.abilityName, m.items, m.hpFraction]);
-const field = (b: BattleSnap) => JSON.stringify([b.weather, b.terrain, b.sideTags]);
+const shape = (m: MonSnap) => JSON.stringify([m.statStages, m.statusEffect, m.types, m.terastallized, m.abilityName, m.items, m.hpFraction, m.level, m.stats]);
+const field = (b: BattleSnap) => JSON.stringify([b.weather, b.terrain, b.sideTags, b.player.length, b.enemy.length]);
+/** Crítico ignora queda no ataque de quem bate, aumento na defesa do alvo e as telas. */
+const critView = (m: MonSnap, attacks: boolean): MonSnap => ({ ...m, statStages: m.statStages.map((s, i) => (i > 3 ? s : attacks === (i % 2 === 0) ? (attacks ? Math.max(0, s) : Math.min(0, s)) : s)) });
+const brief = (m: MonSnap) => `${m.level} ${Math.round(m.hpFraction * 100)}% [${m.statStages.join()}] st${m.statusEffect ?? 0}${m.terastallized ? " tera" : ""}`;
 
 function bump(t: [number, number, number], a: number, b: number): void { t[0]++; t[1] += a; t[2] += b; }
 
@@ -61,14 +64,17 @@ export function createRecorder(deps: RecorderDeps) {
     if (!a || !d || !mv || mv.category === 2 || h.frac < 0.03) return false;
     const a0 = all(t.battle).find((m) => m.uid === a.uid), d0 = all(t.battle).find((m) => m.uid === d.uid);
     const same = !!a0 && !!d0 && shape(a) === shape(a0) && shape(d) === shape(d0) && field(b) === field(t.battle);
-    const pre = same ? t.pre.get(`${a.uid}:${d.uid}:${mv.id}`) : undefined;
-    const top = (pre ?? deps.guess(a, d, mv, b)) / maxHp(d);
+    const ca = h.crit ? critView(a, true) : a, cd = h.crit ? critView(d, false) : d;
+    const plain = !h.crit || (ca.statStages.join() === a.statStages.join() && cd.statStages.join() === d.statStages.join() && !b.sideTags?.player.length && !b.sideTags?.enemy.length);
+    const pre = same && plain ? t.pre.get(`${a.uid}:${d.uid}:${mv.id}`) : undefined;
+    const max = pre ?? deps.guess(ca, cd, mv, plain ? b : { ...b, sideTags: { player: [], enemy: [] } }), top = max / maxHp(d);
     if (!(top > 0)) return false;
     const got = h.crit ? h.frac / 1.5 : h.frac;
     // O golpe que derruba ou quebra um escudo é cortado no HP que restava: só prova erro se passou do previsto.
     if (h.capped && got <= top) return false;
     const r = got / top, slack = pre !== undefined ? SLACK.game : SLACK.guess;
-    const ok = r >= LOW - slack && r <= 1 + slack;
+    // Com pouco HP o arredondamento do jogo pesa: 4 de dano no máximo pode virar 3.
+    const ok = (r >= LOW - slack || got * maxHp(d) >= Math.floor(max * LOW) - 0.01) && r <= 1 + slack;
     const err = Math.max(-2, Math.min(2, Math.log(r / MID)));
     bump(t.battle.enemy.some((f) => f.uid === a.uid) || b.enemy.some((f) => f.uid === a.uid) ? acc.theirs : acc.mine, ok ? 1 : 0, err);
     const known = (x: string) => x && x !== "?";
@@ -79,7 +85,7 @@ export function createRecorder(deps: RecorderDeps) {
       if (e) { e[0]++; e[1] += err; }
     }
     if (!ok) {
-      acc.off.push({ w: wave, a: a.name, d: d.name, m: mv.name, exp: Math.round(top * 1000) / 10, got: Math.round(got * 1000) / 10, crit: h.crit || undefined, exact: pre !== undefined || undefined, by: keys.slice(1) });
+      acc.off.push({ w: wave, a: a.name, d: d.name, m: mv.name, exp: Math.round(top * 1000) / 10, got: Math.round(got * 1000) / 10, crit: h.crit || undefined, exact: pre !== undefined || undefined, by: keys.slice(1), ctx: `${brief(a)} > ${brief(d)} ${b.player.length}x${b.enemy.length}` });
       if (acc.off.length > MAX_OFF) acc.off.shift();
     }
     return true;

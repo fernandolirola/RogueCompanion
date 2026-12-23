@@ -276,7 +276,8 @@ export type FoeOption = { move: MoveSnap; targetUid: number | null; p: number };
 
 /**
  * Escolha do inimigo como o jogo faz (EnemyPokemon.getNextMove):
- * golpe que nocauteia alguém vence sempre; senão nota = (±2 por super efetivo × peso do atributo + poder/5) × efetividade × STAB.
+ * golpe que nocauteia alguém com um acerto só vence sempre; senão a nota vem do jogo (ai) ou da mesma fórmula:
+ * ((efetividade - 1)² × ±2 × peso do atributo + poder/5) × efetividade × STAB. Cada golpe escolhe o alvo antes de ganhar nota.
  * Selvagem comum pega o melhor em 5/8 e desce um a cada 3/8; chefe e treinador descem só quando a nota seguinte é parecida.
  * Alvo: proporcional à nota de cada alvo, cortando quem tem menos da metade do melhor.
  */
@@ -284,50 +285,55 @@ export function foeOptions(foe: MonSnap, b: BattleSnap, dmg: DmgFn): FoeOption[]
   const players = b.player;
   if (!players.length) return [];
   const guesses = foe.movesComplete === false || !foe.moves.some(damaging) ? foeMoves(foe).filter((m) => m.id === -1) : [];
-  let pool = [...foe.moves.filter((m) => m.ppLeft !== 0 && works(m, foe, players)), ...guesses];
+  let pool = [...foe.moves.filter((m) => m.ppLeft !== 0 && !m.blocked && works(m, foe, players)), ...guesses];
   if (!pool.length) return [];
-  const ko = pool.filter((m) => m.category !== 2 && players.some((p) => dmg(foe, p, m) * (m.hits ?? 1) >= currentHpOf(p)));
+  const ko = pool.filter((m) => m.category !== 2 && players.some((p) => !m.fails?.includes(p.uid) && dmg(foe, p, m) * (m.critStage === 3 ? 1.5 : 1) >= currentHpOf(p)));
   if (ko.length) pool = ko;
   const atk = effectiveStat(foe, 1), spa = effectiveStat(foe, 3);
   const attackScore = (m: MoveSnap, p: MonSnap) => {
     const e = dmg(foe, p, m) > 0 ? typeEff(m.type, p.types) : 0;
     const ratio = m.category === 0 ? spa / atk : atk / spa;
     const statMult = ratio <= 0.75 ? 2 : ratio <= 0.875 ? 1.5 : 1;
-    return { base: (e >= 2 ? 2 : -2) * statMult + Math.floor((m.power > 0 ? m.power : 60) / 5), e };
+    const power = (m.power > 0 ? m.power : 60) * (m.hits ?? 1) * (m.accuracy > 0 ? Math.min(100, m.accuracy) / 100 : 1) / (m.drawback === "recharge" || m.drawback === "charge" ? 2 : 1);
+    return { base: (e - 1) ** 2 * (e < 1 ? -2 : 2) * statMult + Math.floor(power / 5), e };
   };
+  const read = (m: MoveSnap, p: MonSnap) => m.ai?.[p.uid] !== undefined && (m.category === 2 || m.aiTypes?.[p.uid] === p.types.join());
   const ts = (m: MoveSnap, p: MonSnap) => {
-    if (m.category === 2) return m.ai?.[p.uid] ?? -20;
+    if (read(m, p)) return m.ai![p.uid];
+    if (m.category === 2 || m.fails?.includes(p.uid)) return -20;
     const { base, e } = attackScore(m, p);
     const v = base * e * (foe.types.includes(m.type) ? 1.5 : 1);
     return v === 0 ? -20 : v;
   };
-  const scored = pool.map((m) => ({ m, s: Math.max(...players.map((p) => ts(m, p))) })).sort((x, y) => y.s - x.s);
-  const smart = !!foe.boss || !!b.trainerLeft;
-  const probs: number[] = [];
-  let left = 1;
-  for (let i = 0; i < scored.length; i++) {
-    if (i === scored.length - 1) { probs.push(left); break; }
-    const r = scored[i + 1].s / scored[i].s;
-    const adv = smart ? (r >= 0 ? Math.min(1, Math.round(r * 50) / 100) : 0) : 3 / 8;
-    probs.push(left * (1 - adv));
-    left *= adv;
-  }
-  const out: FoeOption[] = [];
-  scored.forEach(({ m }, i) => {
-    if (probs[i] < 0.01) return;
-    if (m.spread || players.length === 1 || (m.category === 2 && m.ai === undefined)) {
-      out.push({ move: m, targetUid: m.spread || m.category === 2 ? null : players[0].uid, p: probs[i] });
-      return;
-    }
-    let w = players.map((p) => ({ uid: p.uid, w: m.category === 2 ? (m.ai?.[p.uid] ?? 0) : attackScore(m, p).base }));
+  type Aim = { uid: number | null; p: number; s: number };
+  const aims = pool.map((m): Aim[] => {
+    const best = Math.max(...players.map((p) => ts(m, p)));
+    if (m.spread || players.length === 1 || (m.category === 2 && m.ai === undefined)) return [{ uid: m.spread || m.category === 2 ? null : players[0].uid, p: 1, s: best }];
+    let w = players.map((p) => ({ uid: p.uid, w: (read(m, p) ? m.aim?.[p.uid] : undefined) ?? (m.category === 2 ? (m.ai?.[p.uid] ?? 0) : attackScore(m, p).base), s: ts(m, p) }));
     const low = Math.min(...w.map((x) => x.w));
     if (low < 1) w = w.map((x) => ({ ...x, w: x.w + Math.abs(low - 1) }));
     const top = Math.max(...w.map((x) => x.w));
     w = w.filter((x) => x.w >= top / 2);
     const sum = w.reduce((a, x) => a + x.w, 0);
-    for (const x of w) out.push({ move: m, targetUid: x.uid, p: probs[i] * (x.w / sum) });
+    return w.map((x) => ({ uid: x.uid, p: x.w / sum, s: x.s }));
   });
-  return out;
+  const smart = !!foe.boss || !!b.trainerLeft;
+  const total = pool.map((_, i) => aims[i].map(() => 0));
+  // Em dupla são no máximo 2 alvos por golpe: dá para somar todas as combinações.
+  const walk = (i: number, pick: number[], p: number): void => {
+    if (i < pool.length) { aims[i].forEach((a, k) => walk(i + 1, [...pick, k], p * a.p)); return; }
+    const order = pool.map((_, x) => x).sort((x, y) => aims[y][pick[y]].s - aims[x][pick[x]].s);
+    let left = p;
+    order.forEach((x, at) => {
+      const next = order[at + 1];
+      const r = next === undefined ? 0 : aims[next][pick[next]].s / aims[x][pick[x]].s;
+      const adv = next === undefined ? 0 : smart ? (r >= 0 ? Math.min(1, Math.round(r * 50) / 100) : 0) : 3 / 8;
+      total[x][pick[x]] += left * (1 - adv);
+      left *= adv;
+    });
+  };
+  walk(0, [], 1);
+  return pool.flatMap((m, i) => aims[i].map((a, k) => ({ move: m, targetUid: a.uid, p: total[i][k] }))).filter((o) => o.p >= 0.01).sort((x, y) => y.p - x.p);
 }
 
 

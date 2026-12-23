@@ -148,6 +148,9 @@ function moveTraits(mv: Any, owner?: Any): Partial<MoveSnap> {
   return t;
 }
 
+/** Golpes que a IA do jogo pontua mesmo quando a condição falha (Sucker Punch, Upper Hand, Thunderclap). */
+const AI_ALWAYS = [389, 918, 909];
+
 /** MoveFlags do jogo (src/enums/move-flags.ts). */
 const FLAGS: [string, number][] = [["contact", 1], ["sound", 1 << 2], ["bite", 1 << 5], ["pulse", 1 << 6], ["punch", 1 << 7], ["slice", 1 << 8], ["reckless", 1 << 9]];
 
@@ -335,6 +338,12 @@ export function createAdapter(scene: unknown) {
     return h && Array.isArray(h.filteredStarterIds) && typeof h.processRandomCursorInput === "function" ? h : null;
   };
 
+  /** Golpes de poder sorteado (Magnitude) gastam o sorteio da batalha até na simulação: devolve como estava. */
+  const keepSeed = <T>(fn: () => T): T => {
+    const b = safe(() => S.currentBattle, null as Any), seed = safe(() => b.battleSeedState, undefined);
+    try { return fn(); } finally { safe(() => { if (b && "battleSeedState" in b) b.battleSeedState = seed; }, undefined); }
+  };
+
   const fieldMons = (): Any[] => [
     ...safe(() => S.getPlayerField(true), [] as Any[]),
     ...safe(() => S.getEnemyField(true), [] as Any[]),
@@ -462,18 +471,31 @@ export function createAdapter(scene: unknown) {
           const base = snap(p);
           // Nota da IA do jogo para golpes de status (as mesmas funções que EnemyPokemon.getNextMove usa; só calculam).
           const raw = safe(() => (p.moveset as Any[]).filter(Boolean), [] as Any[]);
-          const moves = base.moves.map((mv, i) => {
-            if (mv.category !== 2) return mv;
+          const queued = safe(() => Number(p.getMoveQueue()[0]?.move) || 0, 0) || safe(() => Number(p.getTag("ENCORE")?.moveId) || 0, 0);
+          const forced = queued > 0 && base.moves.some((x) => x.id === queued);
+          const moves = keepSeed(() => base.moves.map((mv, i) => {
             const m = safe(() => raw[i].getMove(), null as Any);
             if (!m) return mv;
-            const ai: Record<number, number> = {};
+            const ai: Record<number, number> = {}, aim: Record<number, number> = {}, aiTypes: Record<number, string> = {}, fails: number[] = [];
             for (const t of playerRaw) {
-              const ok = safe(() => !!m.applyConditions(p, t, -1), true);
-              const v = safe(() => Number(m.getUserBenefitScore(p, t, m)) - Number(m.getTargetBenefitScore(p, t, m)), NaN);
-              ai[uidOf(t)] = !ok ? -20 : Number.isFinite(v) && v !== 0 ? v : -20;
+              const uid = uidOf(t);
+              const ok = AI_ALWAYS.includes(mv.id) || safe(() => !!m.applyConditions(p, t, -1, true), true);
+              const theirs = safe(() => -Number(m.getTargetBenefitScore(p, t, m)), NaN);
+              let v = safe(() => Number(m.getUserBenefitScore(p, t, m)), NaN) + theirs;
+              if (!ok) fails.push(uid);
+              if (mv.category !== 2) {
+                // Sem nota legível, a conta fica com a fórmula de foeOptions.
+                if (!Number.isFinite(v)) continue;
+                v *= safe(() => Number(t.getMoveEffectiveness(p, m, !t.waveData.abilityRevealed, undefined, undefined, true)), NaN) * (safe(() => !!p.isOfType(m.type), false) ? 1.5 : 1);
+                if (Number.isNaN(v)) continue;
+              }
+              ai[uid] = !ok ? -20 : Number.isFinite(v) && v !== 0 ? v : -20;
+              if (Number.isFinite(theirs)) aim[uid] = theirs;
+              aiTypes[uid] = safe(() => (t.getTypes(true) as number[]).join(), "");
             }
-            return { ...mv, ai };
-          });
+            const blocked = forced ? mv.id !== queued : !safe(() => { const u = raw[i].isUsable(p, false, true); return !!(Array.isArray(u) ? u[0] : u); }, true);
+            return { ...mv, ai, aim, aiTypes, ...(fails.length ? { fails } : {}), ...(blocked ? { blocked } : {}) };
+          }));
           return { ...base, moves, catchable: ok && enemyRaw.length === 1, catchLater: ok && enemyRaw.length > 1, shieldUp: allowed && shield, ...rarityFields(wild ? rarityOf(p) : null),
             dexAttr: safe(() => String(p.getDexAttr()), undefined as string | undefined),
             formName: safe(() => String(p.species.forms[p.formIndex].formName || ""), "") || undefined };
@@ -739,7 +761,7 @@ export function createAdapter(scene: unknown) {
       if (!source || !target) return null;
       const pm = safe(() => source.moveset.find((m: Any) => m && m.moveId === moveId), null as Any);
       if (!pm) return null;
-      return safe(() => target.getAttackDamage({ source, move: pm.getMove(), simulated: true }).damage, null);
+      return keepSeed(() => safe(() => target.getAttackDamage({ source, move: pm.getMove(), simulated: true }).damage, null));
     },
 
     /** Liga o registro nos inimigos em campo e devolve a última bola jogada, com o resultado quando a fase de captura termina. */

@@ -41,8 +41,12 @@ export type MoveSnap = {
   pivot?: boolean;
   /** De onde vem um golpe que dá para reaprender. */
   source?: "level" | "egg" | "tm";
-  /** Golpe de status do inimigo: nota da IA do jogo contra cada um dos seus ativos (uid). */
+  /** Golpe do inimigo: nota da IA do jogo contra cada um dos seus ativos (uid), já com efetividade e STAB. */
   ai?: Record<number, number>;
+  /** Peso de cada ativo na escolha do alvo, e os tipos dele quando a nota foi lida (a Tera muda a conta). */
+  aim?: Record<number, number>; aiTypes?: Record<number, string>;
+  /** Falharia agora contra estes ativos (uid), ou nem dá para escolher (Encore, Taunt, carga). */
+  fails?: number[]; blocked?: boolean;
 };
 
 export type MonSnap = {
@@ -151,7 +155,7 @@ export type Accuracy = {
   v: number; mine: [number, number, number]; theirs: [number, number, number]; ko: [number, number, number]; win: [number, number, number]; foe: [number, number, number];
   by: Record<string, [number, number]>;
   /** Últimos golpes fora da faixa: previsto (máximo) e tirado, em % do HP. */
-  off: { w: number; a: string; d: string; m: string; exp: number; got: number; crit?: boolean; exact?: boolean; by: string[] }[];
+  off: { w: number; a: string; d: string; m: string; exp: number; got: number; crit?: boolean; exact?: boolean; by: string[]; ctx?: string }[];
 };
 
 export type RunRecord = {
