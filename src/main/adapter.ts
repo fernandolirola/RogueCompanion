@@ -195,11 +195,38 @@ const abilitiesOf = (p: Any): string[] => {
   return [name(safe(() => p.getAbility(), null as Any)), safe(() => (p.hasPassive() ? name(p.getPassiveAbility()) : ""), "")].filter(Boolean);
 };
 
+/**
+ * Treinadores com useSameSeedForAllMembers (criadores, por exemplo) dão o mesmo id a todo o time.
+ * Quem repete ganha um uid próprio, fixo enquanto o objeto existir; ids do jogo ficam abaixo de 2^32.
+ */
+const uids = new WeakMap<object, { raw: number; uid: number }>();
+let allMons: () => Any[] = () => [];
+function uidOf(p: Any): number {
+  const raw = safe(() => Number(p.id), NaN);
+  if (!Number.isFinite(raw)) return -1;
+  const known = (x: Any) => { const k = uids.get(x); return k && k.raw === safe(() => Number(x.id), NaN) ? k.uid : undefined; };
+  const hit = known(p);
+  if (hit !== undefined) return hit;
+  const mons = allMons().filter((x) => x && typeof x === "object");
+  const taken = new Set(mons.map(known));
+  // Pela ordem do time, com o jogador primeiro: o uid dele continua igual ao id, que os itens usam.
+  for (const m of mons.includes(p) ? mons : [p]) {
+    if (known(m) !== undefined) continue;
+    const id = safe(() => Number(m.id), NaN);
+    if (!Number.isFinite(id)) continue;
+    let uid = id;
+    while (taken.has(uid)) uid += 2 ** 32;
+    taken.add(uid);
+    uids.set(m, { raw: id, uid });
+  }
+  return known(p) ?? raw;
+}
+
 function monSnap(p: Any): MonSnap {
   const hp = safe(() => p.hp, 0);
   const maxHp = safe(() => p.getMaxHp(), 1);
   return {
-    uid: safe(() => p.id, 0),
+    uid: uidOf(p),
     name: safe(() => p.name, "?"),
     speciesId: safe(() => p.species.speciesId, 0),
     rootSpeciesId: safe(() => p.species.getRootSpeciesId(true), safe(() => p.species.speciesId, 0)),
@@ -257,6 +284,7 @@ const DOT_TAGS: Record<string, string> = {
 
 export function createAdapter(scene: unknown) {
   const S = scene as Any;
+  allMons = () => [...safe(() => S.getPlayerParty() as Any[], [] as Any[]), ...safe(() => S.getEnemyParty() as Any[], [] as Any[])];
   let starterCache: StarterInfo[] | null = null;
   let dexCount = 0, dexCountAt = 0;
   if (!S || typeof S.getEnemyField !== "function" || typeof S.getPlayerParty !== "function") {
@@ -349,8 +377,8 @@ export function createAdapter(scene: unknown) {
       const status = safe(() => Number(p.status?.effect) || 0, 0);
       const math = catchMath(rate, hpf, status, mult, dexCount, c.charm, c.daily, c.fresh);
       const chance = mult < 0 ? 1 : catchChance({ catchRate: rate, hpFraction: hpf, statusEffect: status } as MonSnap, mult, dexCount, c.charm, c.daily, c.fresh);
-      capture = { wave: safe(() => S.currentBattle.waveIndex, 0), uid: safe(() => p.id, 0), name: safe(() => p.name, "?"), ball: ballType, shiny: safe(() => !!p.isShiny(), false), math, chance, critRoll: value, shakes: [], result: null };
-    } else if (range === 65536 && capture && capture.uid === safe(() => p.id, -1) && capture.result === null) {
+      capture = { wave: safe(() => S.currentBattle.waveIndex, 0), uid: uidOf(p), name: safe(() => p.name, "?"), ball: ballType, shiny: safe(() => !!p.isShiny(), false), math, chance, critRoll: value, shakes: [], result: null };
+    } else if (range === 65536 && capture && capture.uid === uidOf(p) && capture.result === null) {
       capture.shakes.push(value);
     }
   };
@@ -442,7 +470,7 @@ export function createAdapter(scene: unknown) {
             for (const t of playerRaw) {
               const ok = safe(() => !!m.applyConditions(p, t, -1), true);
               const v = safe(() => Number(m.getUserBenefitScore(p, t, m)) - Number(m.getTargetBenefitScore(p, t, m)), NaN);
-              ai[safe(() => t.id, 0)] = !ok ? -20 : Number.isFinite(v) && v !== 0 ? v : -20;
+              ai[uidOf(t)] = !ok ? -20 : Number.isFinite(v) && v !== 0 ? v : -20;
             }
             return { ...mv, ai };
           });
@@ -469,7 +497,7 @@ export function createAdapter(scene: unknown) {
      * getLearnableLevelMoves só monta a lista; os PokemonMove criados aqui não entram no moveset.
      */
     readRelearn(uid: number): MoveSnap[] {
-      const p = safe(() => S.getPlayerParty() as Any[], [] as Any[]).find((x: Any) => safe(() => x.id, -1) === uid);
+      const p = safe(() => S.getPlayerParty() as Any[], [] as Any[]).find((x: Any) => uidOf(x) === uid);
       const Ctor = safe(() => p.moveset.find(Boolean).constructor, null as Any);
       if (!p || !Ctor) return [];
       const out = new Map<number, MoveSnap>();
@@ -486,8 +514,8 @@ export function createAdapter(scene: unknown) {
     /** Efetividade pela função do jogo (considera habilidades e Tera). 1 se não achar os Pokémon. */
     effectiveness(defUid: number, type: number, atkUid: number, useIllusion = false): number {
       const all = [...fieldMons(), ...safe(() => S.getPlayerParty() as Any[], [] as Any[])];
-      const def = all.find((p) => safe(() => p.id, -1) === defUid);
-      const atk = all.find((p) => safe(() => p.id, -1) === atkUid);
+      const def = all.find((p) => uidOf(p) === defUid);
+      const atk = all.find((p) => uidOf(p) === atkUid);
       if (!def) return 1;
       return safe(() => def.getAttackTypeEffectiveness(type, { source: atk, useIllusion }) as number, 1);
     },
@@ -706,8 +734,8 @@ export function createAdapter(scene: unknown) {
     simulateDamage(attackerUid: number, targetUid: number, moveId: number): number | null {
       // Banco também: o jogo calcula o dano de quem está fora de campo do mesmo jeito.
       const mons = [...fieldMons(), ...safe(() => S.getPlayerParty() as Any[], [] as Any[])];
-      const source = mons.find((p) => safe(() => p.id, -1) === attackerUid);
-      const target = mons.find((p) => safe(() => p.id, -1) === targetUid);
+      const source = mons.find((p) => uidOf(p) === attackerUid);
+      const target = mons.find((p) => uidOf(p) === targetUid);
       if (!source || !target) return null;
       const pm = safe(() => source.moveset.find((m: Any) => m && m.moveId === moveId), null as Any);
       if (!pm) return null;
@@ -719,8 +747,8 @@ export function createAdapter(scene: unknown) {
       wrapEnemies();
       if (capture && capture.result === null && safe(() => currentPhase().phaseName, "") !== "AttemptCapturePhase") {
         const uid = capture.uid;
-        const inParty = safe(() => (S.getPlayerParty() as Any[]).some((m: Any) => m.id === uid), false);
-        const onField = safe(() => (S.getEnemyField(true) as Any[]).some((m: Any) => m.id === uid && m.hp > 0 && m.isOnField()), false);
+        const inParty = safe(() => (S.getPlayerParty() as Any[]).some((m: Any) => uidOf(m) === uid), false);
+        const onField = safe(() => (S.getEnemyField(true) as Any[]).some((m: Any) => uidOf(m) === uid && m.hp > 0 && m.isOnField()), false);
         // Fora do campo e não está no time: foi capturado e mandado para o PC, ou o time estava cheio e ele foi solto.
         capture.result = inParty || !onField ? "caught" : "failed";
       }
@@ -752,7 +780,7 @@ export function createAdapter(scene: unknown) {
           icon: safe(() => String(t.iconImage), ""),
           source,
           cost: safe(() => Number(o.cost) || 0, 0),
-          usableBy: filter ? party.filter((p: Any) => safe(() => filter(p) == null, false)).map((p: Any) => safe(() => p.id, -1)) : null,
+          usableBy: filter ? party.filter((p: Any) => safe(() => filter(p) == null, false)).map((p: Any) => uidOf(p)) : null,
         };
         const num = (v: unknown) => (typeof v === "number" ? v : undefined);
         r.nature = num(safe(() => t.nature, undefined));
@@ -766,8 +794,8 @@ export function createAdapter(scene: unknown) {
         const pts = num(safe(() => t.restorePoints, undefined)), pct = num(safe(() => t.restorePercent, undefined));
         if (pts !== undefined || pct !== undefined) r.heal = { points: pts ?? 0, percent: pct ?? 0 };
         const evoItem = num(safe(() => t.evolutionItem, undefined));
-        if (evoItem !== undefined) r.evolves = Object.fromEntries(party.filter((p: Any) => r.usableBy?.includes(safe(() => p.id, -1)))
-          .map((p: Any) => [safe(() => p.id, -1), safe(() => itemEvolution(p, evoItem), null)]).filter(([, e]) => e));
+        if (evoItem !== undefined) r.evolves = Object.fromEntries(party.filter((p: Any) => r.usableBy?.includes(uidOf(p)))
+          .map((p: Any) => [uidOf(p), safe(() => itemEvolution(p, evoItem), null)]).filter(([, e]) => e));
         const moveId = num(safe(() => t.moveId, undefined));
         if (moveId !== undefined) {
           const Ctor = safe(() => party.find((p: Any) => p.moveset?.[0])?.moveset[0].constructor, null as Any);
@@ -777,7 +805,7 @@ export function createAdapter(scene: unknown) {
           r.unlocksFor = party.filter((p: Any) => safe(() => {
             const root = S.gameData.dexData[p.species.getRootSpeciesId(true)];
             return !!root.caughtAttr && (toBig(root.natureAttr) & natureBit(r.nature!)) === 0n;
-          }, false)).map((p: Any) => safe(() => p.id, -1));
+          }, false)).map((p: Any) => uidOf(p));
         }
         return r;
       };
@@ -956,10 +984,10 @@ export function createAdapter(scene: unknown) {
       const out: TurnLog = { wave, turn, down: [], hits: [], used: [], chosen: [] };
       for (const [i, p] of safe(() => S.getPlayerField() as Any[], [] as Any[]).entries()) {
         const move = safe(() => Number(S.currentBattle.turnCommands[i].move.move), 0);
-        if (p && move > 0) out.chosen.push({ uid: safe(() => Number(p.id), -1), move });
+        if (p && move > 0) out.chosen.push({ uid: uidOf(p), move });
       }
       for (const p of mons) {
-        const uid = safe(() => Number(p.id), -1), hp = safe(() => Number(p.hp), 1), max = safe(() => Number(p.getMaxHp()), 0);
+        const uid = uidOf(p), hp = safe(() => Number(p.hp), 1), max = safe(() => Number(p.getMaxHp()), 0);
         if (hp <= 0) out.down.push(uid);
         for (const m of safe(() => p.summonData.moveHistory as Any[], [] as Any[])) if (fresh(m) && Number(m.move) > 0) out.used.push({ uid, move: Number(m.move) });
         // O registro vem do mais novo para o mais antigo.
@@ -970,9 +998,10 @@ export function createAdapter(scene: unknown) {
           if (!(max > 0) || !(Number(h.damage) > 0)) continue;
           const last = i === 0, killed = last && hp <= 0;
           const atShield = seg > 0 && (!last || Math.abs(hp / seg - Math.round(hp / seg)) * seg <= 1.5);
-          const src = mons.find((x) => safe(() => Number(x.id), -2) === Number(h.sourceId));
+          const from = mons.filter((x) => safe(() => Number(x.id), -2) === Number(h.sourceId));
+          const src = from.find((x) => safe(() => (x.moveset as Any[]).some((k) => k && Number(k.moveId) === Number(h.move)), false)) ?? from[0];
           const snap = src ? safe(() => { const pm = (src.moveset as Any[]).find((x) => x && Number(x.moveId) === Number(h.move)); return pm ? moveSnap(pm, src) : undefined; }, undefined as MoveSnap | undefined) : undefined;
-          out.hits.push({ source: Number(h.sourceId), target: uid, move: Number(h.move), frac: Number(h.damage) / max, crit: !!h.critical, capped: killed || atShield, killed, ...(snap ? { snap } : {}) });
+          out.hits.push({ source: src ? uidOf(src) : Number(h.sourceId), target: uid, move: Number(h.move), frac: Number(h.damage) / max, crit: !!h.critical, capped: killed || atShield, killed, ...(snap ? { snap } : {}) });
         }
       }
       return out;
@@ -985,7 +1014,7 @@ export function createAdapter(scene: unknown) {
       if (!p) return null;
       const src = safe(() => ph.source, null as Any);
       return {
-        key: `${safe(() => S.currentBattle.waveIndex, 0)}:${safe(() => p.id, 0)}`,
+        key: `${safe(() => S.currentBattle.waveIndex, 0)}:${uidOf(p)}`,
         name: safe(() => String(p.name), "?"),
         enemy: safe(() => !p.isPlayer(), false),
         by: src && safe(() => !!src.isPlayer(), false) ? safe(() => String(src.name), null) : null,
@@ -1002,7 +1031,7 @@ export function createAdapter(scene: unknown) {
       if (!p || !Number.isFinite(moveId)) return null;
       const Ctor = safe(() => p.moveset.find(Boolean).constructor, null as Any);
       const move = Ctor ? safe(() => moveSnap(new Ctor(moveId), p), null as MoveSnap | null) : null;
-      return move ? { uid: safe(() => p.id, -1), move } : null;
+      return move ? { uid: uidOf(p), move } : null;
     },
 
     windowType(): number { return safe(() => S.windowType, 0); },
