@@ -345,6 +345,7 @@ function createLoop(deps: LoopDeps) {
   const ADD_FAIL = {
     full: tx("o time já tem 6"), points: tx("faltam pontos"), refused: tx("o jogo recusou (desafio ou Pokémon não capturado)"), busy: tx("feche o menu aberto no jogo e tente de novo"),
   } as const;
+  let movesVer = 0;
   /** Põe os sugeridos no time do jogo, um por vez: cada um espera o jogo carregar o anterior. */
   const addStarters = async (list: { id: number; name: string }[]) => {
     if (addUi.adding) return;
@@ -373,6 +374,14 @@ function createLoop(deps: LoopDeps) {
     if (add) {
       const from = add.dataset.stAdd ? [add] : [...panel.body("battle").querySelectorAll<HTMLElement>("[data-st-add]")];
       void addStarters(from.map((x) => ({ id: Number(x.dataset.stAdd), name: x.dataset.name ?? "" })));
+      return;
+    }
+    const use = t.closest<HTMLElement>("[data-st-moves]");
+    if (use) {
+      const id = Number(use.dataset.stMoves), ids = adviseBuilds(adapter.readBuilds([id]))[0]?.moves?.ids;
+      if (ids) adapter.setStarterMoves(id, ids);
+      movesVer++;
+      tick();
       return;
     }
     const toggle = (list: number[], id: number) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
@@ -574,7 +583,7 @@ function createLoop(deps: LoopDeps) {
             };
           }));
           // Passiva e habilidade mudam na própria tela de seleção: relê a cada 2 s.
-          builds = buildMemo([screen.party.join(), Math.floor(Date.now() / 2000)], () => (screen.party.length ? adviseBuilds(adapter.readBuilds(screen.party)) : []));
+          builds = buildMemo([screen.party.join(), movesVer, Math.floor(Date.now() / 2000)], () => (screen.party.length ? adviseBuilds(adapter.readBuilds(screen.party)) : []));
         }
       }
 

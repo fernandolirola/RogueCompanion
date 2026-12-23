@@ -1,10 +1,14 @@
-// Natureza, habilidade e passiva para cada starter escolhido. Uso da Smogon (tools/make_movesets.py) com o que está liberado.
+// Natureza, habilidade, passiva e golpes iniciais para cada starter escolhido. Uso da Smogon (tools/make_movesets.py) com o que está liberado.
 import data from "./data/movesets.json";
+import startData from "./data/startsets.json";
 import { NATURE_NAMES, passiveCandyCost, natureBit } from "./constants";
 import { natureValue, statWeights } from "./roles";
 import type { StarterBuild } from "./types";
 
 const table = data as unknown as { n: Record<string, [number, number][]>; a: Record<string, [number, number][]>; an: string[] };
+
+/** n: nome do golpe. s: por starter, golpes possíveis (os 4 de ovo por último) e o melhor conjunto para cada combinação de ovos liberados, em índices. */
+const starts = startData as unknown as { n: Record<string, string>; s: Record<string, [number[], string]> };
 
 export const abilityName = (id: number | null) => (id == null ? "?" : table.an[id] || `#${id}`);
 
@@ -15,6 +19,8 @@ export type BuildAdvice = {
   rootId: number; name: string; finalName: string; iconKey: string; iconFrame: string;
   nature: { id: number; pct: number | null; best: string | null } | null;
   ability: { id: number; slot: number; pct: number | null; best: string | null } | null;
+  /** Conjunto inicial sugerido; set: já é o que está escolhido no jogo. */
+  moves: { ids: number[]; names: string[]; set: boolean } | null;
   passive: { name: string; state: "on" | "enable" | "locked" | "bad"; candy: number; need: number };
 };
 
@@ -47,11 +53,23 @@ function pickAbility(b: StarterBuild): BuildAdvice["ability"] {
   };
 }
 
-/** Natureza e habilidade sugeridas no formato da tela de starters: índice 0, 1 ou 2 (oculta). */
-export function starterChoice(b: BuildAdvice | undefined): { nature?: number; abilityIndex?: number } {
+/** Melhor conjunto inicial com o que está liberado, medido em lutas simuladas nos níveis 8, 16 e 30. */
+function pickMoves(b: StarterBuild): BuildAdvice["moves"] {
+  const known = starts.s[String(b.rootId)];
+  if (!known || !b.startMoves?.length) return null;
+  const [pool, sets] = known, bits = b.eggBits ?? 0, egg = pool.length - 4;
+  const ids = [...sets.split(" ")[bits & 15] ?? ""].map((c) => pool[parseInt(c, 36)]);
+  // O jogo mudou os golpes deste starter depois da medição: melhor não sugerir.
+  if (!ids.length || ids.some((id) => { const i = pool.lastIndexOf(id); return !b.startMoves!.includes(id) && !(i >= egg && bits & (1 << (i - egg))); })) return null;
+  return { ids, names: ids.map((id) => starts.n[id] ?? `#${id}`), set: b.moveset?.length === ids.length && ids.every((id) => b.moveset!.includes(id)) };
+}
+
+/** Natureza, habilidade e golpes sugeridos no formato da tela de starters: índice 0, 1 ou 2 (oculta). */
+export function starterChoice(b: BuildAdvice | undefined): { nature?: number; abilityIndex?: number; moves?: number[] } {
   return {
     ...(b?.nature ? { nature: b.nature.id } : {}),
     ...(b?.ability ? { abilityIndex: b.ability.slot === 4 ? 2 : b.ability.slot - 1 } : {}),
+    ...(b?.moves ? { moves: b.moves.ids } : {}),
   };
 }
 
@@ -62,7 +80,7 @@ export function adviseBuilds(builds: StarterBuild[]): BuildAdvice[] {
     const state = bad ? "bad" : !b.passive.unlocked ? "locked" : b.passive.enabled ? "on" : "enable";
     return {
       rootId: b.rootId, name: b.name, finalName: b.finalName, iconKey: b.iconKey, iconFrame: b.iconFrame,
-      nature: pickNature(b), ability: pickAbility(b),
+      nature: pickNature(b), ability: pickAbility(b), moves: pickMoves(b),
       passive: { name: abilityName(b.passive.id), state, candy: b.candy, need },
     };
   });

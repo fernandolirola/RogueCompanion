@@ -85,7 +85,7 @@ export function shutFold(key: string, title: string, end: string, body: string, 
   return body ? `<details class="sec shut" data-fold="${key}" data-shut><summary><h2${tip ? ` title="${esc(tip)}"` : ""}>${title}</h2>${end ? `<span>${end}</span>` : ""}</summary>${body}</details>` : "";
 }
 
-/** Natureza, habilidade e passiva para cada starter escolhido. Detalhes nos tooltips. */
+/** Natureza, habilidade, passiva e golpes iniciais para cada starter escolhido. Detalhes nos tooltips. */
 export function buildSection(list: BuildAdvice[], assets: Assets): string {
   if (!list.length) return "";
   const SLOT = { 1: "1", 2: "2", 4: "H" } as Record<number, string>;
@@ -105,8 +105,10 @@ export function buildSection(list: BuildAdvice[], assets: Assets): string {
       : p.state === "enable" ? ["go", tx("Ligar P"), tx`Ligue a passiva ${p.name}`]
       : p.state === "bad" ? ["bad", "P ✕", tx`Deixe a passiva ${p.name} desligada: atrapalha`]
       : ["lock", `P ${Math.min(p.candy, p.need)}/${p.need}`, tx`Passiva ${p.name} bloqueada: ${p.candy} de ${p.need} doces`];
+    const m = b.moves, moves = m ? `<div class="bd-mv" title="${tx("Melhor conjunto inicial com os golpes de ovo que você liberou, medido em lutas simuladas nos níveis 8, 16 e 30")}"><span>${m.names.map(esc).join(" · ")}</span>`
+      + (m.set ? `<i title="${tx("Já escolhido no jogo")}">✓</i>` : `<button type="button" data-st-moves="${b.rootId}" title="${tx`Usar estes golpes em ${esc(b.name)} nesta run`}">${tx("Usar")}</button>`) + `</div>` : "";
     return `<div class="bd-row" title="${esc(b.finalName && b.finalName !== b.name ? tx`Para ${b.finalName}` : b.name)}">${icon ? `<img class="bd-ic" src="${icon}" alt="">` : `<b>${esc(b.name)}</b>`}`
-      + `${nat}${ab}<span class="bd-p ${ps[0]}" title="${esc(ps[2])}">${ps[1]}</span></div>`;
+      + `${nat}${ab}<span class="bd-p ${ps[0]}" title="${esc(ps[2])}">${ps[1]}</span></div>${moves}`;
   }).join("");
   return `<details class="sec" data-fold="builds" open><summary><h2>${tx("Ajustes do time")}</h2></summary><div class="card bd">${rows}</div></details>`;
 }
@@ -118,7 +120,7 @@ export function starterSection(t: TeamSuggestion | null | undefined, assets: Ass
   const chip = (x: number) => typeTag(assets, x);
   const ic = (k: string, f: string) => { const src = k ? assets.icon(k, f) : ""; return src ? `<img class="ic" src="${src}" alt="">` : '<span class="ic"></span>'; };
   const pins = ui.pins ?? [];
-  const acts = (id: number, name: string, add = false) => `<div class="st-act">${add ? `<button type="button" data-st-add="${id}" data-name="${esc(name)}"${ui.adding ? " disabled" : ""} title="${tx`Adicionar ${esc(name)} ao time no jogo, com a natureza e a habilidade sugeridas`}" aria-label="${tx`Adicionar ${esc(name)} ao time`}">＋</button>` : ""}<button type="button" data-st-pin="${id}" aria-pressed="${pins.includes(id)}" title="${pins.includes(id) ? tx`Soltar ${esc(name)}` : tx`Sempre incluir ${esc(name)}`}">${PIN}</button>`
+  const acts = (id: number, name: string, add = false) => `<div class="st-act">${add ? `<button type="button" data-st-add="${id}" data-name="${esc(name)}"${ui.adding ? " disabled" : ""} title="${tx`Adicionar ${esc(name)} ao time no jogo, com a natureza, a habilidade e os golpes sugeridos`}" aria-label="${tx`Adicionar ${esc(name)} ao time`}">＋</button>` : ""}<button type="button" data-st-pin="${id}" aria-pressed="${pins.includes(id)}" title="${pins.includes(id) ? tx`Soltar ${esc(name)}` : tx`Sempre incluir ${esc(name)}`}">${PIN}</button>`
     + `<button type="button" data-st-ban="${id}" title="${tx`Nunca sugerir ${esc(name)}`}">✕</button></div>`;
   const next = t && t.variants > 1 ? `<button type="button" class="st-next" data-st-next title="${tx`Outra sugestão (${t.variant + 1}/${t.variants})`}">↻${t.variant ? `<small>${t.variant + 1}</small>` : ""}</button>` : "";
   const controls = `<div class="st-ctl"><div class="seg" role="group" aria-label="${tx("Máximo de Pokémon")}">${[1, 2, 3, 4, 5, 6].map((n) => `<button type="button" data-st-max="${n}" aria-pressed="${n === ui.max}" title="${tx`Até ${n} Pokémon`}">${n}</button>`).join("")}</div>${next}`
@@ -153,7 +155,7 @@ export function starterSection(t: TeamSuggestion | null | undefined, assets: Ass
   const banned = t.banned.length
     ? `<button type="button" class="st-foot st-unban" data-st-unban title="${tx`Excluídos: ${esc(t.banned.map((b) => b.name).join(", "))}. Clique para liberar todos`}">✕ ${t.banned.length}</button>` : "";
   const addAll = ui.canAdd && t.picks.some((p) => !p.locked)
-    ? `<div class="bk"><button type="button" class="btn" data-st-add-all${ui.adding ? " disabled" : ""} title="${tx("Põe no time do jogo os sugeridos que faltam, com a natureza e a habilidade sugeridas. A run só começa quando você apertar Start.")}">${ui.adding ? tx("Adicionando...") : tx("Adicionar time")}</button></div>` : "";
+    ? `<div class="bk"><button type="button" class="btn" data-st-add-all${ui.adding ? " disabled" : ""} title="${tx("Põe no time do jogo os sugeridos que faltam, com a natureza, a habilidade e os golpes sugeridos. A run só começa quando você apertar Start.")}">${ui.adding ? tx("Adicionando...") : tx("Adicionar time")}</button></div>` : "";
   const addMsg = ui.addMsg ? `<div class="st-foot" role="status">${esc(ui.addMsg)}</div>` : "";
   return `<section>${head(`${t.spent}/${t.budget}${t.filter ? ` · ${esc(t.filter)}` : ""}`)}`
     + `<div class="frame starters" title="${tx("Nota: força no PokeRogue do estágio final com os golpes de ovo e a passiva que você liberou, tiers da DexBattler, IVs e Pokérus. ✓ = já no seu time; o resto completa.")}">${rows}`

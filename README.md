@@ -44,7 +44,7 @@ When another Pokémon on your team has a better matchup, the panel names it and 
 
 ### Team building
 
-On the starter screen, the panel suggests a team that fits your points. Click **＋** to add one Pokémon to your team in the game, or **Add team** to add them all. Each one comes with the suggested nature and ability, picked from those you have unlocked. You still review the team and start the run yourself.
+On the starter screen, the panel suggests a team that fits your points. Click **＋** to add one Pokémon to your team in the game, or **Add team** to add them all. Each one comes with the suggested nature, ability and starting moves, picked from those you have unlocked. You still review the team and start the run yourself.
 
 ### Double battles
 

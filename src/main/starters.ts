@@ -64,7 +64,7 @@ function scoreStarter(st: StarterInfo, dex: DexEntry, pokerus: boolean, hunted =
   const rate = (s: typeof stages[number]) => {
     const grade = strengthOf(st.id, s.id, unlocks);
     const bstScore = Math.max(0, Math.min(100, (s.bst - 300) / 3.2));
-    return grade !== undefined ? { v: 0.8 * grade + 0.2 * bstScore, grade } : { v: 0.9 * bstScore, grade: undefined };
+    return grade !== undefined ? { v: 0.5 * grade + 0.5 * bstScore, grade } : { v: 0.9 * bstScore, grade: undefined };
   };
   const final = finals.reduce((a, b) => (rate(b).v > rate(a).v ? b : a), finals[0]);
   const r = rate(final);

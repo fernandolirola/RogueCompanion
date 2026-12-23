@@ -1,6 +1,7 @@
 import { lazy, num, tx } from "./i18n";
 import { blocksFirstKo } from "./ability-warn";
 import { BALL_MULTIPLIERS, catchChance } from "./catch";
+import { T } from "./tuning";
 import { abilitiesOf, averagedStats, CRIT, critChance, effectiveStat } from "./damage";
 import { SELF_FAINT } from "./move-facts";
 import type { BattleSnap, MonSnap, MoveSnap } from "./types";
@@ -128,11 +129,11 @@ function foeMoves(foe: MonSnap): MoveSnap[] {
   return [...seen, ...guesses];
 }
 
-function maxHpOf(m: MonSnap): number {
+export function maxHpOf(m: MonSnap): number {
   return Number.isFinite(m.maxHp) && m.maxHp > 0 ? m.maxHp : averagedStats(m.baseStats, m.level)[0] ?? 1;
 }
 
-function currentHpOf(m: MonSnap): number {
+export function currentHpOf(m: MonSnap): number {
   return Number.isFinite(m.hp) ? m.hp : maxHpOf(m) * m.hpFraction;
 }
 
@@ -162,30 +163,40 @@ type KoOpts = { sturdy?: boolean; crit?: boolean | number; focus?: number };
 
 const koMemo = new Map<string, number[]>();
 
+/** Danos possíveis de um acerto (rolagem 85-100% e crítico), com os iguais somados. */
+function rollsOf(d: number, cp: number): [number, number][] {
+  const m = new Map<number, number>();
+  const add = (v: number, w: number) => m.set(v, (m.get(v) ?? 0) + w);
+  for (const r of ROLLS) {
+    add(Math.floor(d * r), (1 - cp) / ROLLS.length);
+    if (cp > 0) add(Math.floor(d * r * 1.5), cp / ROLLS.length);
+  }
+  return [...m];
+}
+
 /**
  * Chance de ter derrubado hp depois de k usos, cada um com dano máximo d e rolagem 85-100%.
  * crit: chance de ×1,5 por uso. sturdy: o primeiro uso nunca derruba (Sturdy, disfarce). focus: chance de Focus Band segurar com 1 HP.
  */
 function koByUses(d: number, hp: number, opts: KoOpts = {}): number[] {
   const cp = opts.crit === true ? CRIT : typeof opts.crit === "number" ? opts.crit : 0;
-  const key = `${Math.round(d)}|${hp}|${opts.sturdy ? 1 : 0}|${cp}|${opts.focus ?? 0}`;
+  d = Math.round(d);
+  const key = `${d}|${hp}|${opts.sturdy ? 1 : 0}|${cp}|${opts.focus ?? 0}`;
   const hit = koMemo.get(key);
   if (hit) return hit;
-  const outs: [number, number][] = [];
-  for (const r of ROLLS) {
-    if (cp > 0) { outs.push([Math.floor(d * r), (1 - cp) / ROLLS.length]); outs.push([Math.floor(d * r * 1.5), cp / ROLLS.length]); }
-    else outs.push([Math.floor(d * r), 1 / ROLLS.length]);
-  }
+  const outs = rollsOf(d, cp);
   let out: number[] = [];
-  let dist = new Map<number, number>([[0, 1]]);
+  let dist = new Float64Array(hp + 1);
+  dist[0] = 1;
   for (let k = 1; k <= MAX_USES; k++) {
-    const next = new Map<number, number>();
-    for (const [sum, p] of dist) for (const [v0, w] of outs) {
-      const v = Math.min(hp, sum + v0);
-      next.set(v, (next.get(v) ?? 0) + p * w);
+    const next = new Float64Array(hp + 1);
+    next[hp] = dist[hp];
+    for (let sum = 0; sum < hp; sum++) {
+      const p = dist[sum];
+      if (p > 0) for (const [v, w] of outs) next[Math.min(hp, sum + v)] += p * w;
     }
     dist = next;
-    out.push(dist.get(hp) ?? 0);
+    out.push(dist[hp]);
   }
   if (opts.sturdy) out = [0, ...out.slice(1)];
   const f = opts.focus ?? 0;
@@ -477,7 +488,7 @@ function allyHit(me: MonSnap, move: MoveSnap, b: BattleSnap, dmg: DmgFn): AllyHi
 const allyCost = (a: AllyHit | null) => (a ? 0.5 * a.frac + 2 * a.ko : 0);
 
 /** Um acerto num chefe com escudo (calculateBossSegmentDamage): para no escudo; a sobra atravessa mais escudos só se passar de 1, 2, 4... segmentos. */
-function shieldHit(dmg: number, hp: number, seg: number, idx: number, min = 0): [number, number] {
+export function shieldHit(dmg: number, hp: number, seg: number, idx: number, min = 0): [number, number] {
   if (idx <= 0) return [Math.max(0, hp - dmg), 0];
   const left = dmg - (hp - Math.round(seg * idx));
   if (left < 0) return [hp - dmg, idx];
@@ -493,27 +504,29 @@ function koShield(t: MonSnap, perHit: number, hits: number, cp = CRIT): number[]
   const n = Math.max(1, Math.round(hits));
   // A primeira forma do Eternatus nunca perde o último escudo por sobra de dano.
   const min = t.speciesId === 890 && t.boss!.segments < 5 ? 1 : 0;
-  const outs: [number, number][] = [];
-  for (const r of ROLLS) { outs.push([Math.floor(perHit * r), (1 - cp) / ROLLS.length]); outs.push([Math.floor(perHit * r * 1.5), cp / ROLLS.length]); }
-  let dist = new Map<string, number>([[`${Math.round(currentHpOf(t))}|${t.boss!.index}`, 1]]);
+  perHit = Math.round(perHit);
+  const start = Math.round(currentHpOf(t)) * 16 + t.boss!.index;
+  const memo = `s${perHit}|${n}|${cp}|${start}|${seg}|${min}`;
+  const known = koMemo.get(memo);
+  if (known) return known;
+  const outs = rollsOf(perHit, cp);
+  // Estado: HP × 16 + escudo.
+  let dist = new Map<number, number>([[start, 1]]);
   const out: number[] = [];
+  let dead = 0;
   for (let k = 0; k < MAX_USES; k++) {
-    const next = new Map<string, number>();
-    for (const [key, p] of dist) {
-      const [hp0, i0] = key.split("|").map(Number);
-      if (hp0 <= 0) { next.set(key, (next.get(key) ?? 0) + p); continue; }
-      for (const [v, w] of outs) {
-        let hp = hp0, idx = i0;
-        for (let h = 0; h < n && hp > 0; h++) [hp, idx] = shieldHit(v, hp, seg, idx, min);
-        const nk = `${hp}|${idx}`;
-        next.set(nk, (next.get(nk) ?? 0) + p * w);
-      }
+    const next = new Map<number, number>();
+    for (const [key, p] of dist) for (const [v, w] of outs) {
+      let hp = key >> 4, idx = key & 15;
+      for (let h = 0; h < n && hp > 0; h++) [hp, idx] = shieldHit(v, hp, seg, idx, min);
+      if (hp <= 0) dead += p * w;
+      else next.set(hp * 16 + idx, (next.get(hp * 16 + idx) ?? 0) + p * w);
     }
     dist = next;
-    let dead = 0;
-    for (const [key, p] of dist) if (key.startsWith("0|")) dead += p;
     out.push(dead);
   }
+  if (koMemo.size > 4000) koMemo.clear();
+  koMemo.set(memo, out);
   return out;
 }
 
@@ -593,7 +606,7 @@ function evaluate(me: MonSnap, target: MonSnap, move: MoveSnap, b: BattleSnap, d
     const now = incomingWith(inc, me, recoil - heal, s);
     const their = stun && f ? now.map((p, i) => stun * (i ? now[i - 1] : 0) + (1 - stun) * p) : now;
     const taken = (s.d + recoil - heal) * MID_ROLL * s.acc;
-    const stand = taken > 0 ? (inc.hp / taken + inc.lost) ** 4 : Infinity, need = (turns + SLEEP_LOST * s.sleep) ** 4;
+    const stand = taken > 0 ? (inc.hp / taken + inc.lost) ** T.pace : Infinity, need = (turns + SLEEP_LOST * s.sleep) ** T.pace;
     const pace = !Number.isFinite(need) ? 0 : Number.isFinite(stand) ? stand / (stand + need) : 0.95;
     const race = (x: boolean) => (s.d > 0 ? raceWin(my, their, x, pace) : my[HORIZON - 1] > 0 ? 1 : 0.5);
     const flip = f ? inc.quick : quickClaw(me);
@@ -617,7 +630,8 @@ export const faster = (a: MonSnap, c: MonSnap, b: BattleSnap) => (b.trickRoom ? 
 
 /** Vence a corrida primeiro; com chances parecidas, menos turnos, depois nocaute no primeiro uso e prioridade. */
 const better = (x: Opt, y: Opt) => {
-  const dw = Math.round((y.win - allyCost(y.ally)) * 20) - Math.round((x.win - allyCost(x.ally)) * 20);
+  const v = (o: Opt) => Math.round((o.win - allyCost(o.ally)) * 20);
+  const dw = v(y) - v(x);
   const dt = Math.round(x.turns * 20) - Math.round(y.turns * 20);
   return dw || dt || y.ko1 - x.ko1 || y.move.priority - x.move.priority || y.d - x.d;
 };
@@ -766,9 +780,6 @@ function afterStatus(me: MonSnap, foe: MonSnap, m: MoveSnap, b: BattleSnap, dmg:
   return { me: me2, b: b2, dmg: dmg2, cost, sleep, kind, text, tip };
 }
 
-/** Ganho mínimo na nota da luta para mostrar o plano, e para ele virar a jogada do turno no lugar do ataque. */
-const PLAN_MARGIN = 0.12, PLAN_MAIN = 0.5;
-
 /**
  * Golpe de status que rende mais que atacar agora. Cada um é jogado de verdade: um turno gasto levando o golpe do inimigo,
  * e depois a luta com o campo mudado, na mesma nota usada para trocar (vencer, HP perdido, risco de cair, turnos).
@@ -783,8 +794,8 @@ function planFor(me: MonSnap, best: Opt | null, b: BattleSnap, dmg: DmgFn, eff: 
   const cur = currentHpOf(me), max = maxHpOf(me);
   const worst = pct(inc.d, me), hpPct = me.hpFraction * 100;
   const heal = best && best.ko1 >= 0.9 ? undefined : status.find((m) => m.heal);
-  if (heal && hpPct <= 50 && worst < heal.heal! * 100) {
-    return { moveName: heal.name, kind: "heal", text: `+${Math.round(heal.heal! * 100)}% HP`, tip: tx`Cura ${Math.round(heal.heal! * 100)}% e ele tira até ${worst}%`, main: !best || best.win < 0.6 };
+  if (heal && hpPct <= 100 * T.healAt && worst < heal.heal! * 100) {
+    return { moveName: heal.name, kind: "heal", text: `+${Math.round(heal.heal! * 100)}% HP`, tip: tx`Cura ${Math.round(heal.heal! * 100)}% e ele tira até ${worst}%`, main: !best || best.win < T.healMain };
   }
   const foe = best?.target ?? b.enemy.find((f) => !skip.has(f.uid)) ?? b.enemy[0];
   if (!foe) return undefined;
@@ -816,20 +827,20 @@ function planFor(me: MonSnap, best: Opt | null, b: BattleSnap, dmg: DmgFn, eff: 
     const miss = acc >= 0.995 ? ok : luta(me, b, dmg, nowHit * spend);
     const win = acc * ok.s.win + (1 - acc) * miss.s.win;
     // Luta perdida de qualquer jeito: preparar não muda nada.
-    if (win < 0.1) continue;
+    if (win < T.hopeless) continue;
     let gain = acc * ok.s.score + (1 - acc) * miss.s.score - stay.score;
     if (af.kind === "boost" && left > 0) {
       const mine = ok.r?.move.category === 0 ? 1 : 3;
       const up = [mine, 5].reduce((a, x) => a + Math.max(0, (af.me.statStages[x - 1] ?? 0) - (me.statStages[x - 1] ?? 0)), 0);
-      gain += 0.1 * Math.min(3, left) * Math.min(2, up) * ok.s.win * Math.max(0, 1 - ok.s.lost);
+      gain += T.boostLeft * Math.min(3, left) * Math.min(2, up) * ok.s.win * Math.max(0, 1 - ok.s.lost);
     }
     // Tela e Tailwind também servem ao parceiro.
     if (b.player.length > 1 && (m.guard || m.id === TAILWIND)) gain += 0.15;
-    if (gain < PLAN_MARGIN || (pick && gain <= pick.gain)) continue;
+    if (gain < T.planMargin || (pick && gain <= pick.gain)) continue;
     const next = ok.r?.move.name;
     const p100 = (x: number) => `${Math.round(x * 100)}%`;
     pick = { gain, plan: {
-      moveName: m.name, kind: af.kind, text: `${af.text}${next ? ` → ${next}` : ""}`, main: gain >= PLAN_MAIN, effect: af.text, next, win, nowWin: stay.win,
+      moveName: m.name, kind: af.kind, text: `${af.text}${next ? ` → ${next}` : ""}`, main: gain >= T.planMain, effect: af.text, next, win, nowWin: stay.win,
       tip: `${af.tip}${acc < 0.995 ? ` ${tx`(acerta ${p100(acc)})`}` : ""}\n${tx`${next ? `${tx`Depois ${next}:`} ` : ""}${p100(win)} de vencer, contra ${p100(stay.win)} atacando já`}\n${tx`A luta custa ${p100(ok.s.lost)} do HP, contra ${p100(stay.lost)}${left > 0 && af.kind === "boost" ? `
 ${tx("O aumento continua contra os próximos do treinador")}` : ""}`}`,
     } };
@@ -844,7 +855,7 @@ function entryHit(bm: MonSnap, me: MonSnap, b: BattleSnap, dmg: DmgFn): number {
     let top = 0;
     for (const o of foeOptions(foe, b, dmg)) {
       const aimed = o.targetUid === me.uid || !!o.move.spread || (o.targetUid === null && b.player.length === 1);
-      if (aimed && o.p >= 0.15 && o.move.category !== 2) top = Math.max(top, dmg(foe, bm, o.move) * (o.move.hits ?? 1));
+      if (aimed && o.p >= T.entryMin && o.move.category !== 2) top = Math.max(top, dmg(foe, bm, o.move) * (o.move.hits ?? 1));
     }
     w += top;
   }
@@ -862,11 +873,8 @@ function fightScore(mon: MonSnap, r: Opt | null, inc: Incoming, entry: number, e
   const lost = Math.min(currentHpOf(mon), entry + Math.max(0, inc.d - (r?.heal ?? 0)) * hits) / Math.max(1, maxHpOf(mon));
   const faint = inc.down[Math.min(HORIZON, Math.max(1, Math.ceil(r ? r.turns : HORIZON))) - 1] ?? 0;
   const win = r?.win ?? 0;
-  return { score: 3 * (win - allyCost(r?.ally ?? null)) - 1.2 * lost - 1.5 * faint - 0.12 * turns, lost, turns, win };
+  return { score: T.win * (win - allyCost(r?.ally ?? null)) - T.lost * lost - T.faint * faint - T.turn * turns, lost, turns, win };
 }
-
-/** Troca só quando a nota da luta com quem entra supera a de ficar por uma margem (a previsão tem erro e a troca entrega um turno). */
-const SWITCH_MARGIN = 0.4;
 
 /** Troca: compara ficar com cada Pokémon do banco pela mesma conta (vencer, apanhar menos, terminar antes). */
 function switchFor(me: MonSnap, best: Opt | null, inc: Incoming, b: BattleSnap, dmg: DmgFn, used: Set<number>, spare: Set<number> = new Set()): SwitchPlay | undefined {
@@ -887,7 +895,7 @@ function switchFor(me: MonSnap, best: Opt | null, inc: Incoming, b: BattleSnap, 
     const r = bestFor(bm, view, dmg, bInc, undefined, spare).best;
     const sw = fightScore(bm, r, bInc, entry, 1);
     const gain = sw.score - stay.score;
-    if (gain < SWITCH_MARGIN || (pick && gain <= pick.score)) continue;
+    if (gain < T.switchMargin || (pick && gain <= pick.score)) continue;
     const takes = pct(entry, bm);
     const survives = entry > 0 ? Math.max(0, Math.floor((after - 1) / entry)) : null;
     // O que mais pesou define como a troca aparece: virar a corrida, segurar o golpe, ou terminar antes apanhando menos.
@@ -1199,6 +1207,19 @@ function withAlly(me: MonSnap, s: CatchStep, b: BattleSnap, dmg: DmgFn): CatchSt
   return ally ? { ...s, ally } : s;
 }
 
+type Ctx = { me: MonSnap; inc: Incoming; opts: Opt[]; best: Opt | null; plan?: Plan; sw?: SwitchPlay; spent?: Spent };
+const pickOf = ({ me, opts, inc, plan, sw, spent }: Ctx, best: Opt, eff: EffFn): MovePick => {
+  const alt = [...opts].sort((x, y) => y.expected - x.expected).find((o) => o.move.id !== best.move.id);
+  return {
+    attackerUid: me.uid, moveName: best.move.name, targetUid: best.target.uid, targetName: best.target.name,
+    effectiveness: eff(best.target, best.move.type, me), damagePct: pct(best.d, best.target), kos: best.ko1 > 0 && !shielded(best.target),
+    koChance: best.ko1, turns: best.turns, hits: best.move.hits, drawback: best.move.drawback, actsFirst: best.first, variable: !!best.move.variable,
+    verdict: verdictOf(best, inc),
+    ppLeft: best.move.ppLeft, alt: alt ? { moveName: alt.move.name, targetName: alt.target.name, damagePct: pct(alt.d, alt.target) } : undefined,
+    plan, switch: sw, ...(best.ally ? { ally: best.ally } : {}), ...(spent ? { spent } : {}),
+  };
+};
+
 export function recommend(b: BattleSnap, dmg: DmgFn, eff: EffFn, catchUids: Set<number> = new Set(), catchCtx?: CatchCtx): MovePick[] {
   const foe = b.enemy.length === 1 ? b.enemy[0] : undefined;
   const catching = !!foe && catchUids.has(foe.uid) && foe.catchable !== false && !shielded(foe);
@@ -1215,18 +1236,6 @@ export function recommend(b: BattleSnap, dmg: DmgFn, eff: EffFn, catchUids: Set<
   const spare = catchKeep(b, catchUids, catchCtx);
   const usedBench = new Set<number>();
   const out = new Map<number, MovePick>();
-  type Ctx = { me: MonSnap; inc: Incoming; opts: Opt[]; best: Opt | null; plan?: Plan; sw?: SwitchPlay; spent?: Spent };
-  const pickOf = ({ me, opts, inc, plan, sw, spent }: Ctx, best: Opt): MovePick => {
-    const alt = [...opts].sort((x, y) => y.expected - x.expected).find((o) => o.move.id !== best.move.id);
-    return {
-      attackerUid: me.uid, moveName: best.move.name, targetUid: best.target.uid, targetName: best.target.name,
-      effectiveness: eff(best.target, best.move.type, me), damagePct: pct(best.d, best.target), kos: best.ko1 > 0 && !shielded(best.target),
-      koChance: best.ko1, turns: best.turns, hits: best.move.hits, drawback: best.move.drawback, actsFirst: best.first, variable: !!best.move.variable,
-      verdict: verdictOf(best, inc),
-      ppLeft: best.move.ppLeft, alt: alt ? { moveName: alt.move.name, targetName: alt.target.name, damagePct: pct(alt.d, alt.target) } : undefined,
-      plan, switch: sw, ...(best.ally ? { ally: best.ally } : {}), ...(spent ? { spent } : {}),
-    };
-  };
   // Com alguém poupado, o foco é derrubar o outro: o poupado só entra se não houver golpe no outro.
   // O poupado também pode apanhar (sem nocautear) enquanto tem mais da metade do HP: chega na bola mais fraco.
   const spared = [...spare].filter((u) => (b.enemy.find((f) => f.uid === u)?.hpFraction ?? 0) <= 0.5);
@@ -1278,7 +1287,7 @@ export function recommend(b: BattleSnap, dmg: DmgFn, eff: EffFn, catchUids: Set<
       } else support(next, view, doomed);
     }
   } else for (const c of all) support(c);
-  for (const c of all) out.set(c.me.uid, c.best ? pickOf(c, c.best) : { attackerUid: c.me.uid, none: true, plan: c.plan, switch: c.sw });
+  for (const c of all) out.set(c.me.uid, c.best ? pickOf(c, c.best, eff) : { attackerUid: c.me.uid, none: true, plan: c.plan, switch: c.sw });
   if (b.teraReady) {
     // Só um Pokémon terastaliza por bioma: sugere no que mais ganha.
     let best: { uid: number; tera: TeraPlay; gain: number } | null = null;
@@ -1375,7 +1384,7 @@ function pairScore(x: Opt, y: Opt, xs: Opt[], ys: Opt[], b: BattleSnap, lines: F
     if (o.ally) up.set(o.ally.uid, up.get(o.ally.uid)! * (1 - o.ally.ko * alive));
     // Mirar em quem já vai ter caído só serve sem outra opção.
     if (!o.move.spread && 1 - there >= SURE_KO) score -= 1;
-    score += 0.25 * (there * o.win + (1 - there) * (other?.win ?? 0));
+    score += T.pairWin * (there * o.win + (1 - there) * (other?.win ?? 0));
   };
   const turn = [
     { m: x.me, prio: x.move.priority, go: () => mine(x, xs) }, { m: y.me, prio: y.move.priority, go: () => mine(y, ys) },
@@ -1385,9 +1394,9 @@ function pairScore(x: Opt, y: Opt, xs: Opt[], ys: Opt[], b: BattleSnap, lines: F
   for (const f of b.enemy) {
     const hs = hits.get(f.uid)!, ko = turnKo(f, hs);
     const frac = Math.min(1, (hs.reduce((a, h) => a + h.d * h.acc, 0) + later.get(f.uid)!) / Math.max(1, currentHpOf(f)));
-    score += ko + 0.3 * (1 - ko) * frac;
+    score += ko + T.pairFrac * (1 - ko) * frac;
   }
-  for (const p of b.player) score -= 0.5 * (1 - up.get(p.uid)!);
+  for (const p of b.player) score -= T.pairDown * (1 - up.get(p.uid)!);
   return score;
 }
 

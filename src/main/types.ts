@@ -229,6 +229,8 @@ export type StarterBuild = {
   slots: { bit: number; id: number; unlocked: boolean }[];
   passive: { id: number | null; unlocked: boolean; enabled: boolean };
   natureAttr: bigint; candy: number; cost: number;
+  /** Golpes que ele pode ter no começo (nível 5 ou menos), golpes de ovo liberados em bits e o conjunto já escolhido, se está no time. */
+  startMoves?: number[]; eggBits?: number; moveset?: number[];
 };
 
 /** Encontro GTS: um membro do seu time e as 3 ofertas por ele. */

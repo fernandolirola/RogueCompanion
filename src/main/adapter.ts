@@ -695,7 +695,7 @@ export function createAdapter(scene: unknown) {
      * Põe um starter no time pelo mesmo código do botão "aleatório" do jogo, com a lista reduzida a ele:
      * o próprio jogo confere captura, pontos, desafio, repetido e limite de 6. É a única ação do painel que mexe no jogo.
      */
-    async addStarter(id: number, build: { nature?: number; abilityIndex?: number } = {}): Promise<"ok" | "full" | "points" | "refused" | "busy"> {
+    async addStarter(id: number, { moves, ...build }: { nature?: number; abilityIndex?: number; moves?: number[] } = {}): Promise<"ok" | "full" | "points" | "refused" | "busy"> {
       const h = starterHandler();
       if (!h || h.blockInput || safe(() => S.ui.getHandler(), null) !== h) return "busy";
       const has = () => (h.partyStarterIds as number[]).includes(id);
@@ -719,15 +719,24 @@ export function createAdapter(scene: unknown) {
       if (error) return "refused";
       // O jogo só põe no time depois de carregar as imagens.
       for (let i = 0; i < 80 && (!has() || h.blockInput); i++) await new Promise((ok) => setTimeout(ok, 100));
+      if (moves && has()) this.setStarterMoves(id, moves);
       // Volta a seleção para o Pokémon sob o cursor; senão o menu do jogo abriria o que acabou de entrar.
       if (h.cursorObj?.visible && !h.filterMode) safe(() => h.setCursor(h.cursor), false);
       return has() ? "ok" : "refused";
     },
 
+    /** Golpes iniciais de um starter que já está no time. Vale só para esta run: a preferência salva no jogo fica como está. */
+    setStarterMoves(id: number, moves: number[]): boolean {
+      const h = starterHandler(), i = h ? (h.partyStarterIds as number[]).indexOf(id) : -1;
+      if (i < 0 || !moves.length || !Array.isArray(safe(() => h.partyStarters[i].moveset, null))) return false;
+      h.partyStarters[i].moveset = [...moves];
+      return true;
+    },
+
     /** Habilidades (da forma final, que herda o índice), passiva e naturezas liberadas de cada starter escolhido. */
     readBuilds(rootIds: number[]): StarterBuild[] {
       const starters = allSpecies();
-      const out: StarterBuild[] = [];
+      const out: StarterBuild[] = [], h = starterHandler();
       for (const rootId of rootIds) {
         const sp = starters.find((x: Any) => safe(() => x.speciesId, -1) === rootId);
         const dex = this.readDex(rootId, rootId);
@@ -748,6 +757,9 @@ export function createAdapter(scene: unknown) {
           passive: { id: safe(() => Number(sp.getPassiveAbility()) || null, null), unlocked: (dex.passiveAttr & 1) !== 0, enabled: (dex.passiveAttr & 2) !== 0 },
           natureAttr: dex.natureAttr, candy: dex.candyCount,
           cost: safe(() => Number(S.gameData.getSpeciesStarterValue(rootId)) || 1, 1),
+          startMoves: safe(() => (sp.getLevelMoves() as [number, number][]).filter(([l]) => l > 0 && l <= 5).map(([, m]) => Number(m)), [] as number[]),
+          eggBits: this.readUnlocks(rootId).eggBits,
+          moveset: safe(() => [...h.partyStarters[h.partyStarterIds.indexOf(rootId)].moveset].map(Number), undefined),
         });
       }
       return out;
