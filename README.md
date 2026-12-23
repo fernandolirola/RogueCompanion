@@ -1,0 +1,137 @@
+<div align="center">
+
+<img src="docs/logo.png" width="112" alt="RogueCompanion logo">
+
+# RogueCompanion
+
+A Chrome extension that adds a helper panel beside [PokeRogue](https://pokerogue.net).
+
+It reads your current battle and suggests a move for each of your Pokémon, when to switch and which enemies are worth catching.
+
+[Features](#features) · [Install](#install) · [Shortcuts](#keyboard-shortcuts) · [Privacy](#privacy-and-fair-play) · [Development](#development)
+
+<img src="docs/images/duo.png" valign="top" width="300" alt="Battle tab in a double battle, with a suggested move for Dialga and another for Charizard"> <img src="docs/images/run.png" valign="top" width="300" alt="Run tab with the wave count, a to-do list, upcoming fights and team weaknesses">
+
+</div>
+
+> [!NOTE]
+> The panel's text is in Brazilian Portuguese. The screenshots use sample teams and battles.
+
+## Features
+
+### Battle (Batalha)
+
+<img src="docs/images/plan.png" width="280" align="right" alt="Battle tab warning that Earthquake also hits the partner and suggesting Bulk Up before attacking">
+
+- Suggests a move and a target for each active Pokémon, in single and double battles.
+- Estimates the damage, who moves first and how many turns each side lasts.
+- Suggests a status or setup move when a simulated fight goes better with it than with attacking right away.
+- Warns you when a suggested move also hits your partner in a double battle.
+- Shows the enemy's most dangerous attack and who on your team takes it best.
+- Marks enemies worth catching, such as a species missing from your Dex or one that would improve your team.
+
+The catch plan says whether to weaken the target first, which ball to throw and the chance of catching it. That chance allows for missed status moves and for the target waking up between throws. It does not allow for your own Pokémon fainting along the way.
+
+<br clear="right">
+
+### Switching
+
+<img src="docs/images/switch.png" width="280" align="right" alt="Switch suggestion: Blastoise in for Pikachu, with a 71% chance of winning against 0% for staying in">
+
+When another Pokémon on your team has a better matchup, the panel names it and compares your chance of winning if you switch with your chance if you stay in.
+
+<br clear="right">
+
+### Run
+
+The Run tab, shown at the top of this page, has:
+
+- a to-do list with moves to replace, items to remove and Pokémon to catch;
+- how ready your team is for the rival, the Elite Four, the Champion and other big fights;
+- the types your team is weak to and the ones it cannot hit well;
+- a history of your runs, which you can export as CSV.
+
+### Dex
+
+<p>
+<img src="docs/images/dex.png" valign="top" width="240" alt="Dex tab with starter cards showing IVs and candies">
+<img src="docs/images/search.png" valign="top" width="240" alt="Searching for blast in the Dex shows Squirtle, with Blastoise named on its card">
+<img src="docs/images/sheet.png" valign="top" width="240" alt="Poliwag's page with its evolution tree, what is left to unlock and where to find it">
+</p>
+
+- Browse your starters with their IVs and candies, and filter them by what is missing.
+- Search by the name of an evolution: "Blastoise" finds Squirtle.
+- Open a starter to see its evolution tree, what you have left to unlock and which biomes it appears in.
+
+### Rewards (Recompensas)
+
+<img src="docs/images/rewards.png" width="280" align="right" alt="Rewards tab recommending Leftovers and a Hyper Potion from the shop">
+
+After a battle, the panel rates each reward for your current team, says whether a reroll is worth the money and points out useful items in the shop.
+
+<br clear="right">
+
+### Compact mode
+
+Press <kbd>Alt</kbd>+<kbd>C</kbd> to shrink the panel to a strip that shows only the suggested moves.
+
+<img src="docs/images/mini.png" width="540" alt="Compact strip with one suggested move for each active Pokémon">
+
+## Install
+
+The extension is not on the Chrome Web Store, so you load it by hand.
+
+1. Get the `RogueCompanion` folder. Either extract the zip you were sent, or [build it from source](#development), which creates a folder called `dist`.
+2. Open `chrome://extensions`.
+3. Turn on **Developer mode** in the top right corner.
+4. Click **Load unpacked** and pick the folder that contains `manifest.json`.
+5. Open or reload [pokerogue.net](https://pokerogue.net).
+
+Keep the folder where it is, because Chrome loads the extension from there. To update, replace its contents, click the reload button on the extension's card and reload the game page.
+
+## Keyboard shortcuts
+
+| Keys | Action |
+|---|---|
+| <kbd>Alt</kbd>+<kbd>1</kbd> to <kbd>Alt</kbd>+<kbd>4</kbd> | Open the Battle, Run, Dex or Rewards tab |
+| <kbd>Alt</kbd>+<kbd>C</kbd> | Turn compact mode on or off |
+| <kbd>Alt</kbd>+<kbd>R</kbd> | Show or hide the panel |
+
+The ⚙ button opens the options: sounds for shinies and good catches, card art in the Dex, and export or import of your settings. The panel can sit at the side of the game or float over it.
+
+## Privacy and fair play
+
+- The extension only reads the game. It does not change your save, items or battles, and it does not play for you.
+- Settings and run history stay in your browser.
+- Card art is off by default. When you turn it on, the extension downloads card images from public image sites.
+- Enemy IVs, nature and moves that the game hides stay hidden unless you turn on **Mostrar informação escondida**. The panel warns you that this amounts to cheating, and the option never works in the Daily Run.
+
+## If something stops working
+
+PokeRogue is updated often, and an update can break how the extension reads the game. If the panel is empty or looks wrong, reload the page first, then check for a newer version of the extension.
+
+## Development
+
+You need Node.js 20 or newer.
+
+```sh
+npm ci
+npm run build      # writes the extension to dist/
+npm run typecheck
+npm test
+```
+
+| Folder | Contents |
+|---|---|
+| `src/main` | Reads the game, calculates the suggestions and draws the panel |
+| `src/isolated` | Saves settings and run history in the browser |
+| `src/background.ts` | Downloads and caches the optional card art |
+| `tests` | Tests that run without the game |
+| `tools` | Scripts that generate the data files and the panel previews |
+| `docs` | Design notes, in Portuguese |
+
+To retake the screenshots on this page, run `node tools/preview/shoot.mjs --readme`. Set `PW_CHROME` to the path of your Chrome or Chromium executable first.
+
+## Credits
+
+This is an unofficial fan project, not affiliated with PokeRogue, Nintendo, Game Freak or The Pokémon Company. Pokémon names and images belong to their owners.

@@ -25,7 +25,8 @@ const mon = (o: Partial<MonSnap>): MonSnap => ({
 const verdict = (o: Partial<Verdict>): Verdict => ({ range: [40, 48], koNow: null, hit: 1, koRoll: 0, mine: [3, 3], theirs: 3, theirsEstimated: false, win: 0.8, race: "win", shieldAt: null, allHits: null, lost: 0, para: false, ...o });
 
 const IDS: Record<string, number> = { Charizard: 6, Blastoise: 9, Copperajah: 879, Dialga: 483, Excadrill: 530, Pikachu: 25, Garchomp: 445, Venusaur: 3, Skeledirge: 911, Gyarados: 130, Raticate: 20, Dratini: 147, Larvitar: 246,
-  Zeraora: 807, Ivysaur: 2, Hariyama: 297, Fletchinder: 662, Espeon: 196, Charcadet: 935, Eternatus: 890, Duraludon: 884, Skarmory: 227, Meowth: 52, Lillipup: 506, Blipbug: 824, Charmander: 4, Dragonair: 148, Dragonite: 149 };
+  Zeraora: 807, Ivysaur: 2, Hariyama: 297, Fletchinder: 662, Espeon: 196, Charcadet: 935, Eternatus: 890, Duraludon: 884, Skarmory: 227, Meowth: 52, Lillipup: 506, Blipbug: 824, Charmander: 4, Dragonair: 148, Dragonite: 149,
+  Bulbasaur: 1, Squirtle: 7, Abra: 63, Machop: 66, Geodude: 74, Gastly: 92, Poliwag: 60, Poliwhirl: 61, Poliwrath: 62, Politoed: 186 };
 // Só na prévia: o painel de verdade usa os ícones que o jogo já carregou.
 const iconUrl = (k: string) => (IDS[k] ? `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${IDS[k]}.png` : "");
 const assets = { icon: iconUrl, typeBadge: () => "", item: () => "", windowImage: () => "", windowColors: () => ({ edge: "#C73625", inner: "#7A3033", center: "#362D3E" }) } as unknown as Assets;
@@ -79,11 +80,11 @@ export function scenes(): Record<string, string> {
     waves: Array.from({ length: 34 }, (_, i) => wave(i + 1, [90, 70, 40, 15][i % 4], i === 9 ? ["Excadrill"] : i === 21 ? ["Dialga"] : [])),
     kos: { Charizard: 21, Dialga: 9, Blastoise: 6 }, faints: { Blastoise: 1 }, throws: [{ chance: 0.5, caught: true }, { chance: 0.3, caught: false }, { chance: 0.6, caught: true }] };
   const past: RunRecord[] = [{ ...cur, id: "b", startedAt: "2026-12-06T20:00:00Z", reachedWave: 27, endedAt: "x", defeat: { enemy: "Garchomp", move: "Earthquake" }, waves: cur.waves.slice(0, 27) }];
-  const row = (speciesId: number, name: string, types: number[], caught: boolean, o: Partial<DexRow> = {}): DexRow => ({ speciesId, name, types, cost: 3,
+  const row = (speciesId: number, name: string, types: number[], caught: boolean, o: Partial<DexRow> = {}): DexRow => ({ speciesId, name, types, cost: 3, iconKey: name, iconFrame: "",
     ivs: caught ? [31, 20, 25, 31, 12, 28] : [0, 0, 0, 0, 0, 0], natureAttr: 0n, caughtAttr: caught ? 129n : 0n, caughtCount: caught ? 3 : 0, abilityAttr: 1, passiveAttr: 0, candyCount: caught ? 34 : 0, ...o });
   const rows: DexRow[] = [row(1, "Bulbasaur", [11, 3], true, { pokerus: true }), row(4, "Charmander", [9], true, { caughtAttr: 131n, candyCount: 80 }), row(7, "Squirtle", [10], true, { hunted: true }),
     row(25, "Pikachu", [12], true, { passiveAttr: 1 }), row(63, "Abra", [13], false), row(66, "Machop", [1], true), row(74, "Geodude", [5, 4], false), row(92, "Gastly", [7, 3], true), row(147, "Dratini", [15], false, { hunted: true }), row(246, "Larvitar", [5, 4], true)];
-  const sp: SpeciesDetail = { rootId: 147, name: "Dratini", iconKey: "Dratini", iconFrame: "", types: [15], line: [{ id: 147, name: "Dratini", from: null, caught: true, iconKey: "Dratini" }, { id: 148, name: "Dragonair", from: 147, level: 30, caught: true, iconKey: "Dragonair" }, { id: 149, name: "Dragonite", from: 148, level: 55, caught: false, iconKey: "Dragonite" }, { id: 199, name: "Exemplo por item", from: 147, level: 1, how: "Usando Pedra da Água (Great)", caught: false }],
+  const sp: SpeciesDetail = { rootId: 60, name: "Poliwag", iconKey: "Poliwag", iconFrame: "", types: [10], line: [{ id: 60, name: "Poliwag", from: null, caught: true, iconKey: "Poliwag" }, { id: 61, name: "Poliwhirl", from: 60, level: 25, caught: true, iconKey: "Poliwhirl" }, { id: 62, name: "Poliwrath", from: 61, level: 1, how: "Usando Pedra da Água", caught: false, iconKey: "Poliwrath" }, { id: 186, name: "Politoed", from: 61, level: 1, how: "Usando Cabo de Conexão", caught: true, iconKey: "Politoed" }],
     forms: [], malePercent: 50, hasAbility2: false, hasHidden: true, variants: [true, true, true], caughtAttr: 129n, natureAttr: 0n, ivs: [20, 31, 12, 25, 18, 31], abilityAttr: 1, passiveAttr: 0, eggMoves: 1, valueReduction: 0, candyCount: 22, cost: 4 };
   const sheet = renderSheet(sp, [{ group: "a", label: "x", done: true }, { group: "a", label: "y", done: false }], [
     { biome: 8, forms: [], pWild: 0.034, pBoss: 0, pPass: 0.21 }, { biome: 14, forms: [], pWild: 0.012, pBoss: 0.05, pPass: 0.09 }], [], assets, true);
@@ -131,8 +132,8 @@ export function scenes(): Record<string, string> {
   const bar = (html: string, cls = "") => `<style>.rc>.top{display:none}</style><div class="MINI ${cls}">${html}</div>`;
   const duoOut = renderBattle(base(duo, duoPicks, { threats: duoThreats, catchCtx })).mini;
   const planPicks: MovePick[] = [
-    { ...(duoPicks[0] as Extract<MovePick, { verdict: Verdict }>), ally: { uid: dialga.uid, name: "Dialga", pct: 31, ko: 0, frac: 0.4 } },
-    { ...(duoPicks[0] as Extract<MovePick, { verdict: Verdict }>), attackerUid: dialga.uid, moveName: "Dragon Claw", plan: { moveName: "Dragon Dance", kind: "boost", text: "+1 Atk/Spe → Dragon Claw", tip: "x", main: true, effect: "+1 Atk/Spe", next: "Dragon Claw", win: 0.84, nowWin: 0.41 } },
+    { ...(duoPicks[0] as Extract<MovePick, { verdict: Verdict }>), moveName: "Earthquake", ally: { uid: dialga.uid, name: "Dialga", pct: 31, ko: 0, frac: 0.4 } },
+    { ...(duoPicks[0] as Extract<MovePick, { verdict: Verdict }>), attackerUid: dialga.uid, moveName: "Dragon Claw", plan: { moveName: "Bulk Up", kind: "boost", text: "+1 Atk/Def → Dragon Claw", tip: "x", main: true, effect: "+1 Atk/Def", next: "Dragon Claw", win: 0.84, nowWin: 0.41 } },
   ];
   return {
     plan: renderBattle(base(duo, planPicks, { threats: duoThreats })).html,
