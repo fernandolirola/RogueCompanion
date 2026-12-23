@@ -47,6 +47,14 @@ function pickAbility(b: StarterBuild): BuildAdvice["ability"] {
   };
 }
 
+/** Natureza e habilidade sugeridas no formato da tela de starters: índice 0, 1 ou 2 (oculta). */
+export function starterChoice(b: BuildAdvice | undefined): { nature?: number; abilityIndex?: number } {
+  return {
+    ...(b?.nature ? { nature: b.nature.id } : {}),
+    ...(b?.ability ? { abilityIndex: b.ability.slot === 4 ? 2 : b.ability.slot - 1 } : {}),
+  };
+}
+
 export function adviseBuilds(builds: StarterBuild[]): BuildAdvice[] {
   return builds.map((b) => {
     const need = passiveCandyCost(b.cost);

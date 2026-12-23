@@ -3,7 +3,7 @@ import { DEFAULT_SETTINGS, type Settings } from "./redact";
 import type { RunRecord } from "./types";
 
 export const SOURCE = "roguecompanion";
-export type BridgeOp = "getSettings" | "mergeSettings" | "getRuns" | "upsertRun" | "cardArt" | "clearArt";
+export type BridgeOp = "getSettings" | "mergeSettings" | "getRuns" | "upsertRun" | "cardArt" | "clearArt" | "checkUpdate" | "reloadExtension";
 export type BridgeRequest = { source: typeof SOURCE; dir: "req"; id: string; op: BridgeOp; value?: unknown };
 export type BridgeResponse = { source: typeof SOURCE; dir: "res"; id: string; value?: unknown; error?: string };
 
@@ -59,6 +59,18 @@ export async function loadCardArt(id: number, big = false): Promise<CardArt | nu
 /** Apaga o cache de artes do service worker. */
 export async function clearArtCache(): Promise<boolean> {
   const r = await request("clearArt", undefined, 10000);
+  return !!r && !r.error;
+}
+
+export type UpdateInfo = { current: string; latest: { version: string; url: string } | null };
+/** Versão instalada e a mais nova no GitHub (latest null: já é a última). null quando não deu para consultar. */
+export async function checkUpdate(force = false): Promise<UpdateInfo | null> {
+  const r = await request("checkUpdate", force, 15000);
+  return r && !r.error && r.value ? (r.value as UpdateInfo) : null;
+}
+
+export async function reloadExtension(): Promise<boolean> {
+  const r = await request("reloadExtension", undefined, 5000);
   return !!r && !r.error;
 }
 

@@ -60,25 +60,24 @@ function evolutionLine(sp: Any, tree?: Map<number, { from: number; level: number
 }
 
 /**
- * Tabela de evoluções do jogo: getEvolutionLevels percorre Object.keys(pokemonEvolutions). Durante essa chamada,
- * Object.keys guarda o objeto cujos valores são listas com speciesId e level; o original volta no finally.
+ * Tabela de evoluções do jogo, por espécie. O registro de espécies não é exposto, mas getPrevolutionLevels percorre
+ * Object.values dele: durante essa chamada, Object.values guarda o objeto; o original volta no finally.
  */
 function evolutionTable(sp: Any): Record<string, Any[]> | null {
-  let table: Record<string, Any[]> | null = null;
-  const origKeys = Object.keys;
+  let data: Record<string, Any> | null = null;
+  const orig = Object.values;
   try {
-    Object.keys = function (o: object) {
-      if (!table && o && typeof o === "object") {
-        const v = Object.values(o)[0] as Any;
-        if (Array.isArray(v) && v[0] && "speciesId" in v[0] && "level" in v[0]) table = o as Record<string, Any[]>;
-      }
-      return origKeys(o);
-    } as typeof Object.keys;
-    safe(() => sp.getEvolutionLevels(), []);
+    Object.values = function (o: object) {
+      const list = orig(o);
+      const v = list[0] as Any;
+      if (!data && v && typeof v === "object" && v.species && Array.isArray(v.evolutions)) data = o as Record<string, Any>;
+      return list;
+    } as typeof Object.values;
+    safe(() => sp.getPrevolutionLevels(), []);
   } finally {
-    Object.keys = origKeys;
+    Object.values = orig;
   }
-  return table;
+  return data && Object.fromEntries(Object.entries(data as Record<string, Any>).filter(([, v]) => v?.evolutions?.length).map(([id, v]) => [id, v.evolutions as Any[]]));
 }
 
 function moveSnap(m: Any, owner?: Any): MoveSnap {
@@ -241,6 +240,10 @@ const onField = (p: Any) => safe(() => p.isOnField(), true);
 // Mesmas regras do CommandPhase do jogo: sem bola contra treinador, evento que proíbe, ou no bioma final (id 50).
 const BIOME_END = 50;
 const BATTLE_TRAINER = 1;
+/** Button.ACTION do jogo (src/enums/buttons.ts). */
+const BUTTON_ACTION = 5;
+/** EvoCondKey do jogo: MOVE e TYROGUE pedem um golpe; MOVE_TYPE, um golpe do tipo. */
+const EVO_MOVE = [3, 8], EVO_MOVE_TYPE = 4;
 const BATTLE_MYSTERY = 3;
 const rarityFields = (r: { tier: number; pct: number } | null) => ({ rarity: r ? r.tier : null, rarityPct: r ? r.pct : null });
 const shielded = (p: Any) => safe(() => !!p.isBoss() && p.bossSegmentIndex >= 1, false);
@@ -261,6 +264,35 @@ export function createAdapter(scene: unknown) {
 
   /** Starters da tela de seleção: a única lista do jogo com nomes. */
   const allSpecies = (): Any[] => safe(() => S.ui.handlers.find((h: Any) => h && Array.isArray(h.allSpecies)).allSpecies as Any[], [] as Any[]);
+
+  // Golpe exigido por cada evolução. A tabela e os nomes não mudam durante o jogo.
+  let evoList: Record<string, Any[]> | null = null;
+  const needCache = new Map<string, MonSnap["evoNeeds"]>();
+  const evoNeeds = (p: Any): MonSnap["evoNeeds"] => {
+    const sp = p.species, id = Number(sp?.speciesId);
+    if (!id || p.pauseEvolutions) return undefined;
+    const form = safe(() => String(sp.forms[p.formIndex].formKey), ""), key = `${id}:${form}`;
+    if (needCache.has(key)) return needCache.get(key);
+    evoList ??= evolutionTable(sp);
+    if (!evoList) return undefined;
+    const evos = (evoList[id] ?? []).filter((e: Any) => e.preFormKey == null || e.preFormKey === form);
+    const needs = evos.map((e: Any) => safe(() => (e.condition?.data as Any[] | undefined)?.find((c: Any) => EVO_MOVE.includes(c.key) || c.key === EVO_MOVE_TYPE), undefined));
+    let out: MonSnap["evoNeeds"];
+    // Se outra evolução não pede golpe (Eevee), nenhum golpe é obrigatório.
+    if (needs.length && needs.every(Boolean)) {
+      const names = new Map((evolutionLine(sp) ?? []).map((x: Any) => [Number(x.speciesId), safe(() => String(x.name), "")]));
+      out = needs.map((c: Any, i: number) => ({ ...(c.key === EVO_MOVE_TYPE ? { type: Number(c.pkmnType) } : { move: Number(c.move) }),
+        into: names.get(Number(evos[i].speciesId)) || "a próxima forma", level: Number(evos[i].level) || 1 }));
+    }
+    needCache.set(key, out);
+    return out;
+  };
+  const withNeeds = (p: Any): Pick<MonSnap, "evoNeeds"> => { const n = safe(() => evoNeeds(p), undefined); return n ? { evoNeeds: n } : {}; };
+
+  const starterHandler = (): Any | null => {
+    const h = safe(() => S.ui.handlers.find((x: Any) => Array.isArray(x?.partyStarterIds)), null as Any);
+    return h && Array.isArray(h.filteredStarterIds) && typeof h.processRandomCursorInput === "function" ? h : null;
+  };
 
   const fieldMons = (): Any[] => [
     ...safe(() => S.getPlayerField(true), [] as Any[]),
@@ -416,7 +448,7 @@ export function createAdapter(scene: unknown) {
 
     /** withFainted: desmaiados ainda são do time (dá para reviver); a análise de time conta com eles. */
     readParty(withFainted = false): MonSnap[] {
-      return safe(() => S.getPlayerParty() as Any[], [] as Any[]).filter((p: Any) => !!p && (withFainted || alive(p))).map((p: Any) => ({ ...monSnap(p), items: partyItems(p) }));
+      return safe(() => S.getPlayerParty() as Any[], [] as Any[]).filter((p: Any) => !!p && (withFainted || alive(p))).map((p: Any) => ({ ...monSnap(p), ...withNeeds(p), items: partyItems(p) }));
     },
 
     /**
@@ -551,6 +583,42 @@ export function createAdapter(scene: unknown) {
       const challenges = safe(() => (S.gameMode.challenges as Any[]).filter((c: Any) => Number(c.value) > 0).map((c: Any) => ({ id: Number(c.id), value: Number(c.value) })), []);
       const party = safe(() => [...(S.ui.handlers.find((h: Any) => Array.isArray(h?.partyStarterIds)).partyStarterIds as number[])].map(Number), [] as number[]);
       return { modeId: safe(() => Number(S.gameMode.modeId), null), budget, party, challenges };
+    },
+
+    /** A tela de seleção tem as funções que o addStarter usa? */
+    canAddStarter(): boolean { return !!starterHandler(); },
+
+    /**
+     * Põe um starter no time pelo mesmo código do botão "aleatório" do jogo, com a lista reduzida a ele:
+     * o próprio jogo confere captura, pontos, desafio, repetido e limite de 6. É a única ação do painel que mexe no jogo.
+     */
+    async addStarter(id: number, build: { nature?: number; abilityIndex?: number } = {}): Promise<"ok" | "full" | "points" | "refused" | "busy"> {
+      const h = starterHandler();
+      if (!h || h.blockInput || safe(() => S.ui.getHandler(), null) !== h) return "busy";
+      const has = () => (h.partyStarterIds as number[]).includes(id);
+      if (has()) return "ok";
+      if (h.partyStarterIds.length >= 6) return "full";
+      const cost = (x: number) => Number(S.gameData.getSpeciesStarterValue(x));
+      const limit = Number(/\/(\d+)/.exec(String(h.valueLimitLabel?.text))?.[1]) || 10;
+      if ((h.partyStarterIds as number[]).reduce((a, x) => a + cost(x), cost(id)) > limit) return "points";
+      const list = h.filteredStarterIds;
+      let error = true;
+      // Só a escolha desta tela: a cópia que o jogo salva (originalStarterPreferences) fica como está.
+      const prefs = h.starterPreferences, before = prefs?.[id];
+      if (prefs) prefs[id] = { ...before, ...build };
+      try {
+        h.filteredStarterIds = [id];
+        error = h.processRandomCursorInput(BUTTON_ACTION)[1];
+      } finally {
+        h.filteredStarterIds = list;
+        if (error && prefs) prefs[id] = before;
+      }
+      if (error) return "refused";
+      // O jogo só põe no time depois de carregar as imagens.
+      for (let i = 0; i < 80 && (!has() || h.blockInput); i++) await new Promise((ok) => setTimeout(ok, 100));
+      // Volta a seleção para o Pokémon sob o cursor; senão o menu do jogo abriria o que acabou de entrar.
+      if (h.cursorObj?.visible && !h.filterMode) safe(() => h.setCursor(h.cursor), false);
+      return has() ? "ok" : "refused";
     },
 
     /** Habilidades (da forma final, que herda o índice), passiva e naturezas liberadas de cada starter escolhido. */
@@ -703,6 +771,7 @@ export function createAdapter(scene: unknown) {
     readRewardContext(): RewardContext {
       const party = safe(() => S.getPlayerParty() as Any[], [] as Any[]).map((p: Any): PartyMon => ({
         ...monSnap(p),
+        ...withNeeds(p),
         items: partyItems(p),
         fainted: safe(() => p.hp, 0) <= 0,
         status: safe(() => !!p.status && p.status.effect > 0, false),

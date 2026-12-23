@@ -1,13 +1,16 @@
 import { moveTier, tierTip, type MoveTier } from "./movesets";
 import { DELAYED } from "./move-facts";
+import { EVO_GAIN, canEvolveWith, evoOf, evoWhen } from "./evo-moves";
 import { MIN_GAIN, prepare, setScore, whyDrop, whyMove, type RunCtx, type SetSim } from "./moveset";
 import type { MonSnap, MoveSnap } from "./types";
 
 export type LearnAdvice = {
   mon: string;
-  rows: { name: string; value: number; isNew: boolean; tier: MoveTier["tier"]; tierTip: string }[];
+  rows: { name: string; value: number; isNew: boolean; evo?: boolean; tier: MoveTier["tier"]; tierTip: string }[];
   replace: string | null;
   reason: string;
+  /** Golpe que a evolução exige: o que entra ou o que não pode sair. */
+  evo?: string;
 };
 
 export type Swap = { drop: MoveSnap | null; gain: number; why: string; whyOut: string };
@@ -17,15 +20,22 @@ export function bestSwap(mon: MonSnap, move: MoveSnap, others: MonSnap[], ctx: R
   const none: Swap = { drop: null, gain: 0, why: "", whyOut: "" };
   if (mon.moves.some((m) => m.id === move.id)) return none;
   const now = setScore(sim, mon.moves);
+  const can = canEvolveWith(mon, mon.moves), unlocks = !can && !!evoOf(mon, move);
+  const forEvo = `precisa dele para virar ${evoWhen(mon, move)}`;
   if (mon.moves.length < 4) {
     const set = [...mon.moves, move];
-    return { drop: null, gain: Math.max(0, setScore(sim, set) - now), why: whyMove(sim, move, set), whyOut: "" };
+    const gain = Math.max(0, setScore(sim, set) - now);
+    return { drop: null, gain: gain + (unlocks ? EVO_GAIN : 0), why: unlocks ? forEvo : whyMove(sim, move, set), whyOut: "" };
   }
-  let out = none;
+  let out = none, top = unlocks ? -Infinity : 0;
   for (const d of mon.moves) {
     const set = mon.moves.map((m) => (m === d ? move : m));
+    if (can && !canEvolveWith(mon, set)) continue;
     const gain = setScore(sim, set) - now;
-    if (gain > out.gain + 1e-9) out = { drop: d, gain, why: whyMove(sim, move, set), whyOut: whyDrop(sim, d, set) };
+    if (gain <= top + 1e-9) continue;
+    top = gain;
+    // O golpe da evolução entra mesmo perdendo força: sai o que faz menos falta.
+    out = { drop: d, gain: unlocks ? Math.max(0, gain) + EVO_GAIN : gain, why: unlocks ? forEvo : whyMove(sim, move, set), whyOut: whyDrop(sim, d, set) };
   }
   return out;
 }
@@ -47,6 +57,7 @@ function directSwap(sim: SetSim, mon: MonSnap, move: MoveSnap): Swap | null {
   let out: Swap | null = null;
   for (const d of mon.moves.filter((m) => outclasses(move, m))) {
     const set = mon.moves.map((m) => (m === d ? move : m));
+    if (canEvolveWith(mon, mon.moves) ? !canEvolveWith(mon, set) : evoOf(mon, move)) continue;
     const gain = setScore(sim, set) - now;
     if (gain >= -SLACK && (!out || gain > out.gain)) out = { drop: d, gain, why: whyMove(sim, move, set), whyOut: "mesmo tipo, com menos poder" };
   }
@@ -63,14 +74,16 @@ export function adviseLearn(mon: MonSnap, move: MoveSnap, party: MonSnap[], ctx:
   const all = setScore(sim, set);
   const rows = set.map((mv) => {
     const t = moveTier(mon.speciesId, mv.id);
-    return { name: mv.name, value: Math.max(0, Math.round((all - setScore(sim, set.filter((o) => o !== mv))) * 10)), isNew: mv === move, tier: t.tier, tierTip: tierTip(t, mon.name) };
+    return { name: mv.name, value: Math.max(0, Math.round((all - setScore(sim, set.filter((o) => o !== mv))) * 10)), isNew: mv === move, ...(evoOf(mon, mv) ? { evo: true } : {}), tier: t.tier, tierTip: tierTip(t, mon.name) };
   });
+  const keep = mon.moves.find((m) => evoOf(mon, m)), key = keep ?? (evoOf(mon, move) ? move : undefined);
+  const evo = key && { evo: `${keep ? "Fique com" : "Aprenda"} ${key.name}: precisa dele para virar ${evoWhen(mon, key)}` };
   const best = bestSwap(mon, move, others, ctx, sim), direct = directSwap(sim, mon, move);
   // Com ganhos parecidos sai a versão mais fraca do mesmo golpe, e os outros tipos ficam.
   const swap = direct && (best.gain < MIN_GAIN || direct.gain >= best.gain - SLACK) ? direct : best;
   // Fora isso, ganho menor que MIN_GAIN é ruído da simulação.
   if (!swap.drop || (swap !== direct && swap.gain < MIN_GAIN)) {
-    return { mon: mon.name, rows, replace: null, reason: `${move.name} não melhora os golpes de ${mon.name}.` };
+    return { mon: mon.name, rows, replace: null, reason: `${move.name} não melhora os golpes de ${mon.name}.`, ...evo };
   }
-  return { mon: mon.name, rows, replace: swap.drop.name, reason: `${move.name}: ${swap.why}. ${swap.drop.name}: ${swap.whyOut}.` };
+  return { mon: mon.name, rows, replace: swap.drop.name, reason: `${move.name}: ${swap.why}. ${swap.drop.name}: ${swap.whyOut}.`, ...evo };
 }

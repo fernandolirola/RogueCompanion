@@ -55,6 +55,8 @@ export type MonSnap = {
   dots?: string[];
   nature: number | null; ivs: number[] | null; stats: number[] | null; baseStats: number[]; statStages: number[];
   moves: MoveSnap[]; revealedMoveIds: number[];
+  /** Evoluções que exigem um golpe (move) ou um golpe de um tipo (type). Basta cumprir uma; vazio quando dá para evoluir sem isso. */
+  evoNeeds?: { move?: number; type?: number; into: string; level: number }[];
   /** false: moves tem só os golpes vistos e ainda podem faltar golpes (informação escondida desligada). */
   movesComplete?: boolean;
   /** Itens segurados visíveis (id do modificador e pilhas), lidos do jogo. */

@@ -193,7 +193,7 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
         c.step !== "ball" && c.step !== "hold" && planTxt ? `🎯 ${c.ball != null ? `${BALL_NAMES[c.ball] ?? "?"} Ball` : "Bola"}: ${planTxt} no plano` : "",
         c.koChance > 0 ? `⚠ ${Math.round(c.koChance * 100)}% de nocautear` : "",
         c.ally ? allyText(c.ally) : "",
-        c.danger ? "⚠ Você pode cair neste turno" : "",
+        c.risk && c.risk >= 0.1 ? `⚠ ${Math.round(c.risk * 100)}% de ${c.switchTo?.name ?? me?.name ?? "você"} cair antes` : c.danger ? "⚠ Você pode cair neste turno" : "",
       ].filter(Boolean).join(" · ");
       if (c.step === "weaken" && c.leave) { const cur = Math.round((byUid.get(c.targetUid)?.hpFraction ?? 1) * 100); preview.set(c.targetUid, [Math.max(0, cur - c.leave[1]), Math.max(0, cur - c.leave[0])]); }
       const who = c.step === "switch" ? byUid.get(c.switchTo?.uid ?? -1) ?? me : me;
@@ -203,7 +203,7 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
       if (c.step !== "hold") mini(who, whoTxt, big, "cat", planTxt ? `🎯 ${planTxt}` : "", c.tip);
       put(c.targetUid, `<div class="ans pick catchc" title="${esc(c.tip + (c.danger ? ". Cuidado: você pode cair neste turno" : ""))}" tabindex="0"><div class="pk">${icon(who, "ic bob")}<div class="who">${esc(whoTxt)}</div>`
         + `<div class="move">${esc(big)}</div>${badge ? `<span class="mult cap" aria-hidden="true">${badge}</span>` : ""}</div>`
-        + `<div class="say">${say}${next ? `<small${c.koChance > 0 || c.danger || c.ally ? ' class="warn"' : ""}>${esc(next)}</small>` : ""}</div>` + `</div>`);
+        + `<div class="say">${say}${next ? `<small${c.koChance > 0 || c.danger || (c.risk ?? 0) >= 0.1 || c.ally ? ' class="warn"' : ""}>${esc(next)}</small>` : ""}</div>` + `</div>`);
       continue;
     }
     const sw = p.switch;
@@ -224,9 +224,17 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
     const dmgTxt = v.koNow === "always" ? "" : pctTxt(v.range);
     // Entre trocar e preparar, vale quem vence mais.
     const planFirst = !!p.plan?.main && !(sw && sw.kind !== "faster" && sw.win > (p.plan.win ?? v.win));
-    if (target && !planFirst) preview.set(target.uid, v.range);
+    if (target && !planFirst && !p.spent) preview.set(target.uid, v.range);
     if (planFirst && me) {
       put(p.targetUid, planCard(me, p.plan!, p.plan!.kind === "status" ? p.targetName : "", v.range[1] > 0 ? `Ou <b>${esc(p.moveName)}</b> ${dmgTxt}${verdict ? ` ${verdict}` : ""}` : "", changed));
+      continue;
+    }
+    if (p.spent) {
+      // O parceiro derruba o alvo antes: o jogo manda este golpe para o outro inimigo, ou para ninguém.
+      const why = `${p.spent.by} deve derrubar ${p.targetName} antes`;
+      mini(me, me?.name ?? "?", "Golpe livre", "", esc(why), why);
+      put(null, `<div class="ans pick${changed ? " flash" : ""}"><div class="pk">${icon(me, "ic bob")}<div class="who">${esc(me?.name ?? "?")}</div><div class="move">Golpe livre</div></div>`
+        + `<div class="say">${esc(why)}${p.spent.into ? `<small class="warn">⚠ ${esc(p.moveName)} iria para ${esc(p.spent.into)} e poderia derrubá-lo</small>` : ""}</div></div>`);
       continue;
     }
     if (sw && me && sw.kind !== "faster") {

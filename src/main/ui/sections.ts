@@ -66,7 +66,7 @@ export type Todo = { icon: string; name: string; act: string; why: string; tip: 
 export function runTodos(assets: { icon(key: string, frame: string): string }, sets: IdealSet[], warns: { mon: MonSnap; item: string; warn: string }[], catches: CatchPick[]): Todo[] {
   const swaps = sets.filter((s) => s.swaps.length).sort((a, b) => b.swaps[0].gain - a.swaps[0].gain).slice(0, 2).map((s): Todo => {
     const w = s.swaps[0];
-    return { icon: assets.icon(s.iconKey, s.iconFrame), name: s.name, act: w.in.name, why: `no lugar de <s>${esc(w.out.name)}</s>`, tip: `${s.name}\n${w.in.name}: ${w.why}\n${w.out.name}: ${w.whyOut}\nCusta um Memory Mushroom` };
+    return { icon: assets.icon(s.iconKey, s.iconFrame), name: s.name, act: w.in.name, why: `no lugar de <s>${esc(w.out.name)}</s>${w.evo ? `, para virar ${esc(w.evo)}` : ""}`, tip: `${s.name}\n${w.in.name}: ${w.why}\n${w.out.name}: ${w.whyOut}\nCusta um Memory Mushroom` };
   });
   const items = warns.slice(0, 2).map((w): Todo => ({ icon: assets.icon(w.mon.iconKey, w.mon.iconFrame), name: w.mon.name, act: `Tire ${w.item}`, why: esc(w.warn), tip: `${w.mon.name}: ${w.item}\n${w.warn}` }));
   const here = catches.filter((k) => k.biome == null).slice(0, 1).map((k): Todo => ({ icon: assets.icon(k.iconKey, k.iconFrame), name: k.name, act: `Capture ${k.name}`,
@@ -112,12 +112,12 @@ export function buildSection(list: BuildAdvice[], assets: Assets): string {
 
 const PIN = "📌";
 
-export function starterSection(t: TeamSuggestion | null | undefined, assets: Assets, ui: { max: number; type: number | null; pins?: number[]; eternatus?: boolean; hunt?: boolean; cheap?: boolean; canHunt?: boolean; pkrs?: boolean; canPkrs?: boolean; style?: string | null } = { max: 6, type: null }, tiers: TierRow[] | null = null): string {
+export function starterSection(t: TeamSuggestion | null | undefined, assets: Assets, ui: { max: number; type: number | null; pins?: number[]; eternatus?: boolean; hunt?: boolean; cheap?: boolean; canHunt?: boolean; pkrs?: boolean; canPkrs?: boolean; style?: string | null; canAdd?: boolean; addMsg?: string; adding?: boolean } = { max: 6, type: null }, tiers: TierRow[] | null = null): string {
   if (t === undefined) return "";
   const chip = (x: number) => typeTag(assets, x);
   const ic = (k: string, f: string) => { const src = k ? assets.icon(k, f) : ""; return src ? `<img class="ic" src="${src}" alt="">` : '<span class="ic"></span>'; };
   const pins = ui.pins ?? [];
-  const acts = (id: number, name: string) => `<div class="st-act"><button type="button" data-st-pin="${id}" aria-pressed="${pins.includes(id)}" title="${pins.includes(id) ? `Soltar ${esc(name)}` : `Sempre incluir ${esc(name)}`}">${PIN}</button>`
+  const acts = (id: number, name: string, add = false) => `<div class="st-act">${add ? `<button type="button" data-st-add="${id}" data-name="${esc(name)}"${ui.adding ? " disabled" : ""} title="Adicionar ${esc(name)} ao time no jogo, com a natureza e a habilidade sugeridas" aria-label="Adicionar ${esc(name)} ao time">＋</button>` : ""}<button type="button" data-st-pin="${id}" aria-pressed="${pins.includes(id)}" title="${pins.includes(id) ? `Soltar ${esc(name)}` : `Sempre incluir ${esc(name)}`}">${PIN}</button>`
     + `<button type="button" data-st-ban="${id}" title="Nunca sugerir ${esc(name)}">✕</button></div>`;
   const next = t && t.variants > 1 ? `<button type="button" class="st-next" data-st-next title="Outra sugestão (${t.variant + 1}/${t.variants})">↻${t.variant ? `<small>${t.variant + 1}</small>` : ""}</button>` : "";
   const controls = `<div class="st-ctl"><div class="seg" role="group" aria-label="Máximo de Pokémon">${[1, 2, 3, 4, 5, 6].map((n) => `<button type="button" data-st-max="${n}" aria-pressed="${n === ui.max}" title="Até ${n} Pokémon">${n}</button>`).join("")}</div>${next}`
@@ -141,7 +141,7 @@ export function starterSection(t: TeamSuggestion | null | undefined, assets: Ass
     + `<div class="st-types">${p.types.map(chip).join("")}</div>`
     + (p.reasons.length || p.roles.length ? `<div class="st-tags">${roleChips(p)}${p.reasons.map((r) => `<span title="${esc(r.tip)}">${esc(r.tag)}</span>`).join("")}</div>` : "")
     + (p.alt ? `<div class="st-alt" title="${esc(p.alts.map((a) => `${a.p.name}${a.p.final !== a.p.name ? ` (${a.p.final})` : ""}: ${a.p.cost} pt, nota ${a.p.score}, time ${a.delta >= 0 ? "+" : ""}${a.delta}`).join("\n"))}">ou ${esc(p.alt.name)}</div>` : "")
-    + `</div><div class="st-side"><span class="st-cost" title="Custo em pontos">${p.cost}</span><span class="st-score" title="Nota do starter">${p.score}</span>${p.locked ? "" : acts(p.id, p.name)}</div></div>`).join("");
+    + `</div><div class="st-side"><span class="st-cost" title="Custo em pontos">${p.cost}</span><span class="st-score" title="Nota do starter">${p.score}</span>${p.locked ? "" : acts(p.id, p.name, ui.canAdd)}</div></div>`).join("");
   const shared = t.shared.length
     ? `<div class="st-foot" title="Fraquezas em comum no time">⚠ ${t.shared.slice(0, 3).map((s) => `<span class="st-w">${chip(s.type)} ×${s.count}</span>`).join(" ")}</div>` : "";
   const missing = t.missing.length ? `<div class="st-foot st-miss" title="Nenhum membro cobre esse papel">Falta: ${t.missing.map(esc).join(", ")}</div>` : "";
@@ -151,24 +151,31 @@ export function starterSection(t: TeamSuggestion | null | undefined, assets: Ass
       + `<div class="st-side st-inline"><span class="st-cost">${r.cost}</span><span class="st-score">${r.score}</span>${acts(r.id, r.name)}</div></div>`).join("") : `<div class="why">Nenhum de 1 a 2 pontos.</div>`}</div>` : "";
   const banned = t.banned.length
     ? `<button type="button" class="st-foot st-unban" data-st-unban title="Excluídos: ${esc(t.banned.map((b) => b.name).join(", "))}. Clique para liberar todos">✕ ${t.banned.length}</button>` : "";
+  const addAll = ui.canAdd && t.picks.some((p) => !p.locked)
+    ? `<div class="bk"><button type="button" class="btn" data-st-add-all${ui.adding ? " disabled" : ""} title="Põe no time do jogo os sugeridos que faltam, com a natureza e a habilidade sugeridas. A run só começa quando você apertar Start.">${ui.adding ? "Adicionando..." : "Adicionar time"}</button></div>` : "";
+  const addMsg = ui.addMsg ? `<div class="st-foot" role="status">${esc(ui.addMsg)}</div>` : "";
   return `<section>${head(`${t.spent}/${t.budget}${t.filter ? ` · ${esc(t.filter)}` : ""}`)}`
     + `<div class="frame starters" title="Nota: força no PokeRogue do estágio final com os golpes de ovo e a passiva que você liberou, tiers da DexBattler, IVs e Pokérus. ✓ = já no seu time; o resto completa.">${rows}`
-    + `<div class="st-foot" title="Tipos que o time acerta super efetivo">Cobre ${t.covers.length}/18 tipos</div>${shared}${missing}${banned}</div>${tierList}${cheap}</section>`;
+    + `<div class="st-foot" title="Tipos que o time acerta super efetivo">Cobre ${t.covers.length}/18 tipos</div>${shared}${missing}${banned}</div>${addAll}${addMsg}${tierList}${cheap}</section>`;
 }
 
 function swapLine(a: LearnAdvice): string {
-  const out = a.rows.find((r) => r.name === a.replace && !r.isNew), inn = a.rows.find((r) => r.isNew);
-  const tag = (r?: LearnAdvice["rows"][number]) => (r ? `<small class="mtier t${r.tier}" title="${esc(r.tierTip)}">${r.tier}</small>` : "");
-  return `${esc(a.replace ?? "")}${tag(out)} <span class="sw-arrow" aria-label="por">→</span> ${esc(inn?.name ?? "")}${tag(inn)}`;
+  const inn = a.rows.find((r) => r.isNew);
+  return `${esc(a.replace ?? "")} <span class="sw-arrow" aria-label="por">→</span> ${esc(inn?.name ?? "")}`;
 }
+
+/** Quanto o conjunto perde sem o golpe, em palavras: a nota geral (tier) é outra medida e fica no tooltip. */
+const worth = (v: number): [string, string] => (v >= 40 ? ["hi", "Essencial"] : v >= 10 ? ["mid", "Ajuda"] : ["lo", "Quase não ajuda"]);
 
 export function learnSection(a: LearnAdvice | null | undefined): string {
   if (!a) return "";
-  const max = Math.max(1, ...a.rows.map((r) => r.value));
-  const rows = a.rows.map((r) => `<div class="lm${r.isNew ? " new" : ""}${r.name === a.replace ? " out" : ""}"><b>${r.isNew ? "＋ " : ""}${esc(r.name)}<small class="mtier t${r.tier}" title="${esc(r.tierTip)}">${r.tier}</small></b>`
-    + `<span class="rseg" title="Valor ${r.value}">${pips(Math.round((r.value / max) * 5))}</span></div>`).join("");
+  const rows = [...a.rows].sort((x, y) => Number(x.name === a.replace && !x.isNew) - Number(y.name === a.replace && !y.isNew) || y.value - x.value).map((r) => {
+    const out = r.name === a.replace && !r.isNew, [cls, text] = out ? ["lo", "Sai"] : r.evo ? ["evol", "Para evoluir"] : worth(r.value);
+    const tip = `Sem ele, o conjunto perde ${(r.value / 10).toFixed(1).replace(".", ",")} de 100 pontos.\nNota geral do golpe: ${r.tier}. ${r.tierTip}`;
+    return `<div class="lm${r.isNew ? " new" : ""}${out ? " out" : ""}" title="${esc(tip)}"><b>${r.isNew ? "＋ " : ""}${esc(r.name)}</b><span class="lm-v ${cls}">${text}</span></div>`;
+  }).join("");
   return `<section><h2>Golpe novo para ${esc(a.mon)}</h2><div class="frame learn"><div class="move" style="font-size:20px">${a.replace ? swapLine(a) : "Não vale aprender"}</div>`
-    + `${a.replace ? "" : `<div class="why">${esc(a.reason)}</div>`}${rows}</div></section>`;
+    + `${a.replace ? "" : `<div class="why">${esc(a.reason)}</div>`}${a.evo ? `<div class="why evo">🧬 ${esc(a.evo)}</div>` : ""}${rows}</div></section>`;
 }
 
 /** Próximas lutas fixas: o que ameaça, que golpe falta e quem segura. Nomes e motivos nos tooltips. */

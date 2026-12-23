@@ -12,7 +12,9 @@ import { renderRun } from "../../src/main/ui/tab-run";
 import type { RunRecord, SpeciesDetail } from "../../src/main/types";
 import { renderDex, type DexRow } from "../../src/main/ui/tab-dex";
 import { renderSheet } from "../../src/main/ui/tab-dex-sheet";
-import { accuracySection, fightsSection, gtsSection, runTodos, setsSection, swapLines, teamSection, todoSection } from "../../src/main/ui/sections";
+import { recommend } from "../../src/main/recommend";
+import { adviseLearn } from "../../src/main/learn";
+import { accuracySection, fightsSection, gtsSection, learnSection, runTodos, setsSection, swapLines, teamSection, todoSection } from "../../src/main/ui/sections";
 import type { GtsOffer, GtsRow } from "../../src/main/gts";
 
 const mv = (id: number, name: string, type: number, power = 80, category: 0 | 1 | 2 = 0): MoveSnap => ({ id, name, type, power, accuracy: 100, category, priority: 0 });
@@ -135,8 +137,18 @@ export function scenes(): Record<string, string> {
     { ...(duoPicks[0] as Extract<MovePick, { verdict: Verdict }>), moveName: "Earthquake", ally: { uid: dialga.uid, name: "Dialga", pct: 31, ko: 0, frac: 0.4 } },
     { ...(duoPicks[0] as Extract<MovePick, { verdict: Verdict }>), attackerUid: dialga.uid, moveName: "Dragon Claw", plan: { moveName: "Bulk Up", kind: "boost", text: "+1 Atk/Def → Dragon Claw", tip: "x", main: true, effect: "+1 Atk/Def", next: "Dragon Claw", win: 0.84, nowWin: 0.41 } },
   ];
+  // Golpe novo: um caso comum e um em que a evolução exige o golpe.
+  const st = (id: number, name: string, type: number) => ({ ...mv(id, name, type, -1, 2), foeStages: [{ stats: [1], stages: -1, chance: 100 }] });
+  const partner = mon({ name: "Pikachu", level: 12, types: [12], baseStats: [45, 80, 50, 75, 60, 120], moves: [{ ...mv(733, "Sizzly Slide", 9, 60), effect: { chance: 100, status: 6 } }, st(45, "Growl", 0), mv(10, "Scratch", 0, 40), { ...mv(364, "Feint", 0, 30), priority: 2 }] });
+  const clob = mon({ name: "Clobbopus", level: 30, types: [1], baseStats: [50, 68, 60, 50, 50, 32], evoNeeds: [{ move: 269, into: "Grapploct", level: 35 }], moves: [mv(280, "Brick Break", 1, 75), mv(127, "Waterfall", 10, 80), mv(34, "Body Slam", 0, 85), st(43, "Leer", 0)] });
+  const learn = learnSection(adviseLearn(partner, { ...mv(252, "Fake Out", 0, 40), priority: 3, cond: "first", effect: { chance: 100, flinch: true } } as MoveSnap, [])) + learnSection(adviseLearn(clob, mv(269, "Taunt", 16, -1, 2), []));
+  // Dupla: o parceiro derruba o alvo antes. Captura: quem joga a bola corre risco de cair.
+  const spent = renderBattle(base({ ...duo, enemy: [duo.enemy[0]] }, recommend({ ...duo, enemy: [{ ...duo.enemy[0], hp: 1, hpFraction: 0.01, boss: null }] }, () => 60, () => 1))).html;
+  const risky = mon({ name: "Snorlax", types: [0], catchable: true, catchRate: 25, moves: [mv(34, "Body Slam", 0, 85)] });
+  const riskB = { ...duo, player: [duo.player[0]], enemy: [risky], bench: [] };
+  const risk = renderBattle(base(riskB, recommend(riskB, (a) => (a.uid === risky.uid ? 70 : 30), () => 1, new Set([risky.uid]), { balls: [10, 5, 2, 0, 0], dexCount: 100, value: { [risky.uid]: 30 } }))).html;
   return {
-    plan: renderBattle(base(duo, planPicks, { threats: duoThreats })).html,
+    spent, risk, learn, plan: renderBattle(base(duo, planPicks, { threats: duoThreats })).html,
     search: renderDex(rows.map((r) => (r.speciesId === 7 ? { ...r, evos: ["Wartortle", "Blastoise"] } : r)), "all", "blast", 0, "dex", assets),
     team, gts, fights, mini: bar(duoOut), minifloat: bar(duoOut, "float"),
     accuracy: accuracySection({ v: 1, mine: [64, 57, 2], theirs: [41, 27, 5], ko: [30, 21.4, 19], win: [18, 13.2, 14], foe: [35, 19.8, 22], off: [],

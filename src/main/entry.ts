@@ -15,7 +15,8 @@ import { createIdealSets } from "./ideal-sets";
 import { encounterChances, reachChanceWithoutMap, routeWithMap, routeWithoutMap, transitionsWithoutMap, type BiomeChance } from "./biomes";
 import { analyzeTeam } from "./type-chart";
 import { biomeCatches, suggestCatches, teamFit, upgradeFor, type CatchPick } from "./catch-suggest";
-import { adviseBuilds, type BuildAdvice } from "./build-advice";
+import { adviseBuilds, type BuildAdvice, starterChoice } from "./build-advice";
+import { brokenText, createSelfCheck } from "./self-check";
 import { teraPicks } from "./tera";
 import { candyPlan, catchCandy, starterPower, type CandyPick } from "./candy";
 import { rankGts } from "./gts";
@@ -340,9 +341,39 @@ function createLoop(deps: LoopDeps) {
     if (next) { next.focus(); next.setSelectionRange(next.value.length, next.value.length); }
   });
   bindRunActions(panel.body("run"), () => tracker.current(), () => past);
+  const ADD_FAIL = {
+    full: "o time já tem 6", points: "faltam pontos", refused: "o jogo recusou (desafio ou Pokémon não capturado)", busy: "feche o menu aberto no jogo e tente de novo",
+  } as const;
+  /** Põe os sugeridos no time do jogo, um por vez: cada um espera o jogo carregar o anterior. */
+  const addStarters = async (list: { id: number; name: string }[]) => {
+    if (addUi.adding) return;
+    addUi.adding = true;
+    addUi.addMsg = "";
+    tick();
+    const failed: string[] = [];
+    try {
+      for (const p of list) {
+        const r = await adapter.addStarter(p.id, starterChoice(adviseBuilds(adapter.readBuilds([p.id]))[0]));
+        if (r !== "ok") failed.push(`${p.name}: ${ADD_FAIL[r]}`);
+        if (r === "busy" || r === "full") break;
+      }
+    } catch (e) {
+      console.warn("[RogueCompanion] adicionar ao time", e);
+      failed.push("Não consegui adicionar. O jogo pode ter sido atualizado");
+    }
+    addUi.adding = false;
+    addUi.addMsg = failed.length ? `${failed.join(". ")}.` : "";
+    tick();
+  };
   // Controles da sugestão de time: tamanho máximo, outra sugestão, fixar e excluir.
   panel.body("battle").addEventListener("click", (e) => {
     const t = e.target as HTMLElement;
+    const add = t.closest<HTMLElement>("[data-st-add], [data-st-add-all]");
+    if (add) {
+      const from = add.dataset.stAdd ? [add] : [...panel.body("battle").querySelectorAll<HTMLElement>("[data-st-add]")];
+      void addStarters(from.map((x) => ({ id: Number(x.dataset.stAdd), name: x.dataset.name ?? "" })));
+      return;
+    }
     const toggle = (list: number[], id: number) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
     const b = t.closest<HTMLElement>("[data-st-max], [data-st-next], [data-st-pin], [data-st-ban], [data-st-unban], [data-st-tog], [data-st-style]");
     if (!b) return;
@@ -399,10 +430,14 @@ function createLoop(deps: LoopDeps) {
   const buildMemo = memoLast<BuildAdvice[]>();
   const teamMemo = memoLast<{ team: TeamSuggestion | null; tiers: TierRow[] | null }>();
   const starterUi = { max: 6, type: null as number | null, variant: 0, eternatus: false, hunt: false, cheap: false, pkrs: false, style: null as TeamStyle | null };
+  const addUi = { adding: false, addMsg: "" };
   const gtsMemo = memoLast<ReturnType<typeof rankGts>>();
   let clearedWave = 0;
   // Leituras que deviam funcionar e falharam várias vezes seguidas: o jogo pode ter mudado por dentro.
   let badReads = 0;
+  const selfCheck = createSelfCheck();
+  let checkedAt = 0;
+  let broken: string[] = [];
   function checkHealth(phase: string | null, raw: BattleSnap | null): void {
     let problem: string | null = null;
     if (phase === null) problem = "Não consigo ler a fase do jogo.";
@@ -410,7 +445,26 @@ function createLoop(deps: LoopDeps) {
     else if (raw && [...raw.player, ...raw.enemy].some((m) => m.baseStats.length !== 6 || !m.types.length)) problem = "Dados de Pokémon incompletos.";
     else if (raw && raw.player.some((m) => !m.moves.length)) problem = "Não consigo ler os golpes do seu time.";
     badReads = problem ? badReads + 1 : 0;
-    panel.setHealth(badReads >= 6 ? `${problem} O jogo pode ter sido atualizado; as sugestões podem estar erradas.` : null);
+    panel.setHealth(badReads >= 6 ? `${problem} O jogo pode ter sido atualizado; as sugestões podem estar erradas.` : brokenText(broken));
+  }
+  /** Partes que somem caladas quando o jogo muda por dentro: uma conferência por segundo, até cada uma funcionar. */
+  function checkParts(phase: string | null, raw: BattleSnap | null): void {
+    if (Date.now() - checkedAt < 1000) return;
+    checkedAt = Date.now();
+    const starters = phase === "SelectStarterPhase", playing = !!raw;
+    broken = selfCheck([
+      { label: "lista da Dex", ok: () => (starters || playing ? adapter.listDex().length > 0 : null) },
+      { label: "linhas evolutivas", ok: () => (starters || playing ? !!adapter.readSpeciesLines()?.some((l) => l.evos.length) : null) },
+      { label: "níveis de evolução", ok: () => (playing ? !!(evoTable ??= adapter.readEvolutions() ?? null) : null) },
+      { label: "biomas", ok: () => (playing ? !!biomeTable : null) },
+      { label: "sugestão de time", ok: () => (starters ? !!adapter.readStarterScreen() && adapter.readStarters().some((x) => x.cost > 0) : null) },
+      { label: "adicionar ao time", ok: () => (starters ? adapter.canAddStarter() : null) },
+      { label: "recompensas", ok: () => (phase === PHASE.rewards ? !!adapter.readRewardOptions()?.length : null) },
+      { label: "cálculo de dano do jogo", ok: () => {
+        const me = raw?.player[0], foe = raw?.enemy[0], m = me?.moves.find((x) => x.category !== 2);
+        return phase === "CommandPhase" && me && foe && m ? adapter.simulateDamage(me.uid, foe.uid, m.id) !== null : null;
+      } },
+    ]);
   }
 
   function tick(): void {
@@ -426,6 +480,7 @@ function createLoop(deps: LoopDeps) {
       const allow = canUseHidden(s, modeId);
       panel.setHiddenState(state);
       const battle = raw ? redact(raw, allow) : null;
+      checkParts(phase, raw);
       checkHealth(phase, raw);
 
       const inRewards = phase === PHASE.rewards;
@@ -482,6 +537,7 @@ function createLoop(deps: LoopDeps) {
       const onStarters = phase === "SelectStarterPhase";
       if (onStarters && !wasOnStarters) panel.setTab("battle");
       wasOnStarters = onStarters;
+      if (!onStarters) addUi.addMsg = "";
       if ((biomeTime || onStarters) && !dexRows.length) dexRows = adapter.listDex();
 
       // No modo compacto só a jogada (ou a recompensa) importa, seja qual for a aba guardada.
@@ -527,7 +583,7 @@ function createLoop(deps: LoopDeps) {
           const me = enc ? adviseEncounter(enc, adapter.readParty(), adapter.readRewardContext().money, (adapter.readCatchContext().balls ?? []).reduce((x, y) => x + y, 0)) : null;
           const trade = gts?.flatMap((r) => r.offers.filter((o) => o.best).map((o) => `${r.mine.name} → ${o.mon.name}`))[0];
           mini(learnMini ?? (gts ? miniNote(trade ?? "Não troque ninguém", "GTS") : me ? miniNote(me.label, me.name) : miniMessage("Nenhuma batalha agora")));
-          draw("battle", JSON.stringify(["none", next, learn, team, tiers, starterUi, pins, builds, gts, me]), () => encounterSection(me) + gtsSection(gts, assets) + buildSection(builds, assets) + starterSection(team, assets, { ...starterUi, pins, canHunt: hunt.length > 0, canPkrs: pokerus.length > 0 }, tiers) + learnSection(learn) + nextBiomeSection(next)
+          draw("battle", JSON.stringify(["none", next, learn, team, tiers, starterUi, addUi, pins, builds, gts, me]), () => encounterSection(me) + gtsSection(gts, assets) + buildSection(builds, assets) + starterSection(team, assets, { ...starterUi, pins, canHunt: hunt.length > 0, canPkrs: pokerus.length > 0, canAdd: team !== undefined && adapter.canAddStarter(), ...addUi }, tiers) + learnSection(learn) + nextBiomeSection(next)
             + (learn || team !== undefined || gts || me ? "" : emptyState(assets, "pb", "Nenhuma batalha agora. O painel atualiza sozinho quando um inimigo aparecer.")));
         } else {
           const eff = (def: MonSnap, type: number, atk: MonSnap) => adapter.effectiveness(def.uid, type, atk.uid, !allow);

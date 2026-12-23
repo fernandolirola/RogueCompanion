@@ -1,4 +1,4 @@
-import { clearArtCache } from "../bridge-client";
+import { checkUpdate, clearArtCache, reloadExtension } from "../bridge-client";
 import type { Settings, Tab } from "../redact";
 import { CSS } from "./styles";
 import { HIDDEN_STATE_TEXT, esc, download } from "./text";
@@ -92,9 +92,12 @@ export function mountPanel(opts: PanelOpts) {
       <label class="switch" title="Baixa da pokemontcg.io a arte de uma carta de cada Pokémon que aparece na Dex"><input type="checkbox" role="switch" id="rc-cards"> Artes de cartas na Dex</label>
       <span class="chip hidden-state off">${HIDDEN_STATE_TEXT.off}</span>
       <div class="bk"><button type="button" class="btn" data-act="export-settings">Exportar configurações</button><button type="button" class="btn" data-act="import-settings">Importar</button><button type="button" class="btn" data-act="clear-art" title="Apaga as artes guardadas; elas são baixadas de novo quando aparecerem">Limpar artes</button><input type="file" accept="application/json,.json" id="rc-import" hidden></div>
+      <div class="bk"><a class="btn upd" data-act="update" target="_blank" rel="noreferrer" hidden></a><button type="button" class="btn" data-act="check-update">Procurar atualização</button><span class="meta upd-msg" role="status"></span></div>
+      <div class="upd-steps" hidden><ol><li>Extraia o zip e copie a pasta RogueCompanion por cima da sua, substituindo os arquivos.</li><li><button type="button" class="btn" data-act="reload-ext">Recarregar extensão</button></li><li>Recarregue a página do jogo, de preferência entre batalhas.</li></ol></div>
       <span class="meta bk-msg" role="status"></span>
       <span class="meta">Alt+R mostra ou esconde o painel. Alt+1 a Alt+4 trocam a aba. Alt+C liga o modo compacto.</span>
     </div>
+    <p class="health-note" role="status" hidden></p>
     <nav role="tablist">${TABS.map((t) => `<button type="button" role="tab" data-tab="${t.id}" id="rc-tab-${t.id}" aria-controls="rc-body-${t.id}">${t.label}<span class="badge" hidden></span></button>`).join("")}</nav>
   </div>
   ${TABS.map((t) => `<div role="tabpanel" id="rc-body-${t.id}" aria-labelledby="rc-tab-${t.id}" hidden></div>`).join("")}
@@ -226,6 +229,24 @@ export function mountPanel(opts: PanelOpts) {
       bkMsg.textContent = "Não consegui ler o arquivo.";
     }
   });
+
+  const updLink = $<HTMLAnchorElement>("[data-act=update]"), updMsg = $<HTMLElement>(".upd-msg"), updSteps = $<HTMLElement>(".upd-steps");
+  const lookForUpdate = async (force: boolean) => {
+    if (force) updMsg.textContent = "Procurando...";
+    const u = await checkUpdate(force), v = u?.latest?.version;
+    updLink.hidden = !v;
+    if (u?.latest) { updLink.textContent = `Baixar a ${v}`; updLink.href = u.latest.url; }
+    // Só um ponto na engrenagem: o botão fica dentro das opções.
+    gear.classList.toggle("new", !!v);
+    gear.title = v ? `Opções (versão ${v} disponível)` : "";
+    updMsg.textContent = u ? (v ? `Você está na ${u.current}.` : `Versão ${u.current}, a mais nova.`) : force ? "Não consegui falar com o GitHub." : "";
+  };
+  $<HTMLElement>("[data-act=check-update]").addEventListener("click", () => void lookForUpdate(true));
+  updLink.addEventListener("click", () => { updSteps.hidden = false; });
+  $<HTMLElement>("[data-act=reload-ext]").addEventListener("click", async () => {
+    updMsg.textContent = (await reloadExtension()) ? "Extensão recarregada. Agora recarregue a página do jogo." : "Não consegui. Recarregue pela página chrome://extensions.";
+  });
+  void lookForUpdate(false);
 
   const miniBar = $<HTMLElement>(".mini-bar");
   /** Aplica modo e modo compacto das configurações: classes, posição da janela e espaço do jogo. */
@@ -384,6 +405,9 @@ export function mountPanel(opts: PanelOpts) {
     setHealth(problem: string | null) {
       if (!changed("health", problem)) return;
       root.querySelectorAll<HTMLElement>(".health").forEach((h) => { h.hidden = !problem; h.title = problem ?? ""; });
+      const note = $<HTMLElement>(".health-note");
+      note.hidden = !problem;
+      note.textContent = problem ? `⚠ ${problem}` : "";
     },
     setBadge(tab: Tab, text: string | null) {
       if (!changed(`badge-${tab}`, text)) return;

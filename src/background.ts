@@ -1,8 +1,8 @@
-export {};
+import { isNewer, latestRelease, type Release } from "./updater";
 // Arte de carta do TCG (opcional, ligada nas opções). A carta de cada espécie vem de data/cardart.json; aqui só
 // baixa a imagem pelo service worker, que não sofre o CSP do jogo, e devolve como data URL.
 declare const chrome: {
-  runtime: { onMessage: { addListener(cb: (msg: unknown, sender: unknown, send: (r: unknown) => void) => boolean | void): void } };
+  runtime: { reload(): void; getManifest(): { version: string }; onMessage: { addListener(cb: (msg: unknown, sender: unknown, send: (r: unknown) => void) => boolean | void): void } };
   storage: { local: { get(k: string): Promise<Record<string, unknown>>; set(v: Record<string, unknown>): Promise<void>; remove(k: string[]): Promise<void> } };
 };
 
@@ -93,12 +93,31 @@ function cardImage(url: string, crop: Crop, width: number): Promise<string> {
   return p;
 }
 
+const UPDATE_EVERY = 60 * 60 * 1000;
+
+/** Versão mais nova no GitHub, ou null se esta já é a última. Consulta no máximo uma vez por hora, salvo force. */
+async function checkUpdate(force: boolean): Promise<{ current: string; latest: Release | null }> {
+  const current = chrome.runtime.getManifest().version;
+  let seen = (await chrome.storage.local.get("updateSeen")).updateSeen as { at: number; release: Release | null } | undefined;
+  if (force || !seen || Date.now() - seen.at > UPDATE_EVERY) {
+    seen = { at: Date.now(), release: await latestRelease() };
+    await chrome.storage.local.set({ updateSeen: seen });
+  }
+  return { current, latest: seen.release && isNewer(seen.release.version, current) ? seen.release : null };
+}
+
 chrome.runtime.onMessage.addListener((msg, _sender, send) => {
-  const m = msg as { op?: string; url?: string; crop?: string; width?: number };
+  const m = msg as { op?: string; url?: string; crop?: string; width?: number; force?: boolean };
   if (m?.op === "clearArt") {
     clearArtCache(false).then((n) => send({ value: n }), (e) => send({ error: String(e) }));
     return true;
   }
+  if (m?.op === "checkUpdate") {
+    checkUpdate(!!m.force).then((v) => send({ value: v }), (e) => send({ error: String(e) }));
+    return true;
+  }
+  // Lê de novo os arquivos da pasta, depois que o usuário extraiu o zip por cima.
+  if (m?.op === "reloadExtension") { send({ value: true }); setTimeout(() => chrome.runtime.reload(), 200); return; }
   if (m?.op !== "cardImage" || typeof m.url !== "string") return;
   const crop: Crop = m.crop === "full" || m.crop === "window" ? m.crop : "none";
   cardImage(m.url, crop, Math.max(0, Math.min(1200, Number(m.width) || 0))).then((d) => send({ value: d }), (e) => send({ error: String(e) }));

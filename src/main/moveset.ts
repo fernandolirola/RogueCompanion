@@ -1,5 +1,6 @@
 // Nota de um conjunto de 4 golpes: lutas simuladas contra um inimigo de cada tipo, com valores esperados em vez de sorteio.
 import { abilitiesOf, averagedStats, estimateDamage } from "./damage";
+import { EVO_GAIN, EVO_NEAR, canEvolveWith, evoOf, evoWhen } from "./evo-moves";
 import { DELAYED, FACADE, HEX_LIKE, NEVER_KO, REST, SELF_FAINT } from "./move-facts";
 import { moveTier } from "./movesets";
 import { TYPE_COUNT, typeEff, uncoveredTypes } from "./type-chart";
@@ -404,7 +405,9 @@ export function whyDrop(s: SetSim, mv: MoveSnap, set: MoveSnap[]): string {
   return "rende pouco nas lutas";
 }
 
-export type IdealSwap = { out: MoveSnap; in: MoveSnap; why: string; whyOut: string; gain: number };
+export type IdealSwap = { out: MoveSnap; in: MoveSnap; why: string; whyOut: string; gain: number;
+  /** O golpe que entra é o que a evolução exige: espécie e nível. */
+  evo?: string };
 export type IdealSet = { uid: number; name: string; iconKey: string; iconFrame: string; now: number; score: number; moves: { move: MoveSnap; isNew: boolean; why: string }[]; swaps: IdealSwap[] };
 
 /** Menor ganho (em pontos de 0 a 100) para valer um Memory Mushroom. */
@@ -437,12 +440,17 @@ export function* idealSetSteps(mon: MonSnap, relearn: MoveSnap[], others: MonSna
   if (!mon.moves.length) return null;
   const s = prepare(mon, others, ctx);
   const own = new Set(mon.moves.map((m) => m.id));
-  const pool = [...mon.moves, ...prune(s, relearn.filter((m) => !own.has(m.id)))];
+  const extra = relearn.filter((m) => !own.has(m.id)), kept = prune(s, extra);
+  // Golpe da evolução: fica se já está no conjunto, e volta a ser aprendido quando a evolução está perto.
+  const can = canEvolveWith(mon, mon.moves);
+  const forEvo = can ? [] : extra.filter((m) => { const n = evoOf(mon, m); return !!n && n.level - mon.level <= EVO_NEAR; });
+  const need = !!mon.evoNeeds?.length && (can || forEvo.length > 0);
+  const pool = [...mon.moves, ...kept, ...forEvo.filter((m) => !kept.includes(m))];
   const memo = new Map<string, number>();
   const score = (ms: MoveSnap[]) => {
     const k = ms.map((m) => m.id).sort((a, b) => a - b).join();
     let v = memo.get(k);
-    if (v === undefined) { v = setScore(s, ms); memo.set(k, v); }
+    if (v === undefined) { v = setScore(s, ms) - (need && !canEvolveWith(mon, ms) ? 100 : 0); memo.set(k, v); }
     return v;
   };
   const climb = function* (start: MoveSnap[]): Generator<void, { set: MoveSnap[]; v: number }> {
@@ -459,7 +467,7 @@ export function* idealSetSteps(mon: MonSnap, relearn: MoveSnap[], others: MonSna
     }
     return { set, v };
   };
-  const now = score(mon.moves);
+  const now = setScore(s, mon.moves);
   const a = yield* climb(mon.moves), b = yield* climb([]);
   const target = b.v > a.v + 0.3 ? b.set : a.set;
   // Trocas na ordem do maior ganho; a que não paga um cogumelo fica de fora.
@@ -477,12 +485,13 @@ export function* idealSetSteps(mon: MonSnap, relearn: MoveSnap[], others: MonSna
     const next = pick.o ? cur.map((m) => (m === pick!.o ? pick!.i : m)) : [...cur, pick.i];
     // Duas trocas podem só valer juntas (Hypnosis e Dream Eater): para apenas se nem o fim compensa.
     if (pick.v - before < MIN_GAIN && score(target) - before < MIN_GAIN) break;
-    if (pick.o) swaps.push({ out: pick.o, in: pick.i, why: "", whyOut: "", gain: pick.v - before });
+    if (pick.o) swaps.push({ out: pick.o, in: pick.i, why: "", whyOut: "", gain: before < 0 && pick.v >= 0 ? EVO_GAIN + Math.max(0, pick.v - now) : pick.v - before });
     cur = next;
     ins.splice(ins.indexOf(pick.i), 1);
     if (pick.o) outs.splice(outs.indexOf(pick.o), 1);
   }
-  for (const w of swaps) { w.why = whyMove(s, w.in, cur); w.whyOut = whyDrop(s, w.out, cur); }
+  const why = (m: MoveSnap) => (need && evoOf(mon, m) ? `precisa dele para virar ${evoWhen(mon, m)}` : whyMove(s, m, cur));
+  for (const w of swaps) { w.why = why(w.in); if (need && evoOf(mon, w.in)) w.evo = evoWhen(mon, w.in); w.whyOut = whyDrop(s, w.out, cur); }
   return { uid: mon.uid, name: mon.name, iconKey: mon.iconKey, iconFrame: mon.iconFrame, now, score: score(cur),
-    moves: cur.map((move) => ({ move, isNew: !own.has(move.id), why: whyMove(s, move, cur) })), swaps };
+    moves: cur.map((move) => ({ move, isNew: !own.has(move.id), why: why(move) })), swaps };
 }

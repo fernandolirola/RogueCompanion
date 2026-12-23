@@ -42,6 +42,18 @@ When another Pokémon on your team has a better matchup, the panel names it and 
 
 <br clear="right">
 
+### Team building
+
+On the starter screen, the panel suggests a team that fits your points. Click **＋** to add one Pokémon to your team in the game, or **Adicionar time** to add them all. Each one comes with the suggested nature and ability, picked from those you have unlocked. You still review the team and start the run yourself.
+
+### Double battles
+
+The panel chooses both moves together, in the order the Pokémon will act. If the first one should knock out a target, the second aims at the other enemy. If no move works on the other enemy, the panel says the second Pokémon is free to use any move.
+
+### Learning moves
+
+When a Pokémon can learn a new move, the panel says whether to take it and which move to replace. If an evolution needs a certain move, as Clobbopus needs Taunt, the panel tells you to learn it and does not suggest replacing it before the evolution.
+
 ### Run
 
 The Run tab, shown at the top of this page, has:
@@ -87,7 +99,16 @@ The extension is not on the Chrome Web Store, so you load it by hand.
 4. Click **Load unpacked** and pick the folder that contains `manifest.json`.
 5. Open or reload [pokerogue.net](https://pokerogue.net).
 
-Keep the folder where it is, because Chrome loads the extension from there. To update, replace its contents, click the reload button on the extension's card and reload the game page.
+Keep the folder where it is, because Chrome loads the extension from there.
+
+### Updating
+
+A gold dot on the ⚙ button means there is a new version. Open the options and follow the steps there:
+
+1. Click **Baixar** to download the zip.
+2. Extract it and copy the `RogueCompanion` folder over your old one and replace the files.
+3. Click **Recarregar extensão**.
+4. Reload the game page, ideally between battles.
 
 ## Keyboard shortcuts
 
@@ -101,8 +122,9 @@ The ⚙ button opens the options: sounds for shinies and good catches, card art 
 
 ## Privacy and fair play
 
-- The extension only reads the game. It does not change your save, items or battles, and it does not play for you.
+- The extension does not change your save, items or battles, and it does not play for you. The one thing it can do in the game is add suggested starters to your team, and only when you click the button.
 - Settings and run history stay in your browser.
+- The extension asks GitHub at most once an hour whether there is a new version. The request contains nothing about you or your game.
 - Card art is off by default. When you turn it on, the extension downloads card images from public image sites.
 - Enemy IVs, nature and moves that the game hides stay hidden unless you turn on **Mostrar informação escondida**. The panel warns you that this amounts to cheating, and the option never works in the Daily Run.
 
@@ -119,6 +141,7 @@ npm ci
 npm run build      # writes the extension to dist/
 npm run typecheck
 npm test
+npm run pack       # builds and writes the zip to release/
 ```
 
 | Folder | Contents |

@@ -1,6 +1,6 @@
 {
   "name": "roguecompanion",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -8,6 +8,7 @@
   },
   "scripts": {
     "build": "node build.mjs",
+    "pack": "node tools/pack.mjs",
     "typecheck": "tsc --noEmit",
     "test": "esbuild \"tests/*.test.ts\" --bundle --platform=node --format=esm --log-level=error --outdir=dist-test --out-extension:.js=.mjs && node --test dist-test/"
   },

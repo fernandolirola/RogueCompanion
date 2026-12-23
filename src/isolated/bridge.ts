@@ -35,6 +35,12 @@ function installBridge(storage: StorageLike, win: Window = window, allowedOrigin
           const r = (await chrome.runtime.sendMessage({ op: "clearArt" })) as { value?: number; error?: string } | undefined;
           return reply(req.id, r?.value, r?.error);
         }
+        case "checkUpdate":
+        case "reloadExtension": {
+          if (!chrome?.runtime?.sendMessage) return reply(req.id, undefined, "sem runtime");
+          const r = (await chrome.runtime.sendMessage({ op: req.op, force: req.value === true })) as { value?: unknown; error?: string } | undefined;
+          return reply(req.id, r?.value, r?.error);
+        }
         case "getRuns":
           return reply(req.id, (await storage.get("runs")).runs ?? []);
         case "upsertRun": {
