@@ -2,7 +2,7 @@ import { tx } from "./i18n";
 import { TIER_ODDS } from "./biomes";
 import { PHASE, natureBit, PASSIVE_UNLOCKED_BIT } from "./constants";
 import { BALL_MULTIPLIERS, catchChance, catchMath, type CaptureLog } from "./catch";
-import { MOVE_COND, REGEN, SCREENS } from "./move-facts";
+import { DELAYED, MOVE_COND, REGEN, SCREENS } from "./move-facts";
 import { abilityName } from "./build-advice";
 import type { TurnLog, HeldItem, FaintEvent, EggInfo, EvoInfo, BattleSnap, StarterInfo, StarterScreen, BiomeInfo, BiomeTable, DexEntry, MonSnap, MoveSnap, PartyMon, RewardContext, RewardOption, SpeciesDetail, StarterBuild, GtsGroup, EncounterSnap } from "./types";
 
@@ -121,9 +121,12 @@ function moveTraits(mv: Any, owner?: Any): Partial<MoveSnap> {
   if (has("SacrificialAttr") || has("SacrificialAttrOnHit")) t.drawback = "selfKo";
   else if (has("RechargeAttr")) t.drawback = "recharge";
   else if (safe(() => !!mv.isChargingMove(), false)) t.drawback = "charge";
+  else if (DELAYED.includes(safe(() => Number(mv.id), 0))) t.drawback = "delay";
   else if (selfDrop) t.drawback = "selfDrop";
   else if (has("RecoilAttr") || has("HalfSacrificialAttr")) t.drawback = "recoil";
   extraTraits(t, mv, has);
+  if (has("MissEffectAttr")) t.crash = true;
+  if (owner && t.cond && spentNow(t.cond, mv, owner)) t.spent = true;
   const target = safe(() => Number(mv.moveTarget), -1);
   if (target === 4 || target === 2) t.spread = "all";
   else if (target === 6 || target === 8) t.spread = "both";
@@ -146,6 +149,15 @@ function moveTraits(mv: Any, owner?: Any): Partial<MoveSnap> {
     if (REGEN.includes(safe(() => Number(mv.id), 0))) t.regen = 1 / 16;
   }
   return t;
+}
+
+/** O golpe já falharia agora pelo que quem usa fez antes. */
+function spentNow(cond: NonNullable<MoveSnap["cond"]>, mv: Any, owner: Any): boolean {
+  const tag = (n: string) => safe(() => owner.getTag(n), null as Any);
+  if (cond === "once") return !!tag("NO_RETREAT");
+  if (cond === "ownType") return !safe(() => owner.isOfType(Number(mv.type)), true);
+  if (cond === "alternate") return safe(() => Number(owner.getLastXMoves(1)[0]?.move) === Number(mv.id), false);
+  return cond === "stock" && !safe(() => Number(tag("STOCKPILING")?.stockpiledCount) > 0, false);
 }
 
 /** Gyro Ball e Electro Ball: o poder entregaria a velocidade escondida do inimigo. */
@@ -260,6 +272,7 @@ function monSnap(p: Any): MonSnap {
     ivs: safe(() => [...p.ivs], null),
     stats: safe(() => [...p.stats], null),
     baseStats: safe(() => [...p.species.baseStats], []),
+    seenBase: safe(() => { const b = (p.calculateBaseStats() as number[]).map(Number); return b.length === 6 && b.every((x) => x > 0) ? b : undefined; }, undefined as number[] | undefined),
     statStages: safe(() => [...p.summonData.statStages], []),
     ...boostTags(p),
     ownTypes: safe(() => { const t = p.getTypes({ includeTeraType: false }); return Array.isArray(t) && t.length ? [...t] : undefined; }, undefined),
@@ -474,10 +487,20 @@ export function createAdapter(scene: unknown) {
           return { id: safe(() => String(m.type.id), ""), count: safe(() => Number(m.stackCount) || 1, 1), ...(typeof mt === "number" ? { moveType: mt } : {}), ...(typeof berry === "number" ? { berry } : {}) };
         });
       };
+      // Itens X e Dire Hit valem para o time inteiro por algumas batalhas.
+      const teamBoosts: Record<number, number> = {}; let teamCrit = 0;
+      for (const m of safe(() => S.modifiers as Any[], [] as Any[])) {
+        const id = safe(() => String(m.type.id), ""), stat = safe(() => Number(m.stat), NaN);
+        if (id === "TEMP_STAT_STAGE_BOOSTER" && Number.isFinite(stat)) teamBoosts[stat] = (teamBoosts[stat] ?? 0) + safe(() => Number(m.boost) || 0, 0);
+        else if (id === "DIRE_HIT") teamCrit = 1;
+      }
+      // O jogo sorteia o IV do Pokémon de treinador entre onda / 10 e 31.
+      const wv = safe(() => Number(S.currentBattle.waveIndex) || 0, 0), rival = safe(() => !!S.currentBattle.trainer, false) ? { avgIv: (Math.min(31, Math.floor(wv / 10)) + 31) / 2 } : {};
+      const team = { ...(Object.keys(teamBoosts).length ? { teamBoosts } : {}), ...(teamCrit ? { teamCrit } : {}) };
       const snap = (p: Any): MonSnap => {
         const s = monSnap(p), raw = safe(() => (p.moveset as Any[]).filter(Boolean), [] as Any[]);
         const foes = enemyRaw.includes(p) ? playerRaw : enemyRaw;
-        return { ...s, items: itemsOf(p), moves: s.moves.map((mv, i) => {
+        return { ...s, ...(enemyRaw.includes(p) ? rival : team), items: itemsOf(p), moves: s.moves.map((mv, i) => {
           const live = mv.category === 2 || SPEED_POWER.includes(mv.id) ? null : livePower(p, safe(() => raw[i].getMove(), null as Any), foes);
           return live ? { ...mv, live } : mv;
         }) };
@@ -487,6 +510,8 @@ export function createAdapter(scene: unknown) {
       return {
         wave: safe(() => S.currentBattle.waveIndex, 0),
         modeId: safe(() => S.gameMode.modeId, null),
+        double: safe(() => !!S.currentBattle.double, false),
+        late: safe(() => (S.arena.positionalTagManager.tags as Any[]).filter((x) => x.tagType === "DELAYED_ATTACK").map((x) => ({ from: Number(x.sourceId), move: Number(x.sourceMove), slot: Number(x.targetIndex) % 2, t: Number(x.turnCount) })), []),
         weather: safe(() => S.arena.weather.weatherType, null),
         // ArenaTagSide: 0 os dois lados, 1 jogador, 2 inimigo.
         trickRoom: safe(() => (S.arena.tags as Any[]).some((t: Any) => t.tagType === "TRICK_ROOM"), false),
@@ -575,7 +600,8 @@ export function createAdapter(scene: unknown) {
 
     /** Efetividade pela função do jogo (considera habilidades e Tera). 1 se não achar os Pokémon. */
     effectiveness(defUid: number, type: number, atkUid: number, useIllusion = false): number {
-      const all = [...fieldMons(), ...safe(() => S.getPlayerParty() as Any[], [] as Any[])];
+      // Time inimigo também: a simulação pergunta por reservas do treinador que já apareceram.
+      const all = [...fieldMons(), ...safe(() => S.getPlayerParty() as Any[], [] as Any[]), ...safe(() => S.getEnemyParty() as Any[], [] as Any[])];
       const def = all.find((p) => uidOf(p) === defUid);
       const atk = all.find((p) => uidOf(p) === atkUid);
       if (!def) return 1;
@@ -827,6 +853,12 @@ export function createAdapter(scene: unknown) {
         capture.result = inParty || !onField ? "caught" : "failed";
       }
       return capture;
+    },
+
+    /** Dos inimigos que já apareceram, os que ainda não caíram. */
+    aliveFoes(uids: number[]): number[] {
+      const down = new Set(safe(() => S.getEnemyParty() as Any[], [] as Any[]).filter((p: Any) => !alive(p)).map(uidOf));
+      return uids.filter((u) => !down.has(u));
     },
 
     readPhase(): string | null {

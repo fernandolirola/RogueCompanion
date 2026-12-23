@@ -2,9 +2,10 @@ import { lazy, num, tx } from "../i18n";
 import { NATURE_NAMES, natureEffect } from "../constants";
 import { BALL_FRAMES, BALL_MULTIPLIERS, BALL_NAMES, catchChance, expectedResult, type CaptureLog } from "../catch";
 import type { DexCompare } from "../dex-compare";
-import type { AllyHit, CatchCtx, MovePick, Plan, Risk, SwitchPlay, Threat } from "../recommend";
+import type { AllyHit, CatchCtx, LookNote, MovePick, Plan, Risk, SwitchPlay, Threat } from "../recommend";
 import { CATCH_TURNS, pickBall, speedOf } from "../recommend";
 import { abilityWarning } from "../ability-warn";
+import type { Entry } from "../lookahead";
 import type { BattleSnap, MonSnap } from "../types";
 import type { Assets } from "./assets";
 import { nextBiomeSection, type NextBiome } from "./sections";
@@ -16,6 +17,8 @@ export const emptyMemory = (): RenderMemory => ({ picks: {}, seen: [], hp: {}, o
 export type BattleInput = {
   battle: BattleSnap;
   picks: MovePick[];
+  /** Hora de escolher quem entra: reservas, da melhor para a pior. */
+  send?: Entry[];
   risks: Risk[];
   dex: Map<number, DexCompare>;
   dexIvs: Map<number, number[]>;
@@ -35,10 +38,12 @@ export type BattleInput = {
   keep?: Set<number>;
 };
 
-const DRAWBACK = lazy({ charge: ["⏳", "Carrega um turno antes"], recharge: ["💤", "Precisa recarregar depois"], selfKo: ["💀", "Você desmaia ao usar"], selfDrop: ["▼", "Baixa seus atributos"], recoil: ["↩", "Você leva dano de volta"] } as const);
+const DRAWBACK = lazy({ charge: ["⏳", "Carrega um turno antes"], delay: ["⏳", "Acerta dois turnos depois"], recharge: ["💤", "Precisa recarregar depois"], selfKo: ["💀", "Você desmaia ao usar"], selfDrop: ["▼", "Baixa seus atributos"], recoil: ["↩", "Você leva dano de volta"] } as const);
 function planLine(p: Plan | undefined): string {
   return p ? `<div class="plan" title="${esc(p.tip)}">${p.kind === "heal" ? "✚" : p.kind === "boost" ? "▲" : "◎"} <b>${esc(p.moveName)}</b> ${esc(p.text)}</div>` : "";
 }
+/** A simulação à frente trocou a jogada: o que ela substituiu e como cada uma termina. */
+const lookLine = (l: LookNote | undefined): string => (l ? `<div class="alt" title="${esc(`${tx`Joguei esta luta ${l.games} vezes a partir daqui com cada opção`}\n${tx`Derruba o inimigo: ${Math.round(l.ko * 100)}%, contra ${Math.round(l.nowKo * 100)}% com ${l.instead}`}\n${tx`HP do time que sobra: ${Math.round(l.team * 100)}%, contra ${Math.round(l.nowTeam * 100)}%`}`)}">${tx`Termina melhor que <b>${esc(l.instead)}</b> na simulação`}</div>` : "");
 /** Golpe em área que também pega o parceiro. */
 const allyText = (a: AllyHit): string => tx`⚠ Também acerta ${a.name}: ${a.ko >= 0.05 ? tx`${Math.round(a.ko * 100)}% de derrubar` : tx`até ${a.pct}%`}`;
 const allyLine = (a: AllyHit | undefined): string => (a ? `<div class="alt ally" title="${esc(tx`O golpe acerta todos em volta, inclusive ${a.name}`)}">${esc(allyText(a))}</div>` : "");
@@ -145,14 +150,18 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
   const hitTxt = (h: number) => (h < 0.995 ? ` · <span class="acc" title="${tx("Chance de acertar")}">${Math.round(h * 100)}% 🎯</span>` : "");
 
   /** Cartão de troca (vence a corrida ou segura o golpe); o ataque vira a linha de alternativa. */
-  const switchCard = (me: MonSnap, sw: SwitchPlay, alt: string, flash: boolean): string => {
+  const switchCard = (me: MonSnap, sw: SwitchPlay, alt: string, flash: boolean, look?: LookNote): string => {
     const to = byUid.get(sw.uid);
     const hpTo = Math.round((to?.hpFraction ?? 1) * 100);
     const turns = Math.max(1, Math.round(sw.turns));
-    const why = sw.kind === "race"
+    const why = sw.kind === "sim" && look
+      ? `<b class="lead">${tx`Sobra ${Math.round(look.team * 100)}% do HP do time`}</b>${tx`, contra ${Math.round(look.nowTeam * 100)}% com ${esc(look.instead)}`}<small>${tx`Entra levando até ${sw.takes}%`}</small>`
+      : sw.kind === "race"
       ? `<b class="lead">${tx`${Math.round(sw.win * 100)}% de vencer`}</b>${tx`, contra ${Math.round(sw.nowWin * 100)}% ficando`}<small>${tx`${esc(sw.moveName ?? "?")} derruba em ${turnsText(turns)}`}</small>`
       : `<b class="lead">${tx`Leva até ${sw.takes}%`}</b><small>${tx`${esc(me.name)} levaria ${sw.mineTakes}%`}</small>`;
-    const tip = sw.kind === "race"
+    const tip = sw.kind === "sim" && look
+      ? `${tx`Joguei esta luta ${look.games} vezes a partir daqui com cada opção`}\n${tx`Derruba o inimigo: ${Math.round(look.ko * 100)}%, contra ${Math.round(look.nowKo * 100)}% com ${look.instead}`}`
+      : sw.kind === "race"
       ? `${tx`${me.name} perde a corrida (${Math.round(sw.nowWin * 100)}%)`}\n${tx`${sw.name} entra levando até ${sw.takes}%`}\n${tx`${sw.moveName}: ${turnsText(sw.turns)}, ${Math.round(sw.win * 100)}% de vencer`}`
       : `${tx`${me.name} pode cair neste turno`}\n${tx`${sw.name} leva até ${sw.takes}% (${me.name}: ${sw.mineTakes}%)`}`;
     mini(to, tx`${me.name} sai, entra`, sw.name, "sw", sw.kind === "race" ? `${Math.round(sw.win * 100)}%` : `−${sw.takes}%`, tip);
@@ -163,19 +172,32 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
   };
 
   /** Golpe de status que rende bem mais que atacar: vira a jogada, e o ataque fica como alternativa. */
-  const planCard = (me: MonSnap, p: Plan, foe: string, alt: string, flash: boolean): string => {
+  const planCard = (me: MonSnap, p: Plan, foe: string, alt: string, flash: boolean, look?: LookNote): string => {
     const odds = p.win !== undefined && p.nowWin !== undefined && Math.round(p.win * 100) > Math.round(p.nowWin * 100) ? tx`: ${Math.round(p.win * 100)}% de vencer, contra ${Math.round(p.nowWin * 100)}%` : "";
     mini(me, foe ? `${me.name} → ${foe}` : me.name, p.moveName, "", esc(p.effect ?? p.text), p.tip);
     return `<div class="ans pick planc${flash ? " flash" : ""}" title="${esc(p.tip)}" tabindex="0"><div class="pk">${icon(me, "ic bob")}<div class="who">${esc(me.name)}${foe ? ` → ${esc(foe)}` : ""}</div>`
       + `<div class="move">${esc(p.moveName)}</div><span class="mult cap" aria-hidden="true">${p.kind === "heal" ? "✚" : p.kind === "boost" ? "▲" : "◎"}</span></div>`
-      + `<div class="say"><b class="lead">${esc(p.effect ?? p.text)}</b>${p.next ? `<small>${tx`Depois, ${esc(p.next)}${odds}`}</small>` : ""}</div>${alt ? `<div class="alt">${alt}</div>` : ""}</div>`;
+      + `<div class="say"><b class="lead">${esc(p.effect ?? p.text)}</b>${p.next ? `<small>${tx`Depois, ${esc(p.next)}${odds}`}</small>` : ""}</div>${lookLine(look)}${look ? "" : alt ? `<div class="alt">${alt}</div>` : ""}</div>`;
+  };
+
+  /** Quem mandar quando alguém cai ou sai com U-turn. */
+  const sendCard = (list: Entry[]): string => {
+    const [top, ...rest] = list, to = byUid.get(top.uid);
+    if (!to) return "";
+    const odds = (e: Entry) => tx`${Math.round(e.ko * 100)}% de derrubar o inimigo`, tip = list.map((e) => `${byUid.get(e.uid)?.name}: ${odds(e)}`).join("\n");
+    mini(to, tx("Mande"), to.name, "sw", `${Math.round(top.ko * 100)}%`, tip);
+    return `<div class="ans pick swapc" title="${esc(tip)}" tabindex="0"><div class="pk">${icon(to, "ic bob")}<div class="who">${tx("Mande")}</div><div class="move">${esc(to.name)}</div><span class="mult swp" aria-hidden="true">⇄</span></div>`
+      + `<div class="say"><b class="lead">${odds(top)}</b><small>${tx`Sobra ${Math.round(top.team * 100)}% do HP do time`}</small></div>`
+      + (rest[0] ? `<div class="alt">${tx("Ou")} <b>${esc(byUid.get(rest[0].uid)?.name ?? "?")}</b> ${Math.round(rest[0].ko * 100)}%</div>` : "") + `</div>`;
   };
 
   // Prévia na barra de HP do inimigo: o que a jogada sugerida tira dele (faixa da rolagem).
   const preview = new Map<number, [number, number]>();
   /** Inimigos que caem antes de agir neste turno: não há golpe deles para aguentar. */
   const fallsFirst = new Set<number>();
-  for (const p of input.picks) {
+  const card = input.send?.length ? sendCard(input.send) : "";
+  if (card) put(null, card);
+  for (const p of card ? [] : input.picks) {
     const me = byUid.get(p.attackerUid);
     if ("catchStep" in p) {
       const c = p.catchStep;
@@ -209,8 +231,8 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
     }
     const sw = p.switch;
     if ("none" in p) {
-      if (sw && me && sw.kind !== "faster") { put(null, switchCard(me, sw, "", false)); continue; }
-      if (p.plan?.main && me) { put(null, planCard(me, p.plan, "", "", false)); continue; }
+      if (sw && me && sw.kind !== "faster") { put(null, switchCard(me, sw, "", false, p.look)); continue; }
+      if (p.plan?.main && me) { put(null, planCard(me, p.plan, "", "", false, p.look)); continue; }
       put(null, `<div class="ans"><div class="who">${esc(me?.name ?? "?")}</div><div class="why">${tx("Sem golpe de dano.")}</div>${fightMatters ? planLine(p.plan) : ""}</div>`);
       continue;
     }
@@ -224,10 +246,10 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
     const verdict = v.koNow === "always" ? `<b class="ko">KO</b>` : v.koNow === "maybe" ? `<b class="ko maybe" title="${koTip}">${Math.round(v.koRoll * 100)}% KO</b>` : "";
     const dmgTxt = v.koNow === "always" ? "" : pctTxt(v.range);
     // Entre trocar e preparar, vale quem vence mais.
-    const planFirst = !!p.plan?.main && !(sw && sw.kind !== "faster" && sw.win > (p.plan.win ?? v.win));
+    const planFirst = !!p.plan?.main && !(sw && sw.kind === "sim") && !(sw && sw.kind !== "faster" && sw.win > (p.plan.win ?? v.win));
     if (target && !planFirst && !p.spent) preview.set(target.uid, v.range);
     if (planFirst && me) {
-      put(p.targetUid, planCard(me, p.plan!, p.plan!.kind === "status" ? p.targetName : "", v.range[1] > 0 ? `${tx("Ou")} <b>${esc(p.moveName)}</b> ${dmgTxt}${verdict ? ` ${verdict}` : ""}` : "", changed));
+      put(p.targetUid, planCard(me, p.plan!, p.plan!.kind === "status" ? p.targetName : "", v.range[1] > 0 ? `${tx("Ou")} <b>${esc(p.moveName)}</b> ${dmgTxt}${verdict ? ` ${verdict}` : ""}` : "", changed, p.look));
       continue;
     }
     if (p.spent) {
@@ -239,7 +261,7 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
       continue;
     }
     if (sw && me && sw.kind !== "faster") {
-      put(p.targetUid, switchCard(me, sw, v.range[1] > 0 ? `${tx("Ou")} <b>${esc(p.moveName)}</b> ${dmgTxt}${verdict ? ` ${verdict}` : ""}` : "", changed));
+      put(p.targetUid, switchCard(me, sw, v.range[1] > 0 ? `${tx("Ou")} <b>${esc(p.moveName)}</b> ${dmgTxt}${verdict ? ` ${verdict}` : ""}` : "", changed, p.look));
       continue;
     }
     if (p.actsFirst && v.koNow === "always" && v.hit >= 0.995 && !v.lost && !v.para) fallsFirst.add(p.targetUid);
@@ -271,7 +293,7 @@ ${tx("Poder variável, estimado")}` : ""}`;
     put(p.targetUid, `<div class="ans pick${changed ? " flash" : ""}"><div class="pk">${icon(me, "ic bob")}<div class="who">${esc(me?.name ?? "?")} → ${esc(p.targetName)}${abilityWarning(target) ? ` <span class="abw" tabindex="0" title="${esc(`${target!.abilityName}: ${abilityWarning(target)}`)}">⚠</span>` : ""}</div>`
       + `<div class="move">${esc(p.moveName)}${p.hits ? `<small class="mk" title="${tx`${num(Math.round(p.hits * 10) / 10)} acertos em média, já somados no dano`}">${tx`${Number.isInteger(p.hits) ? "" : "~"}${Math.round(p.hits)} golpes`}</small>` : ""}${p.drawback ? `<small class="mk" title="${DRAWBACK[p.drawback][1]}">${DRAWBACK[p.drawback][0]}</small>` : ""}</div>${p.effectiveness === 1 ? "" : `<span class="mult ${m.cls}">${m.text}</span>`}</div>`
       + `<div class="say"><span tabindex="0" title="${esc(raceTip)}">${say}</span>${v.shieldAt !== null && v.allHits ? ` <span title="${tx("Golpes até o nocaute, escudo por escudo")}">${tx`(KO em ~${v.allHits})`}</span>` : ""}<small><span class="spd" tabindex="0" title="${esc(spdTip)}" aria-label="${p.actsFirst ? tx("ataca primeiro") : tx("ataca depois")}">${p.actsFirst ? tx("⚡ Age antes") : tx("🐢 Age depois")}</span>${v.range[1] > 0 && dmgTxt ? ` ${tx`· tira ${dmgTxt}`}` : ""}${hitTxt(v.hit)}${p.variable && !showHidden ? " ~" : ""}${v.lost ? ` <b class="slp" tabindex="0" title="${esc(tx`${me?.name ?? "?"} ${me?.statusEffect === 5 ? tx("está congelado") : tx("está dormindo")}: perde ~${turnsText(lostN)} antes de agir${showHidden ? "" : ` ${tx("(média; o contador do jogo é escondido)")}`}. A corrida já conta isso`)}">${me?.statusEffect === 5 ? "❄" : "💤"} ${lostN}t</b>` : ""}${v.para ? ` <b class="slp" tabindex="0" title="${tx("Paralisado: perde 1 turno em 4. A corrida já conta isso")}">⚡¼</b>` : ""}</small></div>`
-      + allyLine(p.ally) + (extras[0] ?? "") + `</div>`);
+      + allyLine(p.ally) + (lookLine(p.look) || (extras[0] ?? "")) + `</div>`);
   }
 
   const later = b.enemy.some((f) => f.catchLater);

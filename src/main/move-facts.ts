@@ -12,8 +12,10 @@ export const MOVE_COND: Record<number, MoveSnap["cond"]> = Object.fromEntries([
   ...ids("selfAsleep", [173, 214]),
   // Sucker Punch, Thunderclap.
   ...ids("foeAttacks", [389, 909]),
-  // Last Resort, Upper Hand, Belch, Spit Up, Counter, Mirror Coat, Metal Burst, Comeuppance, Synchronoise, Steel Roller.
-  ...ids("rare", [387, 918, 562, 255, 68, 243, 368, 894, 485, 798]),
+  // No Retreat; Burn Up e Double Shock (gastam o tipo); Gigaton Hammer e Blood Moon (não repetem); Spit Up e Swallow (pedem Stockpile).
+  ...ids("once", [748]), ...ids("ownType", [682, 892]), ...ids("alternate", [893, 901]), ...ids("stock", [255, 256]),
+  // Last Resort, Upper Hand, Belch, Counter, Mirror Coat, Metal Burst, Comeuppance, Synchronoise, Steel Roller.
+  ...ids("rare", [387, 918, 562, 68, 243, 368, 894, 485, 798]),
 ]);
 
 /** Golpes que usam o status de alguém: Facade (o seu), Hex e Infernal Parade (o do alvo). */

@@ -1,6 +1,6 @@
 // Nota de um conjunto de 4 golpes: lutas simuladas contra um inimigo de cada tipo, com valores esperados em vez de sorteio.
 import { lazy, tx } from "./i18n";
-import { abilitiesOf, averagedStats, CRIT, critChance, estimateDamage } from "./damage";
+import { abilitiesOf, averagedStats, CRIT, critChance, estimateDamage, statsOf } from "./damage";
 import { EVO_GAIN, EVO_NEAR, canEvolveWith, evoOf, evoWhen } from "./evo-moves";
 import { DELAYED, FACADE, HEX_LIKE, NEVER_KO, REST, SELF_FAINT } from "./move-facts";
 import { moveTier } from "./movesets";
@@ -51,7 +51,7 @@ function foeMon(types: number[], level: number, boss: boolean): MonSnap {
 /** Prepara o Pokémon para comparar vários conjuntos: as contas de dano por golpe ficam guardadas. */
 export function prepare(mon: MonSnap, others: MonSnap[], ctx: RunCtx = {}): SetSim {
   const base: MonSnap = { ...mon, statStages: [], statusEffect: 0, hpFraction: 1 };
-  const stats = base.stats ?? averagedStats(base.baseStats, base.level);
+  const stats = statsOf(base);
   const holes = new Set(others.length ? uncoveredTypes(others) : []);
   const immune = abilitiesOf(base).map((a) => ABSORB[a]).filter((t) => t !== undefined);
   const foes: Foe[] = [];

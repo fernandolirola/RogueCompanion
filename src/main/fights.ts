@@ -2,7 +2,7 @@
 // As espécies vêm das listas públicas do jogo. O sorteio da run não é lido: só o que já apareceu em batalha estreita a lista.
 import { tx } from "./i18n";
 import fightsJson from "./data/fights.json";
-import { abilitiesOf, averagedStats, estimateDamage } from "./damage";
+import { abilitiesOf, averagedStats, estimateDamage, statsOf } from "./damage";
 import { ABSORB } from "./moveset";
 import { typeEff } from "./type-chart";
 import type { MonSnap, MoveSnap, SeenFoes } from "./types";
@@ -103,7 +103,7 @@ function grown(m: MonSnap, now: number, at: number): MonSnap {
   const cap = Math.ceil(baseLevel(Math.ceil(at / 10) * 10) * 1.2);
   const level = Math.max(m.level, Math.min(cap, Math.round((m.level * baseLevel(at)) / baseLevel(now))));
   const k = level / m.level;
-  return { ...m, level, stats: (m.stats ?? averagedStats(m.baseStats, m.level)).map((x) => Math.round(x * k)), statStages: [], statusEffect: 0 };
+  return { ...m, level, stats: statsOf(m).map((x) => Math.round(x * k)), statStages: [], statusEffect: 0 };
 }
 
 /** Parte do HP que dá para gastar em cada inimigo: são 6 por luta, e na Elite Four cinco lutas sem cura entre elas. */
@@ -129,7 +129,7 @@ const immune = (m: MonSnap, type: number) => abilitiesOf(m).some((a) => ABSORB[a
 /** Parte do inimigo que o membro, inteiro, derruba gastando até budget do HP: 1 ou mais é vitória. */
 function dealt(me: MonSnap, f: Foe, level: number, budget: number): number {
   const foe = asMon(f, level);
-  const myStats = me.stats ?? averagedStats(me.baseStats, me.level);
+  const myStats = statsOf(me);
   let turns = Infinity;
   for (const m of me.moves) {
     if (!usable(m)) continue;

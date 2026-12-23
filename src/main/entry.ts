@@ -5,7 +5,8 @@ import { PHASE, sum } from "./constants";
 import { damageFor } from "./damage";
 import { compareWithDex, ownedLine, type DexCompare } from "./dex-compare";
 import { canUseHidden, hiddenState, redact, redactMon, type Settings, type Tab } from "./redact";
-import { catchKeep, recommend, risks, threats } from "./recommend";
+import { entries } from "./lookahead";
+import { catchKeep, recommend, refine, risks, threats } from "./recommend";
 import { guessUsedReward, heldWarning, scoreRewards } from "./rewards";
 import { createTracker } from "./run-tracker";
 import type { RunRecord, BattleSnap, BiomeInfo, BiomeTable, DexEntry, EggInfo, EvoInfo, MonSnap, RewardContext, RewardOption, SpeciesDetail, StarterInfo } from "./types";
@@ -87,6 +88,11 @@ function createLoop(deps: LoopDeps) {
   let dexDataSig = "", dexVer = 0;
   const lastSig: Partial<Record<Tab, string>> = {};
   let battleMini = "";
+  /** Tempo máximo da simulação à frente por turno. */
+  const LOOK_MS = 120;
+  /** Pokémon do treinador que já apareceram nesta onda, como estavam na última vez. */
+  let seenFoes: { wave: number; mons: Map<number, MonSnap> } = { wave: -1, mons: new Map() };
+  let lastField: { wave: number; uids: number[] } | null = null;
   let memory: RenderMemory = emptyMemory();
   let prevPhase: string | null = null;
   let hadBattle = false;
@@ -611,7 +617,8 @@ function createLoop(deps: LoopDeps) {
           const dmg = (a: MonSnap, t: MonSnap, m: MonSnap["moves"][number]) => damage(a, t, m, battle);
           const catchCtx = adapter.readCatchContext();
           const capture = lastThrow && lastThrow.wave === battle.wave ? lastThrow : null;
-          const sig = JSON.stringify([battle, state, catchCtx, hunt, next, learn, capture]);
+          const choosing = phase === "SwitchPhase" && battle.bench.length > 0;
+          const sig = JSON.stringify([battle, state, catchCtx, hunt, next, learn, capture, choosing]);
           if (lastSig.battle !== sig) {
             const dex = new Map<number, DexCompare>();
             const dexIvs = new Map<number, number[]>();
@@ -665,10 +672,19 @@ function createLoop(deps: LoopDeps) {
             for (const f of battle.enemy) thrown[f.uid] = misses.get(`${battle.wave}:${f.uid}`) ?? 0;
             const ballCtx = catchCtx ? { ...catchCtx, value, thrown } : undefined;
             const catchUids = new Set(battle.enemy.filter((f) => fits.has(f.uid) || hunt.includes(f.rootSpeciesId) || (dex.get(f.uid)?.reasons.length ?? 0) > 0).map((f) => f.uid));
-            const picks = recommend(battle, dmg, eff, catchUids, ballCtx);
+            // Quem acabou de entrar por troca não sai de novo no turno seguinte.
+            const uids = battle.player.map((m) => m.uid), old = lastField?.wave === battle.wave ? lastField.uids : uids;
+            const swapped = battle.player.some((m) => m.firstTurn && !old.includes(m.uid)) && old.some((u) => battle.bench.some((m) => m.uid === u && m.hpFraction > 0));
+            if (!swapped) lastField = { wave: battle.wave, uids };
+            if (seenFoes.wave !== battle.wave) seenFoes = { wave: battle.wave, mons: new Map() };
+            for (const f of battle.enemy) seenFoes.mons.set(f.uid, { ...f, statStages: [0, 0, 0, 0, 0, 0, 0], dots: [], firstTurn: true });
+            const bench = battle.trainerLeft ? adapter.aliveFoes([...seenFoes.mons.keys()]).filter((u) => !battle.enemy.some((f) => f.uid === u)).map((u) => seenFoes.mons.get(u)!) : [];
+            const first = recommend(battle, dmg, eff, catchUids, ballCtx);
+            const picks = battle.enemy.some((f) => catchUids.has(f.uid)) ? first : refine(battle, first, dmg, eff, { canSwitch: !swapped, ms: LOOK_MS, bench });
+            const send = choosing ? entries(battle, dmg, eff, undefined, bench, 2 * LOOK_MS) : [];
             recorder.picks(picks, battle);
             const out = renderBattle({
-              battle, picks, risks: risks(battle, dmg, eff), threats: threats(battle, dmg),
+              battle, picks, send, risks: risks(battle, dmg, eff), threats: threats(battle, dmg),
               dex, dexIvs, hidden: state, assets, effectiveness: eff, prev: memory,
               catchCtx: ballCtx, hunt, nextBiome: next, teamFit: fits, capture,
               keep: catchKeep(battle, catchUids, ballCtx),

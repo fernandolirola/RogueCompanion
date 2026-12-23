@@ -26,6 +26,7 @@ It reads your current battle and suggests a move for each of your Pokémon, when
 - Suggests a move and a target for each active Pokémon, in single and double battles.
 - Estimates the damage, who moves first and how many turns each side lasts.
 - Suggests a status or setup move when a simulated fight goes better with it than with attacking right away.
+- Plays the rest of the fight ahead with each move and each switch you could make, and changes the suggestion when another option ends better. The card says which option it beat.
 - Warns you when a suggested move also hits your partner in a double battle.
 - Shows the enemy's most dangerous attack and who on your team takes it best.
 - Marks enemies worth catching, such as a species missing from your Dex or one that would improve your team.
@@ -39,6 +40,8 @@ The catch plan says whether to weaken the target first, which ball to throw and 
 <img src="docs/images/switch.png" width="280" align="right" alt="Switch suggestion: Blastoise in for Pikachu, with a 71% chance of winning against 0% for staying in">
 
 When another Pokémon on your team has a better matchup, the panel names it and compares your chance of winning if you switch with your chance if you stay in.
+
+When one of your Pokémon faints, or you leave with a move such as U-turn, the panel says who to send in next.
 
 <br clear="right">
 

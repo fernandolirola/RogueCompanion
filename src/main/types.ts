@@ -3,7 +3,7 @@ export type MoveSnap = {
   id: number; name: string; type: number; power: number; accuracy: number; category: 0 | 1 | 2; priority: number; variable?: boolean; ppLeft?: number;
   /** Golpes médios por uso (multi-hit). */
   hits?: number;
-  drawback?: "selfKo" | "recharge" | "charge" | "selfDrop" | "recoil";
+  drawback?: "selfKo" | "recharge" | "charge" | "delay" | "selfDrop" | "recoil";
   /** both: acerta os dois inimigos; all: acerta também o aliado. */
   spread?: "both" | "all";
   boost?: { stats: number[]; stages: number };
@@ -30,7 +30,11 @@ export type MoveSnap = {
   /** Recuo: parte do dano causado (of dealt) ou do HP máximo (of max). */
   recoil?: { ratio: number; of: "dealt" | "max" };
   /** Condição para funcionar: primeiro turno, alvo dormindo, você dormindo, não apanhar antes, alvo atacando, ou quase nunca. */
-  cond?: "first" | "foeAsleep" | "selfAsleep" | "focus" | "foeAttacks" | "rare";
+  cond?: "first" | "foeAsleep" | "selfAsleep" | "focus" | "foeAttacks" | "rare" | "once" | "ownType" | "alternate" | "stock";
+  /** Já falharia agora: usado uma vez só, tipo perdido, repetido ou sem carga guardada. */
+  spent?: boolean;
+  /** Quem erra se machuca (High Jump Kick). */
+  crash?: boolean;
   /** Atributo de ataque diferente: a própria Defesa (Body Press) ou o Ataque do alvo (Foul Play). hitsDef: especial que bate na Defesa. */
   atkFrom?: "def" | "foe"; hitsDef?: boolean;
   /** Poder ou dano que depende da luta: HP do usuário, boosts, metade do HP do alvo, nível, nocaute direto, igualar o HP. */
@@ -60,12 +64,18 @@ export type MonSnap = {
   /** Efeitos que tiram HP dele por turno agora: seed, salt, trap, curse. */
   dots?: string[];
   nature: number | null; ivs: number[] | null; stats: number[] | null; baseStats: number[]; statStages: number[];
+  /** Para estimar atributos escondidos, só com o que o jogo mostra: base com forma, fusão e vitaminas, e IV médio (sobe com a onda nos treinadores). */
+  seenBase?: number[]; avgIv?: number;
   /** Bônus de poder ativo: Supreme Overlord (todos os golpes) e Flash Fire ou Charge (só o tipo). */
   /** Tipos sem a Tera: o STAB deles continua valendo. */
   ownTypes?: number[]; gender?: number;
   /** Protosynthesis ou Quark Drive ativos: atributo (enum Stat) e multiplicador. */
   statBoost?: { stat: number; mult: number };
   powerBoost?: { all: number; type?: number; mult?: number };
+  /** Itens X ativos no time (X Attack...): quanto cada atributo (enum Stat) soma ao multiplicador do estágio. */
+  teamBoosts?: Record<number, number>;
+  /** Dire Hit ativo: um estágio de crítico a mais. */
+  teamCrit?: number;
   moves: MoveSnap[]; revealedMoveIds: number[];
   /** Evoluções que exigem um golpe (move) ou um golpe de um tipo (type). Basta cumprir uma; vazio quando dá para evoluir sem isso. */
   evoNeeds?: { move?: number; type?: number; into: string; level: number }[];
@@ -100,6 +110,10 @@ export type MonSnap = {
 };
 
 export type BattleSnap = { wave: number; modeId: number | null; weather: number | null; trickRoom?: boolean; tailwind?: { player: boolean; enemy: boolean }; terrain?: number | null;
+  /** Batalha em dupla (mesmo com alguém caído). */
+  double?: boolean;
+  /** Future Sight e Doom Desire a caminho: quem usou, o lugar que vai acertar e em quantos turnos. */
+  late?: { from: number; move: number; slot: number; t: number }[];
   /** ArenaTag ativos em cada lado (REFLECT, LIGHT_SCREEN, AURORA_VEIL, SAFEGUARD...). */
   sideTags?: { player: string[]; enemy: string[] };
   trainerLeft?: { alive: number; total: number } | null;

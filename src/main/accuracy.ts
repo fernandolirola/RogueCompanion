@@ -1,5 +1,5 @@
 // Confere as próprias previsões: guarda o que foi previsto antes de cada turno e compara com o que o jogo registrou.
-import { averagedStats } from "./damage";
+import { statsOf } from "./damage";
 import { foeOptions, type MovePick } from "./recommend";
 import type { Accuracy, BattleSnap, MonSnap, MoveSnap, TurnLog } from "./types";
 
@@ -26,7 +26,7 @@ type Turn = {
 type Duel = { wave: number; me: number; foe: number; win: number };
 
 const all = (b: BattleSnap) => [...b.player, ...b.enemy, ...b.bench];
-const maxHp = (m: MonSnap) => (Number.isFinite(m.maxHp) && m.maxHp > 0 ? m.maxHp : averagedStats(m.baseStats, m.level)[0] ?? 1);
+const maxHp = (m: MonSnap) => (Number.isFinite(m.maxHp) && m.maxHp > 0 ? m.maxHp : statsOf(m)[0] ?? 1);
 /** Tudo que muda o dano no meio do turno: boosts, status, Tera, itens. */
 const shape = (m: MonSnap) => JSON.stringify([m.statStages, m.statusEffect, m.types, m.terastallized, m.abilityName, m.items, m.hpFraction, m.level, m.stats, m.powerBoost]);
 const field = (b: BattleSnap) => JSON.stringify([b.weather, b.terrain, b.sideTags, b.player.length, b.enemy.length]);

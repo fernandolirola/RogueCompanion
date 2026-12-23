@@ -163,6 +163,10 @@ export function scenes(): Record<string, string> {
     single: renderBattle(base(single, singlePicks, { threats, risks, dex: new Map([[cop.uid, cmp([tx("Shiny novo")])]]) })).html,
     duo: renderBattle(base(duo, duoPicks, { threats: duoThreats, catchCtx, teamFit: new Map([[ex.uid, `${tx`No lugar de ${up.out.name}`} | ${swapLines(up).slice(1).join("\n")}`]]), dex: new Map([[cop2.uid, cmp([tx("Espécie nova")])]]), keep: new Set([ex.uid]) })).html,
     early: renderBattle(base(early, earlyPicks, { threats: earlyThreats, catchCtx, hidden: "on", dex: new Map([[lil.uid, cmp(["+1 🍬 14/40"])], [blip.uid, cmp([])]]), prev: { ...emptyMemory(), open: [lil.uid] } })).html,
+    // Alguém caiu: quem mandar. E a jogada trocada pela simulação à frente.
+    send: renderBattle({ ...base({ ...sw, player: [], bench: [blast, zard] }, [], {}), send: [{ uid: blast.uid, v: 1, ko: 0.83, team: 0.71 }, { uid: zard.uid, v: 0.8, ko: 0.46, team: 0.62 }] }).html,
+    look: renderBattle(base(single, [{ ...singlePicks[0], look: { games: 48, instead: "Roost", ko: 0.92, nowKo: 0.74, team: 0.81, nowTeam: 0.7 } } as MovePick], {})).html,
+    lookswitch: renderBattle(base(sw, [{ ...swPicks[0], switch: { ...(swPicks[0] as { switch: object }).switch, kind: "sim" }, look: { games: 48, instead: "Thunderbolt", ko: 0.71, nowKo: 0.2, team: 0.66, nowTeam: 0.31 } } as MovePick], {})).html,
     switch: renderBattle(base(sw, swPicks, { threats: [{ foeUid: gar.uid, moveName: "Earthquake", type: 4, estimated: false, targetUid: pika.uid, pct: 100, tank: { uid: blast.uid, name: "Blastoise", pct: 34 } }] })).html,
   };
 }

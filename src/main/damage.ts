@@ -2,16 +2,19 @@
 import { natureEffect } from "./constants";
 import type { BattleSnap, MonSnap, MoveSnap } from "./types";
 
-const AVG_IV = 15;
+const AVG_IV = 15.5;
 /** Poder usado na estimativa para golpes sem poder fixo: a fórmula real depende de valores escondidos (velocidade, peso). */
 const VARIABLE_POWER_GUESS = 60;
 
-export function averagedStats(baseStats: number[], level: number): number[] {
+export function averagedStats(baseStats: number[], level: number, iv = AVG_IV): number[] {
   return baseStats.map((b, i) => {
-    const v = Math.floor((2 * b + AVG_IV) * level * 0.01);
+    const v = Math.floor((2 * b + iv) * level * 0.01);
     return i === 0 ? v + level + 10 : v + 5;
   });
 }
+
+/** Atributos reais ou, escondidos, a média do que dá para saber. */
+export const statsOf = (m: MonSnap): number[] => m.stats ?? averagedStats(m.seenBase ?? m.baseStats, m.level, m.avgIv);
 
 function stageMultiplier(stage: number): number {
   return stage >= 0 ? (2 + stage) / 2 : 2 / (2 - stage);
@@ -19,11 +22,11 @@ function stageMultiplier(stage: number): number {
 
 /** stat: índice do enum Stat (1 ATK, 2 DEF, 3 SPATK, 4 SPDEF, 5 SPD). statStages começa em ATK. */
 export function effectiveStat(m: MonSnap, stat: number): number {
-  let base = (m.stats ?? averagedStats(m.baseStats, m.level))[stat] ?? 1;
+  let base = statsOf(m)[stat] ?? 1;
   // Sem stats reais, a natureza visível ainda vale ±10%.
   const nat = !m.stats && m.nature !== null ? natureEffect(m.nature) : null;
   if (nat) base = Math.floor(base * (nat.up === stat ? 1.1 : nat.down === stat ? 0.9 : 1));
-  return Math.max(1, Math.floor(base * stageMultiplier(m.statStages[stat - 1] ?? 0)));
+  return Math.max(1, Math.floor(base * Math.min(4, stageMultiplier(m.statStages[stat - 1] ?? 0) + (m.teamBoosts?.[stat] ?? 0))));
 }
 
 // WeatherType do jogo: 1 sol, 2 chuva, 3 areia, 4 granizo, 5 neve, 7 chuva forte, 8 sol forte.
@@ -176,7 +179,7 @@ const partners = (b: BattleSnap | undefined, m: MonSnap): string[] => {
   return side.filter((x) => x.uid !== m.uid && x.hpFraction > 0).flatMap(abilitiesOf);
 };
 
-const hpOf = (m: MonSnap) => (Number.isFinite(m.hp) ? m.hp : (averagedStats(m.baseStats, m.level)[0] ?? 1) * m.hpFraction);
+const hpOf = (m: MonSnap) => (Number.isFinite(m.hp) ? m.hp : (statsOf(m)[0] ?? 1) * m.hpFraction);
 const holds = (m: MonSnap) => (m.items ?? []).reduce((a, i) => a + i.count, 0) > 0;
 
 /** Dano que não passa pela fórmula: nível, metade do HP, nocaute direto, valor fixo e contra-ataques (sem golpe recebido, 1). */
@@ -260,6 +263,6 @@ export const CRIT = 1 / 24;
 export function critChance(m: MonSnap, mv: MoveSnap): number {
   const has = (id: string) => (m.items ?? []).some((i) => i.id === id && i.count > 0);
   const items = (has("SCOPE_LENS") ? 1 : 0) + (has("LEEK") ? 2 : 0);
-  const stage = (mv.critStage ?? 0) + items + (abilitiesOf(m).includes("Super Luck") ? 1 : 0);
+  const stage = (mv.critStage ?? 0) + items + (abilitiesOf(m).includes("Super Luck") ? 1 : 0) + (m.teamCrit ?? 0);
   return 1 / [24, 8, 2, 1][Math.min(3, stage)];
 }
