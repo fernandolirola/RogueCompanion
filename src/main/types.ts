@@ -82,7 +82,7 @@ export type MonSnap = {
   /** false: moves tem só os golpes vistos e ainda podem faltar golpes (informação escondida desligada). */
   movesComplete?: boolean;
   /** Itens segurados visíveis (id do modificador e pilhas), lidos do jogo. */
-  items?: { id: string; count: number; moveType?: number; berry?: number }[]; iconKey: string; iconFrame: string;
+  items?: { id: string; count: number; moveType?: number; berry?: number; name?: string; max?: number }[]; iconKey: string; iconFrame: string;
   /** Disfarce da habilidade Ilusão (o que o jogo mostra), ou null. */
   illusion?: { name: string; speciesId: number; shiny: boolean; types: number[] } | null;
   /** Só inimigos: dá para jogar Poké Ball comum agora (não é treinador, chefe com escudo, nem luta proibida). */

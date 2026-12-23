@@ -12,7 +12,7 @@ import { createTracker } from "./run-tracker";
 import type { RunRecord, BattleSnap, BiomeInfo, BiomeTable, DexEntry, EggInfo, EvoInfo, MonSnap, RewardContext, RewardOption, SpeciesDetail, StarterInfo } from "./types";
 import { adviseLearn, type LearnAdvice } from "./learn";
 import { ENGINE, createRecorder, emptyAccuracy, sumAccuracy } from "./accuracy";
-import { upcomingFights, type FightPlan } from "./fights";
+import { lateRival, upcomingFights, type FightPlan, type LateRival } from "./fights";
 import { createIdealSets } from "./ideal-sets";
 import { encounterChances, reachChanceWithoutMap, routeWithMap, routeWithoutMap, transitionsWithoutMap, type BiomeChance } from "./biomes";
 import { analyzeTeam } from "./type-chart";
@@ -172,7 +172,7 @@ function createLoop(deps: LoopDeps) {
   const fightMemo = memoLast<FightPlan[]>();
   function fightsNow(run: RunRecord, party: MonSnap[]): FightPlan[] {
     const orb = !!adapter.readRewardContext().bag?.TERA_ORB;
-    const key = JSON.stringify([run.reachedWave, run.modeId, run.seen, orb, party.map((m) => [m.uid, m.speciesId, m.level, m.stats, m.types, m.abilityName, m.moves.map((x) => x.id)])]);
+    const key = JSON.stringify([run.reachedWave, run.modeId, run.seen, orb, party.map((m) => [m.uid, m.speciesId, m.level, m.stats, m.types, m.abilityName, m.moves.map((x) => x.id), m.items?.map((i) => [i.id, i.name, i.count])])]);
     return fightMemo([key], () => upcomingFights(party, run.reachedWave, run.modeId, run.seen, orb));
   }
   // Linhas com o que o save já liberou (ovo, passiva, habilidade). Uma leitura por onda basta: a lista tem de ser a mesma entre os ticks.
@@ -197,17 +197,20 @@ function createLoop(deps: LoopDeps) {
   let eggsOpen = false;
   const teamOf = (party: MonSnap[]) => (party.length ? analyzeTeam(party, (def, t) => adapter.effectiveness(def.uid, t, -1)) : null);
   const teamNow = () => teamOf(adapter.readParty(true));
+  const lateMemo = memoLast<LateRival | null>();
+  const lateNow = () => { const run = tracker.current(); return run ? lateMemo([run.reachedWave, run.modeId, JSON.stringify(run.seen)], () => lateRival(run.reachedWave, run.modeId, run.seen)) : null; };
   const catchMemo = memoLast<CatchPick[]>();
   const catchesNow = (team: ReturnType<typeof teamNow>) => {
     const party = adapter.readParty(true);
     // Com vaga no time, ainda pode faltar um papel mesmo sem buraco de tipos.
-    if (!team || (party.length >= 6 && !team.uncovered.length && !team.shared.length)) return [];
+    const late = lateNow();
+    if (!team || (party.length >= 6 && !late && !team.uncovered.length && !team.shared.length)) return [];
     const lines = linesNow();
     if (!lines) return [];
     const info = biomeHere();
     const next = info ? [...transitionsWithoutMap(info)].map(([biome, chance]) => ({ biome, chance })) : [];
     const pool = adapter.readCurrentPool();
-    return catchMemo([JSON.stringify([party, team, pool, next]), lines, biomeTable], () => suggestCatches(party, team, lines, pool, next, biomeTable));
+    return catchMemo([JSON.stringify([party, team, pool, next]), lines, biomeTable, late], () => suggestCatches(party, team, lines, pool, next, biomeTable, late));
   };
   const beeped = new Set<number>();
   // Bolas que erraram, por onda e inimigo.
@@ -644,7 +647,7 @@ function createLoop(deps: LoopDeps) {
                 if (dex.get(f.uid)?.nature?.rank.verdict === "ruim") continue;
                 // Time cheio: só vale se entra no lugar de alguém e o time fica melhor (atributos, IVs, cobertura, fraquezas).
                 if (party.length >= 6) {
-                  const up = upgradeFor(f, party, lines);
+                  const up = upgradeFor(f, party, lines, lateNow());
                   if (up) fits.set(f.uid, tx`No lugar de ${up.out.name} | ${swapLines(up).slice(1).join("\n")}`);
                   continue;
                 }

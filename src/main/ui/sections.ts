@@ -182,6 +182,18 @@ export function learnSection(a: LearnAdvice | null | undefined): string {
 }
 
 /** Próximas lutas fixas: o que ameaça, que golpe falta e quem segura. Nomes e motivos nos tooltips. */
+/** Quem leva os itens do time. A lista inteira, com o dono de cada item, fica na dica. */
+function prepLines(p: NonNullable<FightPlan["prep"]>): string[] {
+  const sums = new Map<string, number>();
+  for (const g of p.give) sums.set(g.name, (sums.get(g.name) ?? 0) + g.count);
+  const items = [...sums].sort((a, b) => b[1] - a[1]).map(([n, c]) => `${esc(n)}${c > 1 ? ` ×${c}` : ""}`);
+  const all = p.give.map((g) => tx`${g.name} ×${g.count}, de ${g.from}`).join("\n");
+  return [
+    line(tx("Itens"), items.length ? `<span title="${esc(all)}">${tx`Passe para <b>${esc(p.name)}</b>:`} ${items.slice(0, 4).join(", ")}${items.length > 4 ? ` ${tx`e mais ${items.length - 4}`}` : ""}</span>`
+      : `<span>${tx`<b>${esc(p.name)}</b> já está com os itens certos`}</span>`, tx("Um Pokémon com os itens de todos vence mais que itens espalhados")),
+  ];
+}
+
 export function fightsSection(fights: FightPlan[], assets: Assets): string {
   if (!fights.length) return "";
   const chip = (x: number) => typeTag(assets, x);
@@ -196,7 +208,8 @@ export function fightsSection(fights: FightPlan[], assets: Assets): string {
       f.danger.length ? line(tx("Cuidado"), f.danger.map((d) => `<span title="${esc(tx`Golpes de ${TYPE_LABELS[d.type] ?? "?"} batem forte em ${d.weak.join(", ")}`)}">${chip(d.type)}</span>`).join("")) : "",
       f.need.length ? line(tx("Falta"), f.need.map((d) => `<span title="${esc(tx`Golpe de ${TYPE_LABELS[d.type] ?? "?"} acerta forte ${list(d.hits)}`)}">${chip(d.type)}</span>`).join("")) : "",
       f.sure.length ? line(tx("Ameaça"), `<b>${esc(f.sure.join(", "))}</b>`) : "",
-      f.lead.length ? line(tx("Use"), `<span>${f.lead.map((x) => `<b title="${esc(f.kind === "final" ? tx`Tira cerca de ${Math.round(x.share * 100)}% do HP antes de cair` : tx`Vence ${Math.round(x.share * 100)}% dos inimigos com HP sobrando`)}">${esc(x.name)}</b>`).join(", ")}</span>`) : "",
+      ...(f.prep ? prepLines(f.prep) : []),
+      f.lead.length && !f.prep ? line(tx("Use"), `<span>${f.lead.map((x) => `<b title="${esc(f.kind === "final" ? tx`Tira cerca de ${Math.round(x.share * 100)}% do HP antes de cair` : tx`Vence ${Math.round(x.share * 100)}% dos inimigos com HP sobrando`)}">${esc(x.name)}</b>`).join(", ")}</span>`) : "",
       f.tera ? line(tx("Guarde"), `<b title="${tx`Só dá para terastalizar uma vez entre as ondas ${f.wave - 9} e ${f.wave}`}">Tera</b>`) : "",
     ].join("");
     const when = f.left === 1 ? tx("próxima onda") : tx`em ${f.left} ondas`;
@@ -266,6 +279,7 @@ export function swapLines(u: Upgrade): string[] {
   const w = u.why;
   return [
     tx`No lugar de ${u.out.name}`,
+    w.late ? w.late === 190 ? tx("Vai melhor contra o Campeão") : tx("Vai melhor contra o time final do rival") : "",
     w.bst[0] !== w.bst[1] ? `Total ${w.bst[0]} vs ${w.bst[1]}` : "",
     w.iv && Math.abs(w.iv[0] - w.iv[1]) >= 10 ? `IVs ${w.iv[0]} vs ${w.iv[1]}` : "",
     w.covers.length ? tx`Cobre ${typeNames(w.covers)}` : "", w.loses.length ? tx`Perde cobertura de ${typeNames(w.loses)}` : "",

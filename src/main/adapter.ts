@@ -403,7 +403,8 @@ export function createAdapter(scene: unknown) {
     const id = safe(() => p.id, -1);
     return safe(() => S.modifiers as Any[], [] as Any[]).filter((m: Any) => m && m.pokemonId === id).map((m: Any) => {
       const mt = safe(() => m.type.moveType, undefined as number | undefined);
-      return { id: safe(() => String(m.type.id), ""), count: safe(() => Number(m.stackCount) || 1, 1), ...(typeof mt === "number" ? { moveType: mt } : {}) };
+      return { id: safe(() => String(m.type.id), ""), count: safe(() => Number(m.stackCount) || 1, 1), ...(typeof mt === "number" ? { moveType: mt } : {}),
+        ...(m.isTransferable ? { name: safe(() => String(m.type.name), ""), max: safe(() => Number(m.getMaxHeldItemCount(p)) || 0, 0) } : {}) };
     });
   };
 

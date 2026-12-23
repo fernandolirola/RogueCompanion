@@ -63,6 +63,7 @@ The Run tab, shown at the top of this page, has:
 
 - a to-do list with moves to replace, items to remove and Pokémon to catch;
 - how ready your team is for the rival, the Elite Four, the Champion and other big fights;
+- which Pokémon should hold the team's items for the Champion and the final rival;
 - the types your team is weak to and the ones it cannot hit well;
 - a history of your runs, which you can export as CSV.
 

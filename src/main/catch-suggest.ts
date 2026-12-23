@@ -3,6 +3,7 @@ import { natureEffect, sum } from "./constants";
 import { TYPE_CHART, TYPE_COUNT, typeEff, uncoveredBy, type TeamAnalysis } from "./type-chart";
 import { guideFor, strengthOf, unlocksOf } from "./guide";
 import { statWeights } from "./roles";
+import { rivalRow, rivalScore, rookie, type LateRival } from "./fights";
 import type { BiomeTable, MonSnap, StarterInfo } from "./types";
 
 export type CatchPick = {
@@ -99,13 +100,13 @@ export function teamFit(speciesId: number, party: MonSnap[], team: TeamAnalysis,
  */
 export function suggestCatches(
   party: MonSnap[], team: TeamAnalysis, lines: StarterInfo[],
-  current: Record<number, number[]> | null, next: { biome: number; chance: number }[], table: BiomeTable | null,
+  current: Record<number, number[]> | null, next: { biome: number; chance: number }[], table: BiomeTable | null, late: LateRival | null = null,
 ): CatchPick[] {
   const idx = linesIndex(lines);
   const owned = new Set(party.map((m) => idx.get(m.speciesId)?.root.id ?? m.rootSpeciesId));
 
   // Time cheio: os membros não mudam entre candidatos, e a troca só depende da linha.
-  const full = party.length >= 6 ? fullTeam(party, idx) : null;
+  const full = party.length >= 6 ? fullTeam(party, idx, late) : null;
   const swaps = new Map<number, Upgrade | null>();
   const seen = new Map<number, CatchPick>();
   const consider = (id: number, tier: number, biome: number | null, avail: number) => {
@@ -117,7 +118,7 @@ export function suggestCatches(
       // Time cheio: só entra quem melhora o time no lugar de alguém.
       const fin = finalStage(line)!;
       if (fin.bst < 420) return;
-      if (!swaps.has(line.root.id)) swaps.set(line.root.id, bestSwap({ name: fin.name, power: stagePower(line, fin), atk: fin.types, def: fin.types, bst: fin.bst, ivSum: null, nature: 0, noStab: false, fewMoves: false }, full));
+      if (!swaps.has(line.root.id)) swaps.set(line.root.id, bestSwap({ name: fin.name, power: stagePower(line, fin), atk: fin.types, def: fin.types, bst: fin.bst, ivSum: null, nature: 0, noStab: false, fewMoves: false, base: fin.stats }, full));
       const swap = swaps.get(line.root.id);
       if (!swap) return;
       best = { rootId: line.root.id, name: line.root.name, iconKey: line.root.iconKey, iconFrame: line.root.iconFrame,
@@ -165,9 +166,9 @@ export function biomeCatches(party: MonSnap[], team: TeamAnalysis, lines: Starte
 // Time cheio: um candidato só entra no lugar de alguém. Nota do time = força de cada membro + encaixe (cobertura e fraquezas em comum).
 const POWER_MIN_GAIN = 0.8;
 
-type Member = { name: string; power: number; atk: number[]; def: number[]; bst: number; ivSum: number | null; nature: number; noStab: boolean; fewMoves: boolean; mon?: MonSnap };
+type Member = { name: string; power: number; atk: number[]; def: number[]; bst: number; ivSum: number | null; nature: number; noStab: boolean; fewMoves: boolean; mon?: MonSnap; base?: number[] };
 
-export type UpgradeWhy = { bst: [number, number]; iv: [number, number] | null; covers: number[]; loses: number[]; fixes: number[]; adds: number[]; outNoStab: boolean; outFewMoves: boolean };
+export type UpgradeWhy = { bst: [number, number]; iv: [number, number] | null; covers: number[]; loses: number[]; fixes: number[]; adds: number[]; outNoStab: boolean; outFewMoves: boolean; late?: number };
 export type Upgrade = { out: MonSnap; gain: number; why: UpgradeWhy };
 
 const finalStage = (line: Line | undefined): Stage | undefined => line?.stages.reduce((a, b) => (b.bst > a.bst ? b : a));
@@ -221,20 +222,24 @@ function teamScore(ms: Member[]): number {
   return ms.reduce((a, x) => a + power(x), 0) - 0.5 * uncoveredOf(ms).length - sharedOf(ms).reduce((a, s) => a + 0.8 * (s.weak - 2), 0);
 }
 
-type FullTeam = { ms: Member[]; base: number };
-const fullTeam = (party: MonSnap[], idx: Map<number, Line>): FullTeam => {
-  const ms = party.map((m) => memberOf(m, idx));
-  return { ms, base: teamScore(ms) };
+type FullTeam = { ms: Member[]; base: number; late: { r: LateRival; rows: number[][]; base: number; level: number } | null };
+const fullTeam = (party: MonSnap[], idx: Map<number, Line>, r: LateRival | null): FullTeam => {
+  const ms = party.map((m) => memberOf(m, idx)), rows = r ? party.map((m) => rivalRow(m, r)) : [];
+  return { ms, base: teamScore(ms), late: r && { r, rows, base: rivalScore(rows), level: Math.round(sum(party.map((m) => m.level)) / party.length) } };
 };
+/** Peso medido em lutas simuladas das ondas 190 e 195 com um time cheio e seis candidatos. */
+const LATE_WEIGHT = 2;
 
 /** Melhor troca de um time cheio por este candidato; null se nenhuma troca ganha o bastante. */
-function bestSwap(cand: Member, { ms, base }: FullTeam): Upgrade | null {
-  let best: { i: number; gain: number } | null = null;
+function bestSwap(cand: Member, { ms, base, late }: FullTeam): Upgrade | null {
+  let best: { i: number; gain: number; late: number } | null = null;
+  const row = late && cand.base?.length === 6 ? rivalRow(rookie(cand.def, cand.base, late.level, ms[0].mon!), late.r) : null;
   ms.forEach((_, i) => {
-    const gain = teamScore(ms.map((x, j) => (j === i ? cand : x))) - base;
-    if (!best || gain > best.gain) best = { i, gain };
+    const boss = row ? rivalScore(late!.rows.map((x, j) => (j === i ? row : x))) - late!.base : 0;
+    const gain = teamScore(ms.map((x, j) => (j === i ? cand : x))) - base + LATE_WEIGHT * boss;
+    if (!best || gain > best.gain) best = { i, gain, late: boss };
   });
-  const b = best as { i: number; gain: number } | null;
+  const b = best as { i: number; gain: number; late: number } | null;
   if (!b || b.gain < POWER_MIN_GAIN) return null;
   const out = ms[b.i];
   const after = ms.map((x, j) => (j === b.i ? cand : x));
@@ -246,18 +251,18 @@ function bestSwap(cand: Member, { ms, base }: FullTeam): Upgrade | null {
       bst: [cand.bst, out.bst], iv: cand.ivSum !== null && out.ivSum !== null ? [cand.ivSum, out.ivSum] : null,
       covers: [...u0].filter((t) => !u1.has(t)), loses: [...u1].filter((t) => !u0.has(t)),
       fixes: [...s0].filter((t) => !s1.has(t)), adds: [...s1].filter((t) => !s0.has(t)),
-      outNoStab: out.noStab, outFewMoves: out.fewMoves,
+      outNoStab: out.noStab, outFewMoves: out.fewMoves, ...(b.late >= 0.2 ? { late: late!.r.at } : {}),
     },
   };
 }
 
 /** Inimigo visto em batalha contra um time cheio. Ataque do candidato = STAB da forma final (os golpes mudam ao evoluir). */
-export function upgradeFor(foe: MonSnap, party: MonSnap[], lines: StarterInfo[]): Upgrade | null {
+export function upgradeFor(foe: MonSnap, party: MonSnap[], lines: StarterInfo[], late: LateRival | null = null): Upgrade | null {
   if (party.length < 6) return null;
   const idx = linesIndex(lines);
   const line = idx.get(foe.speciesId);
   if (!line || party.some((m) => (idx.get(m.speciesId)?.root.id ?? m.rootSpeciesId) === line.root.id)) return null;
   const fin = finalStage(line)!;
   return bestSwap({ name: foe.name, power: stagePower(line, fin), atk: fin.types, def: fin.types, bst: fin.bst, ivSum: foe.ivs ? sum(foe.ivs) : null,
-    nature: natureBoost(foe.nature, foe.baseStats), noStab: false, fewMoves: false }, fullTeam(party, idx));
+    nature: natureBoost(foe.nature, foe.baseStats), noStab: false, fewMoves: false, base: fin.stats }, fullTeam(party, idx, late));
 }

@@ -23,7 +23,9 @@ const RIVAL_SHIELDS: Record<number, number[]> = { 145: [2, 0, 0, 0, 0, 3], 195: 
 const DISGUISED = new Set([571, 6571]);
 
 export type FightKind = keyof typeof AHEAD;
-type Foe = { name: string; types: number[]; stats: number[]; shields: number; p: number; moves: MoveSnap[] };
+export type Foe = { name: string; types: number[]; stats: number[]; shields: number; p: number; moves: MoveSnap[] };
+/** Luta decisiva do fim com inimigos já conhecidos: o Campeão da região vista na Elite Four ou o último rival. */
+export type LateRival = { foes: Foe[]; wave: number; at: number };
 export type FightPlan = {
   kind: FightKind; wave: number; until: number; title: string; left: number;
   /** Treinadores possíveis e se a lista já é certa. */
@@ -39,6 +41,8 @@ export type FightPlan = {
   /** Dos difíceis, os que vêm com certeza (ou quase). */
   sure: string[];
   tera: boolean;
+  /** Campeão e último rival: quem deve levar os itens do time e o que passar para ele. */
+  prep?: { uid: number; name: string; give: { name: string; count: number; from: string }[] };
 };
 
 const guess = (type: number, power: number, category: 0 | 1): MoveSnap => ({ id: -1, name: "", type, power, accuracy: 100, category, priority: 0 });
@@ -152,6 +156,33 @@ function dealt(me: MonSnap, f: Foe, level: number, budget: number): number {
   return lasts / turns;
 }
 
+/** Um contra um em conta rápida, de 0 a 2: até 1 é a parte do inimigo que cai; acima disso, o HP que sobra de quem vence. */
+export function matchup(me: MonSnap, f: Foe, level: number): number {
+  const full = dealt(me, f, level, 1);
+  return full < 1 ? full : 2 - 1 / full;
+}
+
+/** Itens que não ajudam quem luta: orbes que machucam, amizade, dinheiro e os que só servem a uma espécie ou ao clima. */
+const IDLE_ITEM = /ORB$|SOOTHE_BELL|EXP|GOLDEN_PUNCH|MYSTICAL_ROCK|EVIOLITE|SPECIES_STAT|LEEK|BATON|MINI_BLACK_HOLE/;
+
+/** Um só Pokémon com os itens de todos rende mais que itens espalhados. Leva quem se sai melhor contra os inimigos possíveis. */
+export function prepare(party: MonSnap[], foes: Foe[], level: number): FightPlan["prep"] {
+  if (party.length < 2 || !foes.length) return undefined;
+  const best = party.map((m) => ({ m, v: foes.reduce((a, f) => a + f.p * matchup(m, f, level), 0) })).sort((a, b) => b.v - a.v)[0].m;
+  const room = new Map<string, number>(), key = (i: NonNullable<MonSnap["items"]>[number]) => `${i.id}|${i.moveType ?? ""}|${i.name ?? ""}`;
+  for (const i of best.items ?? []) room.set(key(i), (i.max ?? 0) - i.count);
+  const give: NonNullable<FightPlan["prep"]>["give"] = [];
+  for (const m of party) for (const i of m === best ? [] : m.items ?? []) {
+    if (!i.name || !i.max || IDLE_ITEM.test(i.id)) continue;
+    if (i.id === "ATTACK_TYPE_BOOSTER" && !best.moves.some((x) => usable(x) && x.type === i.moveType)) continue;
+    const n = Math.min(i.count, room.get(key(i)) ?? i.max);
+    if (n <= 0) continue;
+    room.set(key(i), (room.get(key(i)) ?? i.max) - n);
+    give.push({ name: i.name, count: n, from: m.name });
+  }
+  return { uid: best.uid, name: best.name, give };
+}
+
 function plan(kind: FightKind, wave: number, until: number, title: string, foes: Foe[], who: string[], known: boolean, now: number, team0: MonSnap[], tera: boolean): FightPlan {
   const level = foeLevel(until), party = team0.map((m) => grown(m, now, wave));
   const total = foes.reduce((a, f) => a + f.p, 0) || 1;
@@ -190,7 +221,8 @@ function plan(kind: FightKind, wave: number, until: number, title: string, foes:
   if (hardP / total < 0.1) need.length = 0;
   const lead = party.map((m) => ({ uid: m.uid, name: m.name, share: wins.get(m.uid)! / total })).filter((x) => x.share >= (kind === "final" ? 0.05 : 0.15)).sort((a, b) => b.share - a.share).slice(0, 2);
   return { kind, wave, until, title, left: wave - now, who, known, danger: danger.slice(0, 2), need: need.slice(0, 2).map(({ type, hits }) => ({ type, hits })),
-    lead, covered: team ?? 1 - hardP / total, trouble: kind === "final" ? [] : names(hard), sure: kind === "final" ? [] : names(hard.filter((f) => f.p >= 0.5)).slice(0, 2), tera };
+    lead, covered: team ?? 1 - hardP / total, trouble: kind === "final" ? [] : names(hard), sure: kind === "final" ? [] : names(hard.filter((f) => f.p >= 0.5)).slice(0, 2), tera,
+    ...(until === CHAMPION || until === LAST_RIVAL ? { prep: prepare(party, foes, level) } : {}) };
 }
 
 /** Próximas lutas fixas dentro da antecedência de cada uma, da mais perto para a mais longe. Só no Clássico. */
@@ -231,6 +263,30 @@ export function upcomingFights(party: MonSnap[], wave: number, modeId: number | 
   if (soon("final", FINAL)) out.push(plan("final", FINAL, FINAL, "Eternatus", [eternatus()], [], true, wave, party, teraOrb));
   return out.sort((a, b) => a.wave - b.wave).slice(0, 3);
 }
+
+/** Antes da onda 100 o time ainda muda muito, e sem a maioria dos seis já vista a conta não ajuda. */
+export function lateRival(wave: number, modeId: number | null | undefined, seen: SeenFoes | undefined): LateRival | null {
+  if (modeId !== 0 || wave < 100 || wave >= LAST_RIVAL || !seen) return null;
+  const area = regions("e4", seen);
+  if (wave < CHAMPION && area.length === 1) {
+    const opts = DATA.waves[CHAMPION][1][area[0]];
+    return { foes: opts.flatMap((t) => trainerFoes(t, 1 / opts.length)), wave, at: CHAMPION };
+  }
+  const { foes, known } = rivalFoes(LAST_RIVAL, seen);
+  return known >= 4 ? { foes, wave, at: LAST_RIVAL } : null;
+}
+
+/** Nota do time contra os seis dessa luta: a média de todos e, em cada inimigo, a segunda melhor resposta. */
+export function rivalScore(rows: number[][]): number {
+  const foes = rows[0]?.length ?? 0;
+  let out = 0;
+  for (let f = 0; f < foes; f++) { const v = rows.map((r) => r[f]).sort((a, b) => b - a); out += v.reduce((a, x) => a + x, 0) / v.length + 0.35 * (v[1] ?? 0); }
+  return out;
+}
+/** Uma linha por membro: como ele vai contra cada inimigo, já com o peso de quanto o inimigo é certo. */
+export const rivalRow = (m: MonSnap, r: LateRival) => { const g = grown(m, r.wave, r.at), lv = foeLevel(r.at); return r.foes.map((f) => f.p * matchup(g, f, lv)); };
+/** Quem ainda não está no time: atributos médios e um golpe de cada tipo da forma final. */
+export const rookie = (types: number[], base: number[], level: number, like: MonSnap): MonSnap => ({ ...like, types, baseStats: base, seenBase: undefined, stats: averagedStats(base, level), level, moves: stabs(types, base), abilityName: "", abilities: undefined, nature: null, ivs: null });
 
 /** Anota o que uma batalha fixa mostrou. Devolve true se há novidade. */
 export function noteFoes(seen: SeenFoes, wave: number, trainer: number | null | undefined, speciesIds: number[]): boolean {
