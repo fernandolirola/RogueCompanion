@@ -15,6 +15,13 @@ function installBridge(storage: StorageLike, win: Window = window, allowedOrigin
     win.postMessage(msg, allowedOrigin);
   };
 
+  /** Repassa o pedido ao service worker. */
+  const ask = async (id: string, msg: object) => {
+    if (!chrome?.runtime?.sendMessage) return reply(id, undefined, "sem runtime");
+    const r = (await chrome.runtime.sendMessage(msg)) as { value?: unknown; error?: string } | undefined;
+    reply(id, r?.value, r?.error);
+  };
+
   const handle = async (req: BridgeRequest) => {
     try {
       switch (req.op) {
@@ -25,22 +32,13 @@ function installBridge(storage: StorageLike, win: Window = window, allowedOrigin
           await storage.set({ settings: { ...cur, ...(req.value as object) } });
           return reply(req.id, true);
         }
-        case "cardArt": {
-          if (!chrome?.runtime?.sendMessage) return reply(req.id, undefined, "sem runtime");
-          const r = (await chrome.runtime.sendMessage({ op: "cardImage", ...(req.value as object) })) as { value?: string; error?: string } | undefined;
-          return reply(req.id, r?.value, r?.error);
-        }
-        case "clearArt": {
-          if (!chrome?.runtime?.sendMessage) return reply(req.id, undefined, "sem runtime");
-          const r = (await chrome.runtime.sendMessage({ op: "clearArt" })) as { value?: number; error?: string } | undefined;
-          return reply(req.id, r?.value, r?.error);
-        }
+        case "cardArt":
+          return await ask(req.id, { op: "cardImage", ...(req.value as object) });
+        case "clearArt":
+          return await ask(req.id, { op: "clearArt" });
         case "checkUpdate":
-        case "reloadExtension": {
-          if (!chrome?.runtime?.sendMessage) return reply(req.id, undefined, "sem runtime");
-          const r = (await chrome.runtime.sendMessage({ op: req.op, force: req.value === true })) as { value?: unknown; error?: string } | undefined;
-          return reply(req.id, r?.value, r?.error);
-        }
+        case "reloadExtension":
+          return await ask(req.id, { op: req.op, force: req.value === true });
         case "getRuns":
           return reply(req.id, (await storage.get("runs")).runs ?? []);
         case "upsertRun": {

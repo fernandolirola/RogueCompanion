@@ -17,6 +17,7 @@ export function createTracker() {
   const parked: RunRecord[] = [];
   const faintsSeen = new Set<string>();
   const throwsSeen = new WeakSet<CaptureLog>();
+  const forget = (): void => { run = null; pendingCapture = null; lastEnemy = null; teamAlive = true; };
 
   const wave = (n: number): WaveRecord => {
     let w = run!.waves.find((x) => x.wave === n);
@@ -42,11 +43,11 @@ export function createTracker() {
       // Saiu para o título e abriu outra run: guarda a de antes em vez de misturar as duas.
       if (battle && !outside && run && (run.modeId !== battle.modeId || (leftGame && battle.wave < run.reachedWave))) {
         parked.push(run);
-        run = null; pendingCapture = null; lastEnemy = null; teamAlive = true;
+        forget();
       }
       const resumable = battle && !run ? [...saved, ...parked].reverse().find((r) => r.endedAt === null && r.modeId === battle.modeId && battle.wave >= r.reachedWave) : null;
       if (battle && !outside) leftGame = false;
-      if (battle && !run && resumable) {
+      if (resumable) {
         run = { ...resumable, waves: resumable.waves.map((w) => ({ ...w })), seen: resumable.seen ? { trainers: { ...resumable.seen.trainers }, rival: [...resumable.seen.rival] } : undefined, acc: resumable.acc ? structuredClone(resumable.acc) : undefined };
       }
       if (battle && !run) {
@@ -79,7 +80,6 @@ export function createTracker() {
         if (phase === PHASE.capture) pendingCapture = battle.enemy.map((e) => e.name);
       }
 
-      // shortcut: o tick de 500 ms pode perder um FaintPhase muito curto; a contagem é aproximada.
       if (faint && !faintsSeen.has(faint.key)) {
         faintsSeen.add(faint.key);
         const bump = (k: "kos" | "faints", name: string) => { run![k] = { ...run![k], [name]: (run![k]?.[name] ?? 0) + 1 }; };
@@ -94,10 +94,7 @@ export function createTracker() {
 
       if (phase === PHASE.gameOver) {
         const done: RunRecord = { ...run, endedAt: new Date().toISOString(), defeat: !teamAlive && lastEnemy ? { enemy: lastEnemy.name, move: lastEnemy.move } : null };
-        run = null;
-        pendingCapture = null;
-        lastEnemy = null;
-        teamAlive = true;
+        forget();
         afterGameOver = true;
         return done;
       }

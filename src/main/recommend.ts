@@ -7,7 +7,7 @@ import { CHAINED, chainGrowth, abilitiesOf, statsOf, CRIT, critChance, effective
 import { SELF_FAINT } from "./move-facts";
 import type { BattleSnap, MonSnap, MoveSnap } from "./types";
 import { typeEff } from "./type-chart";
-import { chanceText, turnsText } from "./ui/text";
+import { chanceText } from "./ui/text";
 
 export type DmgFn = (attacker: MonSnap, target: MonSnap, move: MoveSnap) => number;
 export type EffFn = (def: MonSnap, type: number, atk: MonSnap) => number;
@@ -231,7 +231,7 @@ function bulk(m: MonSnap, d: number, goal: number): { d: number; goal: number; f
 const quickClaw = (m: MonSnap) => Math.min(0.5, 0.1 * itemCount(m, "QUICK_CLAW"));
 
 const koAt = (ko: number[], k: number, d: number, hp: number) =>
-  k <= 0 ? 0 : k <= ko.length ? ko[k - 1] : d * 0.925 * k >= hp ? 1 : 0;
+  k <= 0 ? 0 : k <= ko.length ? ko[k - 1] : d * MID_ROLL * k >= hp ? 1 : 0;
 
 const binom = (n: number, k: number) => { let r = 1; for (let i = 1; i <= k; i++) r = (r * (n - k + i)) / i; return r; };
 
@@ -256,15 +256,16 @@ function usesRange(ko: number[], d: number, hp: number): [number, number] | null
 
 function expectedUses(ko: number[], d: number, hp: number): number {
   if (d <= 0) return Infinity;
-  if (hp / (d * MIN_ROLL) > MAX_USES) return hp / (d * 0.925) + 0.5;
+  if (hp / (d * MIN_ROLL) > MAX_USES) return hp / (d * MID_ROLL) + 0.5;
   let uses = 1;
   for (const p of ko) uses += 1 - p;
   return uses;
 }
 
-const paraMult = (m: MonSnap) => (m.statusEffect === 3 ? 0.75 : 1);
+/** Chance de um paralisado perder o turno (checkPara). */
+export const PARA_LOST = 1 / 8;
+const paraMult = (m: MonSnap) => (m.statusEffect === 3 ? 1 - PARA_LOST : 1);
 
-/** Early Bird acorda na metade do tempo. */
 const SLEEP_LOST = 5 / 3;
 const FREEZE_LOST = 0.75 + 0.75 * 0.75;
 
@@ -273,6 +274,7 @@ export function turnsLost(m: MonSnap): number {
     if (m.abilityName === "Comatose") return 0;
     // doSetStatus sorteia 2 (1/3) ou 3 (2/3) e o Pokémon acorda quando chega a 0: perde 1 ou 2 turnos.
     const n = m.sleepTurns !== undefined ? Math.max(0, m.sleepTurns - 1) : SLEEP_LOST;
+    // Early Bird acorda na metade do tempo.
     return m.abilityName === "Early Bird" ? n / 2 : n;
   }
   // Congelado: 25% de descongelar a cada turno e no máximo 2 turnos presos (checkFreeze).
@@ -495,7 +497,7 @@ function allyHit(me: MonSnap, move: MoveSnap, b: BattleSnap, dmg: DmgFn): AllyHi
   if (d <= 0) return null;
   const hp = Math.max(1, Math.round(currentHpOf(ally))), acc = hitChance(me, ally, move);
   const ko = koByUses(d, hp, { sturdy: blocksFirstKo(ally), crit: critChance(me, move) })[0] * acc;
-  return { uid: ally.uid, name: ally.name, pct: pct(d, ally), ko, frac: Math.min(1, (d * 0.925 * acc) / hp) };
+  return { uid: ally.uid, name: ally.name, pct: pct(d, ally), ko, frac: Math.min(1, (d * MID_ROLL * acc) / hp) };
 }
 /** O que machucar o parceiro desconta, na escala da chance de vencer. */
 const allyCost = (a: AllyHit | null) => (a ? 0.5 * a.frac + 2 * a.ko : 0);
@@ -599,7 +601,7 @@ function evaluate(me: MonSnap, target: MonSnap, move: MoveSnap, b: BattleSnap, d
   }
   if (move.spread && b.enemy.length > 1) {
     const other = b.enemy.find((f) => f.uid !== target.uid);
-    if (other) turns -= 0.35 * Math.min(1, (dmg(me, other, move) * scale * hits * 0.925) / Math.max(1, hpGoal(other)));
+    if (other) turns -= 0.35 * Math.min(1, (dmg(me, other, move) * scale * hits * MID_ROLL) / Math.max(1, hpGoal(other)));
   }
   // Ordem: prioridade decide; com a mesma, a velocidade. Quick Claw de um lado vira a ordem às vezes.
   const speedFirst = faster(me, target, b);
@@ -675,7 +677,6 @@ function bestFor(me: MonSnap, b: BattleSnap, dmg: DmgFn, inc: Incoming, skip: Se
 const STATUS_PT = lazy(["", "envenenado", "envenenado gravemente", "paralisado", "dormindo", "congelado", "queimado"]);
 const BOOST_PT = lazy(["HP", "Atk", "Def", "SpA", "SpD", "Spe", "Prec", "Esq"]);
 const STATUS_SHORT = lazy(["", "envenena", "envenena", "paralisa", "faz dormir", "congela", "queima"]);
-const shortTurns = (t: number) => `${Math.max(1, Math.round(t))}t`;
 
 /** Golpes de pó (Spore, Sleep Powder, Stun Spore, Poison Powder): Grama e Overcoat são imunes. */
 const POWDER = new Set([147, 79, 78, 77]);
@@ -957,9 +958,6 @@ export function pickBall(foe: MonSnap, c: CatchCtx | undefined): { i: number; p:
   return owned.reduce<{ i: number; p: number } | null>((a, x) => (!a || score(x) > score(a) ? x : a), null);
 }
 
-function bestBall(foe: MonSnap, c: CatchCtx | undefined): number | null {
-  return pickBall(foe, c)?.p ?? null;
-}
 
 /** Próximo passo de um Pokémon para capturar: golpe que mais tira sem chance de nocaute (contando o dano de fim de turno), status que ajuda a bola, ou a bola. */
 function catchPlan(me: MonSnap, foe: MonSnap, b: BattleSnap, dmg: DmgFn, eff: EffFn, ctx: CatchCtx | undefined): CatchStep {
@@ -969,7 +967,7 @@ function catchPlan(me: MonSnap, foe: MonSnap, b: BattleSnap, dmg: DmgFn, eff: Ef
   const base = { targetUid: foe.uid, targetName: foe.name };
   const inc = incoming(me, b, dmg);
   const danger = inc.down[0] >= 0.5;
-  const ballPct = bestBall(foe, ctx);
+  const ballPct = pickBall(foe, ctx)?.p ?? null;
   const status = me.moves.filter((m) => m.category === 2 && m.ppLeft !== 0 && (m.inflict === 4 || m.inflict === 3) && statusLands(foe, m, b) && eff(foe, m.type, me) > 0 && hitChance(me, foe, m) >= 0.75)
     .sort((x, y) => (y.inflict === 4 ? 1 : 0) - (x.inflict === 4 ? 1 : 0));
   const ball = (tip: string): CatchStep => ({ ...base, step: "ball", moveName: null, leave: null, koChance: 0, tip, ballPct, danger });
@@ -1014,7 +1012,6 @@ function catchPlan(me: MonSnap, foe: MonSnap, b: BattleSnap, dmg: DmgFn, eff: Ef
 const CATCH_RANK = (s: CatchStep) => (s.step === "ball" ? 4 : s.step === "weaken" && s.koChance === 0 ? 3 : s.step === "status" ? 2 : s.step === "weaken" ? 1 : 0);
 
 export const CATCH_TURNS = 4;
-const CATCH_H = CATCH_TURNS;
 /** Preparos por plano. Os dois primeiros são livres; depois só repetir o golpe que enfraquece ou aplicar o status. */
 const CATCH_PREP = 7;
 type CState = { hp: number; status: number };
@@ -1124,7 +1121,7 @@ function planCatchFor(me: MonSnap, foe: MonSnap, b: BattleSnap, dmg: DmgFn, eff:
     // Bola sai mesmo dormindo; golpes de preparo esperam o Pokémon acordar.
     const k = startTurns + pre.length + (pre.length ? turnsLost(me) : 0);
     // Preparo não gasta bola: o custo dele é o turno, o dano levado e o risco de cair.
-    const n = Math.min(Math.max(1, CATCH_H - (ctx.thrown?.[foe.uid] ?? 0)), ctx.balls[ball.i]);
+    const n = Math.min(Math.max(1, CATCH_TURNS - (ctx.thrown?.[foe.uid] ?? 0)), ctx.balls[ball.i]);
     if (n <= 0) return;
     let ok = 1 - entryKo;
     for (const a of pre) ok *= (1 - a.ko);

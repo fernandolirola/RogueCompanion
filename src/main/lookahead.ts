@@ -1,15 +1,16 @@
 // Simulação à frente: joga a luta várias vezes a partir de agora com cada ação possível e aponta a que termina melhor.
 // Usa só o que o painel já sabe: o banco do inimigo não entra na conta.
 import { CHAINED, abilitiesOf, chainAfter, critChance, damageFor, effectiveStat } from "./damage";
-import { currentHpOf, foeMoves, foeOptions, maxHpOf, shieldHit, speedOf, statusLands, works, type DmgFn, type EffFn } from "./recommend";
+import { PARA_LOST, currentHpOf, foeMoves, foeOptions, maxHpOf, shieldHit, speedOf, statusLands, works, type DmgFn, type EffFn } from "./recommend";
+import type { BattleSnap, MonSnap, MoveSnap } from "./types";
+
 /**
  * Pesos da simulação à frente. lookMargin e lookSwitch: ganho mínimo para trocar a jogada e para trocar de Pokémon; lookTeam: HP do time no fim;
  * alive: quanto vale estar de pé, sem contar o HP; boost: atributo que continua contra os próximos do treinador; smart: o resto da partida usa prioridade e cura.
  */
 export const L = { lookGames: 48, lookTurns: 16, lookMargin: 0, lookTeam: 2.5, lookSwitch: 0.1, lookSure: 2, foeLeft: 0.5, alive: 0.4, boost: 0.08, ail: 0, smart: 1, entry: 1, guess: 88, cover: 0.6, known: 1 };
-/** Quanto cada tipo aparece como cobertura nos times inimigos do jogo (medido em 1.529 Pokémon). */
+/** Quanto cada tipo aparece como cobertura nos times inimigos do jogo. */
 const COVER = [199, 103, 22, 33, 61, 49, 39, 19, 56, 54, 45, 32, 56, 32, 48, 21, 72, 58];
-import type { BattleSnap, MonSnap, MoveSnap } from "./types";
 
 export const rng = (seed: number) => { let x = (seed * 2654435761) >>> 0; return () => { x = (x + 0x6d2b79f5) >>> 0; let t = x; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
 const has = (m: MonSnap, a: string) => abilitiesOf(m).includes(a);
@@ -23,8 +24,8 @@ const eat = (m: Mon, i: number) => { m.items = m.items!.map((x, k) => (k === i ?
 const bump = (m: Mon, k: number, n: number) => { m.statStages[k - 1] = Math.max(-6, Math.min(6, m.statStages[k - 1] + n * sign(m))); };
 /** Atributo baixado pelo inimigo: Clear Body segura, Defiant e Competitive respondem. */
 const lowered = (m: Mon) => { if (has(m, "Defiant")) bump(m, 1, 2); if (has(m, "Competitive")) bump(m, 3, 2); };
-/** Fly, Dig, Dive, Bounce, Shadow Force e Phantom Force: fora de alcance no turno de carga. */
 const st2x = (x: number) => (x >= 0 ? (2 + x) / 2 : 2 / (2 - x));
+/** Fly, Dig, Dive, Bounce, Shadow Force e Phantom Force: fora de alcance no turno de carga. */
 const HIDES = [19, 91, 291, 340, 467, 566];
 /** Eruption, Water Spout, Dragon Energy, Flail, Reversal, Brine, Hard Press, Crush Grip, Wring Out, False Swipe e parecidos. */
 const HPMOVES = new Set([284, 323, 748, 820, 175, 179, 362, 378, 462, 912, 206, 610, 283, 484, 535, 515]);
@@ -156,12 +157,12 @@ const stage = (m: Mon, xs: { stats: number[]; stages: number; chance?: number }[
 const sign = (m: Mon) => (has(m, "Contrary") ? -1 : has(m, "Simple") ? 2 : 1);
 
 function useMove(s: State, a: Mon, side: Side, act: Action, R: () => number): void {
-  const mv0 = a.charge?.move ?? act.move; if (!mv0) return;
-  const own = a.moves.find((x) => x.id === mv0.id) ?? mv0, foes = active(s, side === "me" ? "foe" : "me");
+  const mv = a.charge?.move ?? act.move; if (!mv) return;
+  const own = a.moves.find((x) => x.id === mv.id) ?? mv, foes = active(s, side === "me" ? "foe" : "me");
   if (!foes.length) return;
-  if (mv0.drawback === "charge" && !a.charge) { a.charge = { move: mv0, t: act.target ?? foes[0].uid }; return; }
+  if (mv.drawback === "charge" && !a.charge) { a.charge = { move: mv, t: act.target ?? foes[0].uid }; return; }
   a.charge = null; own.ppLeft = Math.max(0, (own.ppLeft ?? 1) - 1);
-  const mv = mv0, aimed = foes.find((f) => f.uid === (act.target ?? -1)) ?? foes[0];
+  const aimed = foes.find((f) => f.uid === (act.target ?? -1)) ?? foes[0];
   if (!works(mv, a, [aimed]) || (mv.cond === "ownType" && !a.types.includes(mv.type)) || mv.cond === "rare") return;
   if (mv.cond === "once" || mv.cond === "alternate" || mv.cond === "stock") { own.spent = true; if (mv.cond === "alternate") a.repeat = mv.id; }
   if (mv.id === 254) for (const x of a.moves) if (x.cond === "stock") x.spent = false;
@@ -219,7 +220,6 @@ function useMove(s: State, a: Mon, side: Side, act: Action, R: () => number): vo
       if (has(t, "Thermal Exchange") && mv.type === 9) bump(t, 1, 1);
       if (has(t, "Water Compaction") && mv.type === 10) bump(t, 2, 2);
       if (has(t, "Berserk") && before > t.maxHp / 2 && t.hp <= t.maxHp / 2) bump(t, 3, 1);
-      if (has(t, "Anger Point") && false) bump(t, 1, 6);
       if (touch) {
         if (has(t, "Gooey") || has(t, "Tangling Hair")) bump(a, 5, -1);
         const st2: [string, number][] = [["Static", 3], ["Flame Body", 6], ["Poison Point", 1]];
@@ -245,7 +245,7 @@ function useMove(s: State, a: Mon, side: Side, act: Action, R: () => number): vo
   if (mv.drawback === "selfKo") setHp(a, 0);
 }
 
-export function foeActions(s: State, b: BattleSnap, dmg: DmgFn, R: () => number): Map<number, Action> {
+export function foeActions(b: BattleSnap, dmg: DmgFn, R: () => number): Map<number, Action> {
   const out = new Map<number, Action>();
   for (const f of b.enemy) {
     const o = foeOptions(f, b, dmg); let x = R() * o.reduce((a, y) => a + y.p, 0), c = o[0];
@@ -263,7 +263,7 @@ export function foeSwap(s: State, b: BattleSnap, i: number): number {
 
 /** Joga um turno com as ações dadas. Devolve false quando a luta acabou. */
 export function step(s: State, mine: Map<number, Action>, R: () => number, theirs?: Map<number, Action>, still = false, choose?: (s: State) => number): boolean {
-  const b = snap(s), their = theirs ?? foeActions(s, b, dmgOf(s, b), R);
+  const b = snap(s), their = theirs ?? foeActions(b, dmgOf(s, b), R);
   for (let i = 0; i < s.n; i++) { const m = s.me[i], a = m && mine.get(m.uid); if (a?.to !== undefined && up(m)) { const j = s.me.findIndex((x) => x.uid === a.to); if (j >= s.n && up(s.me[j])) { enter(s, "me", i, j); s.me[i].last = s.turn; for (const t of their.values()) if (t.target === m.uid) t.target = s.me[i].uid; } } }
   const gone = new Set<number>();
   if (theirs) for (let i = 0; i < s.n && i < s.foe.length; i++) { const f = s.foe[i], to = theirs.get(f.uid)?.to, j = to === undefined ? -1 : s.foe.findIndex((x) => x.uid === to); if (j >= s.n) { enter(s, "foe", i, j); gone.add(to!); for (const a of mine.values()) if (a.target === f.uid) a.target = to; } }
@@ -285,8 +285,8 @@ export function step(s: State, mine: Map<number, Action>, R: () => number, their
     m.acted = true;
     if (m.skip) { m.skip--; continue; }
     if (m.statusEffect === 4) { m.sleepTurns = (m.sleepTurns ?? 1) - 1; if (m.sleepTurns > 0) continue; m.statusEffect = 0; }
-    if (m.statusEffect === 5) { if (R() < 0.8) continue; m.statusEffect = 0; }
-    if (m.flinch || (m.statusEffect === 3 && R() < 0.25)) continue;
+    if (m.statusEffect === 5) { if (R() < 0.75) continue; m.statusEffect = 0; }
+    if (m.flinch || (m.statusEffect === 3 && R() < PARA_LOST)) continue;
     if (a.move?.cond === "focus" && m.hp < hp0.get(m.uid)!) continue;
     useMove(s, m, side, a, R);
   }

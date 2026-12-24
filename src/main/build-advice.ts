@@ -54,7 +54,7 @@ function pickAbility(b: StarterBuild): BuildAdvice["ability"] {
   };
 }
 
-/** Melhor conjunto inicial com o que está liberado, medido em lutas simuladas nos níveis 8, 16 e 30. */
+/** Melhor conjunto inicial com o que está liberado. */
 function pickMoves(b: StarterBuild): BuildAdvice["moves"] {
   const known = starts.s[String(b.rootId)];
   if (!known || !b.startMoves?.length) return null;

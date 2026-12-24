@@ -230,7 +230,7 @@ const fullTeam = (party: MonSnap[], idx: Map<number, Line>, r: LateRival | null)
   const ms = party.map((m) => memberOf(m, idx)), rows = r ? party.map((m) => rivalRow(m, r)) : [];
   return { keep: soleCarrier(party), ms, base: teamScore(ms), late: r && { r, rows, base: rivalScore(rows), level: Math.round(sum(party.map((m) => m.level)) / party.length) } };
 };
-/** Peso medido em lutas simuladas das ondas 190 e 195 com um time cheio e seis candidatos. */
+/** Peso do Campeão e do último rival na nota da troca. */
 const LATE_WEIGHT = 2;
 
 /** Melhor troca de um time cheio por este candidato; null se nenhuma troca ganha o bastante. */

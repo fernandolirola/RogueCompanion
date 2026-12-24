@@ -59,6 +59,8 @@ When a Pokémon can learn a new move, the panel says whether to take it and whic
 
 ### Team
 
+<img src="docs/images/goals.png" width="280" align="right" alt="Team tab with candy goals for Charmander, Dratini and Larvitar, and what the run earned: new shinies, species, hidden abilities, egg moves and candies">
+
 The Team tab, shown at the top of this page, has:
 
 - a to-do list with moves to replace, items to remove and Pokémon to catch;
@@ -67,12 +69,15 @@ The Team tab, shown at the top of this page, has:
 - the types your team is weak to and the ones it cannot hit well;
 - candy goals: pick one on a Pokémon's page in the Dex, such as unlocking its passive, and follow your progress here;
 - what each run earned: candies, new species, shinies, hidden abilities, egg moves and first Classic wins;
+- the best Tera type for each Pokémon;
 - a history of your runs, which you can export as CSV.
+
+<br clear="right">
 
 ### Dex
 
 <p>
-<img src="docs/images/dex.png" valign="top" width="240" alt="Dex tab listing starters with their IVs and candies for the passive">
+<img src="docs/images/dex.png" valign="top" width="240" alt="Dex tab listing starters with their IVs, colored from low to high, and candies for the passive">
 <img src="docs/images/search.png" valign="top" width="240" alt="Searching for blast in the Dex shows Squirtle, with Blastoise named under it">
 <img src="docs/images/sheet.png" valign="top" width="240" alt="Poliwag's page with its evolution tree, what is left to unlock and where to find it">
 </p>

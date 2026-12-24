@@ -221,7 +221,7 @@ function scoreOne(o: RewardOption, ctx: Ctx): [number, string] {
     // Itens e níveis num Pokémon só vencem muito mais o Campeão e o último rival do que espalhados.
     const order = bossOrder(alive, ctx.wave, ctx.modeId, ctx.seen).map((u) => alive.find((m) => m.uid === u)!), star = order[0] ?? top;
     if (ctx.modeId !== 0 || !cap) return [BASE.RARE_CANDY, tx`Sobe 1 nível. Rende mais em ${top.name}, quem mais bate no time.`];
-    // Doce passa do limite e o nível não se perde quando ele sobe (medido no jogo). Acima do 200 cada nível dá 10% de poder ao Dynamax Cannon, até dobrar.
+    // Doce passa do limite e o nível não se perde quando ele sobe. Acima do 200 cada nível dá 10% de poder ao Dynamax Cannon, até dobrar.
     if (star.level >= 200) {
       const next = (order.length ? order : [...alive].sort((a, b) => powerOf(ctx, b) - powerOf(ctx, a))).find((m) => m.level < 200);
       return next ? [BASE.RARE_CANDY, tx`Dê para ${next.name}. ${star.name} já está no nível ${star.level}, e acima do 200 o Dynamax Cannon do Eternatus fica mais forte.`]

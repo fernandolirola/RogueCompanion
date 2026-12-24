@@ -1,7 +1,6 @@
 // Ondas futuras da Daily, geradas pelas próprias funções do jogo. Tudo roda de uma vez, sem o jogo avançar no meio, e o que muda volta ao que era.
 import type { DailyMon, DailyPath, DailyWave, MonSnap } from "./types";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
 export const DAILY_LAST = 50;
 const BUG_NET = "GOLDEN_BUG_NET";

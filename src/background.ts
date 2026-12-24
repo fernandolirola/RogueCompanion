@@ -1,6 +1,7 @@
-import { isNewer, latestRelease, type Release } from "./updater";
 // Arte de carta do TCG (opcional, ligada nas opções). A carta de cada espécie vem de data/cardart.json; aqui só
 // baixa a imagem pelo service worker, que não sofre o CSP do jogo, e devolve como data URL.
+import { isNewer, latestRelease, type Release } from "./updater";
+
 declare const chrome: {
   runtime: { reload(): void; getManifest(): { version: string }; onMessage: { addListener(cb: (msg: unknown, sender: unknown, send: (r: unknown) => void) => boolean | void): void } };
   storage: { local: { get(k: string): Promise<Record<string, unknown>>; set(v: Record<string, unknown>): Promise<void>; remove(k: string[]): Promise<void> } };

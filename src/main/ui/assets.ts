@@ -1,7 +1,7 @@
 // Recursos visuais lidos da página em tempo de execução (nunca empacotados): ícones, selos de tipo e moldura.
 import { TYPE_NAMES } from "../constants";
 
-type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+type Any = any;
 
 export type Assets = ReturnType<typeof createAssets>;
 

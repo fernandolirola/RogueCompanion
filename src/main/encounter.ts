@@ -110,7 +110,7 @@ export function adviseEncounter(e: EncounterSnap, party: MonSnap[], money: numbe
       return healthy ? a(0, tx("Lutar"), tx("Ninguém do time é mais rápido que o chefe. Lutando você leva todas as frutas."))
         : a(2, tx("Sair"), tx("Ninguém é mais rápido que o chefe e o time está com pouco HP."), true);
     }
-    // Daqui para baixo: conselhos dos guias da DexBattler, com os prêmios conferidos no código do jogo.
+    // Daqui para baixo: conselhos dos guias da DexBattler.
     case ME.CHALLENGERS:
       return solid && avgHp(party) >= 0.85 ? a(1, tx("Difícil"), tx("O time está inteiro: o segundo treinador é mais forte e paga melhor. O terceiro é um chefe com 6 Pokémon."))
         : a(0, "Normal", tx("O treinador mais fácil, e a vitória ainda dá um Memory Mushroom."), !healthy);

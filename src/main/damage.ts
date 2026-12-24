@@ -1,4 +1,4 @@
-// Fórmulas de src/field/pokemon.ts: calculateStats (linha 1579) e getBaseDamage (linha 3600).
+// Fórmulas de src/field/pokemon.ts: calculateStats e getBaseDamage.
 import { natureEffect } from "./constants";
 import type { BattleSnap, MonSnap, MoveSnap } from "./types";
 

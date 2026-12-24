@@ -11,8 +11,8 @@ const readme = process.argv[2] === "--readme";
 const out = resolve(readme ? "dist-preview" : process.argv[2] ?? "dist-preview");
 const images = readme ? resolve("docs/images") : out;
 /** Cenas usadas no README. */
-const README = ["duo", "plan", "switch", "run", "sheet", "search", "dex", "rewards", "training", "mini"];
-const TAB = { run: "Team", last: "Team", team: "Team", fights: "Team", sets: "Team", accuracy: "Team", dex: "Dex", eggs: "Dex", search: "Dex", sheet: "Dex" };
+const README = ["duo", "plan", "switch", "run", "sheet", "search", "dex", "rewards", "training", "mini", "goals"];
+const TAB = { run: "Team", last: "Team", team: "Team", fights: "Team", sets: "Team", accuracy: "Team", goals: "Team", teras: "Team", dex: "Dex", eggs: "Dex", search: "Dex", sheet: "Dex" };
 mkdirSync(out, { recursive: true });
 mkdirSync(images, { recursive: true });
 const bundle = resolve(out, "_fixtures.mjs");

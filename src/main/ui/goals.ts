@@ -28,7 +28,7 @@ function how(g: GoalRow): string {
 export function goalsSection(rows: GoalRow[]): string {
   if (!rows.length) return "";
   const order = (g: GoalRow) => (g.done ? 3 : g.have >= g.need ? 0 : g.inTeam ? 1 : 2);
-  return `<section class="goals"><h2>${tx("Metas de doces")}<span>${rows.length}</span></h2><ul class="gl">${[...rows].sort((a, b) => order(a) - order(b) || b.have / b.need - a.have / a.need).map((g) => {
+  return `<section class="goals"><h2>${tx("Metas de doces")}<span>${rows.length}</span></h2><ul class="gls">${[...rows].sort((a, b) => order(a) - order(b) || b.have / b.need - a.have / a.need).map((g) => {
     const ready = g.done || g.have >= g.need;
     return `<li>${g.icon ? `<img src="${g.icon}" alt="">` : ""}<div class="grow"><div class="gl-h"><button type="button" class="gl-n" data-goal-open="${g.goal.id}" title="${tx`Abrir ficha de ${esc(g.name)}`}">${esc(g.name)}</button><span class="${ready ? "good" : ""}">${g.done ? tx("cumprida") : `${g.have}/${g.need}`}</span></div>`
       + `<p>${goalName(g.goal.kind)}${g.run ? `. <span class="gold">${tx`Mais ${g.run} nesta run`}</span>` : ""}</p>`

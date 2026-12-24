@@ -16,7 +16,7 @@ import type { LearnAdvice } from "../learn";
 import { ROLE_TIPS, type StarterPick, type TeamSuggestion, type TierRow } from "../starters";
 import type { Accuracy, MonSnap } from "../types";
 import type { Assets } from "./assets";
-import { RARITY_LABELS, STAT_LABELS, TYPE_LABELS, esc, pips, typeNames, typeTag } from "./text";
+import { RARITY_LABELS, STAT_LABELS, TYPE_LABELS, esc, typeNames, typeTag } from "./text";
 
 export type UpcomingEvo = { name: string; into: string | null; level: number; left: number; conditional: boolean };
 
@@ -26,7 +26,7 @@ const line = (label: string, body: string, tip = "") => `<div class="ln"${tip ? 
 
 export type TeamExtras = {
   party?: MonSnap[]; kos?: Record<string, number>; faints?: Record<string, number>; warns?: Map<number, string[]>;
-  evos?: UpcomingEvo[]; catches?: CatchPick[]; 
+  evos?: UpcomingEvo[]; catches?: CatchPick[];
 };
 
 type TeamAssets = { typeBadge(t: number): string; icon(key: string, frame: string): string };
@@ -205,19 +205,17 @@ export function learnSection(a: LearnAdvice | null | undefined): string {
     + `${a.replace ? "" : `<div class="why">${esc(a.reason)}</div>`}${a.evo ? `<div class="why evo">🧬 ${esc(a.evo)}</div>` : ""}${rows}</div></section>`;
 }
 
-/** Próximas lutas fixas: o que ameaça, que golpe falta e quem segura. Nomes e motivos nos tooltips. */
 /** Quem leva os itens do time. A lista inteira, com o dono de cada item, fica na dica. */
-function prepLines(p: NonNullable<FightPlan["prep"]>): string[] {
+function prepLine(p: NonNullable<FightPlan["prep"]>): string {
   const sums = new Map<string, number>();
   for (const g of p.give) sums.set(g.name, (sums.get(g.name) ?? 0) + g.count);
   const items = [...sums].sort((a, b) => b[1] - a[1]).map(([n, c]) => `${esc(n)}${c > 1 ? ` ×${c}` : ""}`);
   const all = p.give.map((g) => tx`${g.name} ×${g.count}, de ${g.from}`).join("\n");
-  return [
-    line(tx("Itens"), items.length ? `<span title="${esc(all)}">${tx`Passe para <b>${esc(p.name)}</b>:`} ${items.slice(0, 4).join(", ")}${items.length > 4 ? ` ${tx`e mais ${items.length - 4}`}` : ""}</span>`
-      : `<span>${tx`<b>${esc(p.name)}</b> já está com os itens certos`}</span>`, tx("Um Pokémon com os itens de todos vence mais que itens espalhados")),
-  ];
+  return line(tx("Itens"), items.length ? `<span title="${esc(all)}">${tx`Passe para <b>${esc(p.name)}</b>:`} ${items.slice(0, 4).join(", ")}${items.length > 4 ? ` ${tx`e mais ${items.length - 4}`}` : ""}</span>`
+    : `<span>${tx`<b>${esc(p.name)}</b> já está com os itens certos`}</span>`, tx("Um Pokémon com os itens de todos vence mais que itens espalhados"));
 }
 
+/** Próximas lutas fixas: o que ameaça, que golpe falta e quem segura. Nomes e motivos nos tooltips. */
 export function fightsSection(fights: FightPlan[], assets: Assets): string {
   if (!fights.length) return "";
   const chip = (x: number) => typeTag(assets, x);
@@ -228,11 +226,11 @@ export function fightsSection(fights: FightPlan[], assets: Assets): string {
     const tip = [f.until > f.wave ? tx`Ondas ${f.wave} a ${f.until}` : tx`Onda ${f.wave}`, f.who.length ? `${f.known ? "" : `${tx("Possíveis:")} `}${list(f.who, 10)}` : "",
       f.kind === "final" ? tx`O time somado tira cerca de ${pct}% do HP da segunda forma` : tx`O time tem quem vença ${pct}% dos ${f.known ? "" : `${tx("possíveis")} `}inimigos com HP sobrando`, f.trouble.length ? tx`Ninguém vence bem: ${list(f.trouble)}` : ""].filter(Boolean).join("\n");
     const state = pct >= 80 ? ["good", tx("Tranquila")] : pct >= 50 ? ["meh", tx("Equilibrada")] : ["bad", tx("Difícil")];
-        const parts = [
+    const parts = [
       f.danger.length ? line(tx("Bate com"), f.danger.map((d) => `<span title="${esc(tx`Golpes de ${TYPE_LABELS[d.type] ?? "?"} batem forte em ${d.weak.join(", ")}`)}">${chip(d.type)}</span>`).join("")) : "",
       f.need.length ? line(tx("Falta golpe"), f.need.map((d) => `<span title="${esc(tx`Golpe de ${TYPE_LABELS[d.type] ?? "?"} acerta forte ${list(d.hits)}`)}">${chip(d.type)}</span>`).join("")) : "",
       f.sure.length ? line(tx("Cuidado com"), `<b>${esc(f.sure.join(", "))}</b>`) : "",
-      ...(f.prep ? prepLines(f.prep) : []),
+      f.prep ? prepLine(f.prep) : "",
       f.lead.length && !f.prep ? line(tx("Comece com"), `<span>${f.lead.map((x) => `<b title="${esc(f.kind === "final" ? tx`Tira cerca de ${Math.round(x.share * 100)}% do HP antes de cair` : tx`Vence ${Math.round(x.share * 100)}% dos inimigos com HP sobrando`)}">${esc(x.name)}</b>`).join(", ")}</span>`) : "",
       f.tera ? line(tx("Guarde"), `<b title="${tx`Só dá para terastalizar uma vez entre as ondas ${f.wave - 9} e ${f.wave}`}">Tera</b>`) : "",
     ].join("");
@@ -252,8 +250,8 @@ function biasName(key: string): string {
   return ({ m: v, a: tx`${v} atacando`, d: tx`${v} defendendo`, i: tx`${item} no atacante`, j: tx`${item} no alvo`, w: WEATHER_NAMES[v] ?? tx("Clima"), t: TERRAIN_NAMES[v] ?? tx("Terreno") } as Record<string, string>)[key[0]] ?? v;
 }
 
-/** Acerto das previsões em todas as runs guardadas, e onde a conta erra sempre para o mesmo lado. */
 const VERDICT = lazy({ ok: ["certo", "good", "As porcentagens batem com o que aconteceu"], high: ["promete demais", "bad", "Aconteceu menos do que o painel promete, e o acaso não explica"], low: ["promete de menos", "bad", "Aconteceu mais do que o painel promete, e o acaso não explica"], few: ["poucos casos", "", "Poucos casos para dizer se a porcentagem está certa"] } as const);
+/** Acerto das previsões em todas as runs guardadas, e onde a conta erra sempre para o mesmo lado. */
 export function accuracySection(a: Accuracy, throws: Throw[] = []): string {
   const n = a.mine[0] + a.theirs[0], rep = checkAll(a, throws, BALL_NAMES);
   if (!n && !throws.length) return "";

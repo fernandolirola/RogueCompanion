@@ -17,7 +17,8 @@ import { renderDex, type DexRow } from "../../src/main/ui/tab-dex";
 import { renderSheet } from "../../src/main/ui/tab-dex-sheet";
 import { recommend } from "../../src/main/recommend";
 import { adviseLearn } from "../../src/main/learn";
-import { accuracySection, fightsSection, encounterSection, gtsSection, learnSection, runTodos, setsSection, swapLines, teamSection, todoSection } from "../../src/main/ui/sections";
+import { earnedSection, goalsSection, type GoalRow } from "../../src/main/ui/goals";
+import { accuracySection, fightsSection, encounterSection, gtsSection, learnSection, runTodos, setsSection, swapLines, teamSection, terasSection, todoSection } from "../../src/main/ui/sections";
 import type { GtsOffer, GtsRow } from "../../src/main/gts";
 
 const mv = (id: number, name: string, type: number, power = 80, category: 0 | 1 | 2 = 0): MoveSnap => ({ id, name, type, power, accuracy: 100, category, priority: 0 });
@@ -87,8 +88,8 @@ export function scenes(): Record<string, string> {
   const past: RunRecord[] = [{ ...cur, id: "b", startedAt: "2026-12-06T20:00:00Z", reachedWave: 27, endedAt: "x", defeat: { enemy: "Garchomp", move: "Earthquake" }, waves: cur.waves.slice(0, 27) }];
   const row = (speciesId: number, name: string, types: number[], caught: boolean, o: Partial<DexRow> = {}): DexRow => ({ speciesId, name, types, cost: 3, iconKey: name, iconFrame: "",
     ivs: caught ? [31, 20, 25, 31, 12, 28] : [0, 0, 0, 0, 0, 0], natureAttr: 0n, caughtAttr: caught ? 129n : 0n, caughtCount: caught ? 3 : 0, abilityAttr: 1, passiveAttr: 0, candyCount: caught ? 34 : 0, ...o });
-  const rows: DexRow[] = [row(1, "Bulbasaur", [11, 3], true, { pokerus: true }), row(4, "Charmander", [9], true, { caughtAttr: 131n, candyCount: 80 }), row(7, "Squirtle", [10], true, { hunted: true }),
-    row(25, "Pikachu", [12], true, { passiveAttr: 1 }), row(63, "Abra", [13], false), row(66, "Machop", [1], true), row(74, "Geodude", [5, 4], false), row(92, "Gastly", [7, 3], true), row(147, "Dratini", [15], false, { hunted: true }), row(246, "Larvitar", [5, 4], true)];
+  const rows: DexRow[] = [row(1, "Bulbasaur", [11, 3], true, { pokerus: true }), row(4, "Charmander", [9], true, { ivs: [31, 31, 31, 31, 31, 31], caughtAttr: 131n, candyCount: 80 }), row(7, "Squirtle", [10], true, { hunted: true }),
+    row(25, "Pikachu", [12], true, { ivs: [31, 28, 30, 31, 27, 31], passiveAttr: 1 }), row(63, "Abra", [13], false), row(66, "Machop", [1], true, { ivs: [14, 22, 9, 17, 20, 13] }), row(74, "Geodude", [5, 4], false), row(92, "Gastly", [7, 3], true, { ivs: [20, 25, 18, 22, 19, 16] }), row(147, "Dratini", [15], false, { hunted: true }), row(246, "Larvitar", [5, 4], true)];
   const sp: SpeciesDetail = { rootId: 60, name: "Poliwag", iconKey: "Poliwag", iconFrame: "", types: [10], line: [{ id: 60, name: "Poliwag", from: null, caught: true, iconKey: "Poliwag" }, { id: 61, name: "Poliwhirl", from: 60, level: 25, caught: true, iconKey: "Poliwhirl" }, { id: 62, name: "Poliwrath", from: 61, level: 1, how: "Using a Water Stone", caught: false, iconKey: "Poliwrath" }, { id: 186, name: "Politoed", from: 61, level: 1, how: "Using a Linking Cord", caught: true, iconKey: "Politoed" }],
     forms: [], malePercent: 50, hasAbility2: false, hasHidden: true, variants: [true, true, true], caughtAttr: 129n, natureAttr: 0n, ivs: [20, 31, 12, 25, 18, 31], abilityAttr: 1, passiveAttr: 0, eggMoves: 1, valueReduction: 0, candyCount: 22, cost: 4, candyEggs: { shiny: 17, variant: 4, missing: true } };
   const sheet = renderSheet(sp, [{ group: "a", label: "x", done: true }, { group: "a", label: "y", done: false }], [
@@ -152,7 +153,14 @@ export function scenes(): Record<string, string> {
   const risk = renderBattle(base(riskB, recommend(riskB, (a) => (a.uid === risky.uid ? 70 : 30), () => 1, new Set([risky.uid]), { balls: [10, 5, 2, 0, 0], dexCount: 100, value: { [risky.uid]: 30 } }))).html;
   const session = encounterSection(adviseEncounter({ type: ME.TRAINING_SESSION, options: [0, 1, 2, 3].map(() => ({ ok: true, cost: null })) },
     [["Charizard", 3, [78, 84, 78, 109, 85, 100]], ["Garchomp", 15, [108, 130, 95, 80, 85, 102]], ["Blastoise", 0, [79, 83, 100, 85, 105, 78]]].map(([name, nature, baseStats]) => mon({ name, nature, baseStats } as Partial<MonSnap>)), 0, 9));
+  const face = (name: string) => ({ name, icon: assets.icon(name, "") });
+  const goal = (id: number, name: string, kind: GoalRow["goal"]["kind"], have: number, need: number, o: Partial<GoalRow> = {}): GoalRow => ({ ...face(name), goal: { id, kind }, have, need, done: false, run: 0, inTeam: false, classic: true, cost: 3, red: 0, here: false, best: null, ...o });
+  const goals = goalsSection([goal(4, "Charmander", "cost", 30, 30, { run: 4 }), goal(147, "Dratini", "passive", 27, 40, { run: 6, inTeam: true, here: true }), goal(246, "Larvitar", "egg", 5, 12, { best: 8 })]);
+  const species: Record<number, string> = { 4: "Charmander", 7: "Squirtle", 92: "Gastly", 147: "Dratini", 246: "Larvitar", 60: "Poliwag" };
+  const earned = earnedSection({ 147: { candy: 6, eggs: 1 }, 4: { candy: 4 }, 92: { candy: 3, shiny: 1 }, 246: { candy: 2, fresh: true }, 60: { candy: 1, fresh: true }, 7: { candy: 2, hidden: true } }, tx("O que esta run rendeu"), (id) => face(species[id]));
+  const teras = terasSection([{ uid: 1, name: "Venusaur", iconKey: "Venusaur", iconFrame: "", type: 11, current: 11, offense: 24, defense: [] }, { uid: 2, name: "Gyarados", iconKey: "Gyarados", iconFrame: "", type: 10, current: 2, offense: 21, defense: [12] }], assets).replace("data-shut", "open");
   return {
+    goals: goals + earned, teras,
     training: session, spent, risk, learn, plan: renderBattle(base(duo, planPicks, { threats: duoThreats })).html,
     search: renderDex(rows.map((r) => (r.speciesId === 7 ? { ...r, evos: ["Wartortle", "Blastoise"] } : r)), "all", "blast", 0, "dex", assets),
     team, gts, fights, mini: bar(duoOut), minifloat: bar(duoOut, "float"),

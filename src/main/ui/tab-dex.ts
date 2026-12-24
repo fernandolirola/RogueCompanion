@@ -150,7 +150,6 @@ const EGG_TIERS = lazy(["Comum", "Raro", "Épico", "Lendário", "Manaphy"]);
 
 const TIER_KEYS = lazy(["Comuns", "Raros", "Épicos", "Lendários"]);
 const VOUCHERS = lazy(["Vale de 1 ovo", "Vale Plus, 5 ovos", "Vale Premium, 10 ovos", "Vale Gold, 25 ovos"]);
-const inEggs = (n: number) => (n === 1 ? tx("no próximo") : tx`em até ${n}`);
 
 /** Garantias por nível, lendário do dia, vales e máquinas. */
 function eggOdds(st: EggState, rows: DexRow[], assets?: Assets): string {

@@ -5,7 +5,7 @@ export type Lang = "en" | "pt";
 // Os testes conferem os textos em português; o build deles define __PT__.
 declare const __PT__: boolean | undefined;
 let lang: Lang = typeof __PT__ !== "undefined" && __PT__ ? "pt" : "en";
-/** Textos pedidos em inglês que não estão no dicionário (usado pelos testes). */
+/** Textos pedidos em inglês que não estão no dicionário. */
 export const missing = new Set<string>();
 
 export const getLang = (): Lang => lang;

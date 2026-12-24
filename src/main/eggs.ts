@@ -1,4 +1,4 @@
-// Ovos: garantias, chances e lendário do dia, com as contas de src/data/egg.ts do PokeRogue (conferidas no jogo).
+// Ovos: garantias, chances e lendário do dia, com as contas de src/data/egg.ts do PokeRogue.
 import tiers from "./data/egg-tiers.json";
 
 /** Contadores que o jogo guarda no save. pity e fresh por nível: comum, raro, épico, lendário. */

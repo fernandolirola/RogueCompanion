@@ -27,6 +27,11 @@ export type PanelOpts = {
   theme?: { windowImage: string; colors: { edge: string; inner: string; center: string } };
 };
 
+/** A tecla foi digitada num campo do painel. */
+const typing = (e: Event): boolean => {
+  const t = e.composedPath()[0] as HTMLElement | undefined;
+  return !!t && (["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName) || t.isContentEditable);
+};
 
 const isNum = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 
@@ -79,10 +84,7 @@ export function mountPanel(opts: PanelOpts) {
   const root = host.attachShadow({ mode: "open" });
   // O teclado do jogo (Phaser) escuta na window: teclas digitadas num campo do painel não podem chegar lá.
   for (const type of ["keydown", "keyup", "keypress"]) {
-    root.addEventListener(type, (e) => {
-      const t = e.composedPath()[0] as HTMLElement | undefined;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) e.stopPropagation();
-    });
+    root.addEventListener(type, (e) => { if (typing(e)) e.stopPropagation(); });
   }
   root.innerHTML = `<style>${CSS}</style>
 <aside class="rc" aria-label="RogueCompanion">
@@ -139,7 +141,7 @@ export function mountPanel(opts: PanelOpts) {
     }
   }
   const relabel = () => {
-    for (const { key, put } of shell) if (SAME.has(key) === false) put(tx(key));
+    for (const { key, put } of shell) if (!SAME.has(key)) put(tx(key));
     root.querySelectorAll<HTMLElement>("[data-lang]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.lang === getLang())));
   };
   relabel();
@@ -212,9 +214,7 @@ export function mountPanel(opts: PanelOpts) {
     applyLayout(hiddenPanel ? "float" : settings.compact && settings.mode === "side" ? "strip" : settings.mode, opts.app, rc, opts.game, settings.sideWidth);
   };
   const onKey = (e: KeyboardEvent) => {
-    if (!e.altKey || e.ctrlKey || e.metaKey) return;
-    const t = e.composedPath()[0] as HTMLElement | undefined;
-    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+    if (!e.altKey || e.ctrlKey || e.metaKey || typing(e)) return;
     // e.code: Alt+número muda de tecla em alguns layouts.
     const n = /^Digit([1-9])$/.exec(e.code);
     const nth = n && tabs()[Number(n[1]) - 1];
@@ -462,11 +462,12 @@ export function mountPanel(opts: PanelOpts) {
       note.hidden = !problem;
       note.textContent = problem ? `⚠ ${problem}` : "";
     },
-    setBadge(tab: Tab, text: string | null) {
+    setBadge(tab: Tab, text: string | null, tip = "") {
       if (!changed(`badge-${tab}`, text)) return;
       const b = $<HTMLElement>(`[data-tab=${tab}] .badge`);
       b.hidden = !text;
       b.textContent = text ?? "";
+      b.title = tip;
     },
     setContext(ctx: { game: unknown; theme?: PanelOpts["theme"] }) {
       opts.game = ctx.game;

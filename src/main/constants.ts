@@ -1,5 +1,5 @@
+// Valores do código do PokeRogue.
 import { tx } from "./i18n";
-// Valores verificados no código do PokeRogue.
 
 export const DAILY_MODE_ID = 3;
 

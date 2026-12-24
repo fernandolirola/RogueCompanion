@@ -13,7 +13,7 @@ import type { TurnLog, HeldItem, FaintEvent, EggInfo, EvoInfo, BattleSnap, Start
 
 class AdapterError extends Error {}
 
-type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+type Any = any;
 
 function safe<T>(fn: () => T, fallback: T): T {
   try {
@@ -922,7 +922,6 @@ export function createAdapter(scene: unknown) {
       return ph ? safe(() => ph.phaseName, safe(() => ph.constructor.name, null)) : null;
     },
 
-    /** Opções da recompensa e da loja. Só lê: selectFilter e a criação do PokemonMove do TM não mexem no jogo. */
     /** Chance de um selvagem ser shiny agora, medida na conta do próprio jogo. null sem time carregado. */
     readShinyRate(): number | null {
       return safe(() => {
@@ -945,6 +944,7 @@ export function createAdapter(scene: unknown) {
       const p = safe(() => S.getPlayerField()[ph.fieldIndex], null as Any);
       return p ? uidOf(p) : null;
     },
+    /** Opções da recompensa e da loja. Só lê: selectFilter e a criação do PokemonMove do TM não mexem no jogo. */
     readRewardOptions(): RewardOption[] | null {
       const ph = currentPhase();
       if (!ph || safe(() => ph.phaseName, "") !== PHASE.rewards) return null;
@@ -1162,7 +1162,6 @@ export function createAdapter(scene: unknown) {
     /** Previsão das ondas da Daily, uma onda por passo. Nulo fora da Daily ou na última onda. */
     startForecast(): Forecast | null { return safe(() => startForecast(S, monSnap), null); },
     forecastKey(): string { return safe(() => forecastKey(S), ""); },
-    levelCap(): number { return safe(() => Number(S.getMaxExpLevel()), 0); },
 
     /** Garantias e vales de ovos do save, ou null se o jogo não informa. */
     readEggState(): EggState | null {
@@ -1172,7 +1171,6 @@ export function createAdapter(scene: unknown) {
       }, null);
     },
 
-    /** FaintPhase atual: quem desmaiou e a fonte do golpe (campo source do jogo). */
     /** Golpes novos desde a última leitura, do registro que o jogo guarda em cada Pokémon. Só lê. */
     readTurnLog(): TurnLog | null {
       const wave = safe(() => Number(S.currentBattle.waveIndex), NaN), turn = safe(() => Number(S.currentBattle.turn), NaN);
@@ -1208,6 +1206,7 @@ export function createAdapter(scene: unknown) {
       return out;
     },
 
+    /** FaintPhase atual: quem desmaiou e a fonte do golpe (campo source do jogo). */
     readFaint(): FaintEvent | null {
       const ph = currentPhase();
       if (!ph || safe(() => ph.phaseName, "") !== "FaintPhase") return null;

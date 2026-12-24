@@ -223,11 +223,10 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
       const say = c.step === "hold" ? `<b>${tx("Espere")}</b> ${tx("ou use um golpe sem dano")}`
         : c.step === "ball" ? (c.ballPct != null ? `<b class="lead">${tx`${chanceText(c.ballPct)} de pegar por bola`}</b>` : "")
         : `<b class="lead">${tx("Prepara a captura")}</b>${leave ? `: ${leave}` : ""}`;
-      const ball = c.ball != null ? `${BALL_NAMES[c.ball] ?? "?"} Ball` : tx("Bola");
       const next = [
         c.step === "ball" && c.planPct != null && c.ballPct != null && Math.round(c.planPct * 100) > Math.round(c.ballPct * 100) ? tx`${planTxt} de pegar em até ${c.throws ?? CATCH_TURNS} bolas` : "",
         c.step === "switch" && c.moveName ? tx`Depois, ${c.moveName}` : "",
-        c.step !== "ball" && c.step !== "hold" && planTxt ? tx`Depois, ${ball}: ${planTxt} de pegar no plano todo` : "",
+        c.step !== "ball" && c.step !== "hold" && planTxt ? tx`Depois, ${ballName}: ${planTxt} de pegar no plano todo` : "",
       ].filter(Boolean);
       const care = [
         c.koChance > 0 ? tx`Cuidado: ${Math.round(c.koChance * 100)}% de nocautear` : "",
@@ -257,7 +256,6 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
     const key = `${p.moveName}:${p.targetUid}:${sw && sw.kind !== "faster" ? sw.uid : ""}${p.plan?.main ? `:${p.plan.moveName}` : ""}`;
     const changed = prev.picks[p.attackerUid] !== key;
     memory.picks[p.attackerUid] = key;
-    const m = multLabel(p.effectiveness);
     const koTip = v.koNow === "maybe" ? tx`${Math.round(v.koRoll * 100)}% de nocautear pela rolagem` : "";
     const verdict = v.koNow === "always" ? `<b class="ko">KO</b>` : v.koNow === "maybe" ? `<b class="ko maybe" title="${koTip}">${Math.round(v.koRoll * 100)}% KO</b>` : "";
     const dmgTxt = v.koNow === "always" ? "" : pctTxt(v.range);
@@ -304,8 +302,7 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
     if (fightMatters && p.plan) extras.push(planLine(p.plan));
     if (sw && sw.kind === "faster") extras.push(`<div class="alt power" title="${esc(`${tx`Trocar para ${sw.name}`}\n${tx`${sw.moveName}: ${turnsText(sw.turns)} contando a troca, contra ${Number.isFinite(sw.now) ? turnsText(sw.now) : tx("sem nocaute")} agora`}\n${tx`Custa ${sw.lost}% do HP de ${sw.name}, contra ${sw.nowLost}% de ${me?.name ?? tx("quem está em campo")}`}`)}">${tx`Trocar para <b>${esc(sw.name)}</b> derruba em ${turnsText(sw.turns)}, contra ${Number.isFinite(sw.now) ? turnsText(sw.now) : tx("sem nocaute")}`}</div>`);
     if (p.ppLeft !== undefined && p.ppLeft <= 3) extras.push(`<div class="alt"><span class="pp" title="${tx`PP restantes${p.alt ? tx`. Depois: ${esc(p.alt.moveName)} ${p.alt.damagePct}%` : ""}`}">${p.ppLeft === 1 ? tx("Só resta 1 uso deste golpe") : tx`Só restam ${p.ppLeft} usos deste golpe`}</span></div>`);
-    const spdTip = `${p.actsFirst ? tx("Você ataca primeiro") : tx("Você ataca depois")}${me && target ? ` ${tx`· Vel. ${speedOf(me, b)} vs ~${speedOf(target, b)}${b.trickRoom ? " (Trick Room)" : ""}`}` : ""}${p.variable && !showHidden ? `
-${tx("Poder variável, estimado")}` : ""}`;
+    const spdTip = `${p.actsFirst ? tx("Você ataca primeiro") : tx("Você ataca depois")}${me && target ? ` ${tx`· Vel. ${speedOf(me, b)} vs ~${speedOf(target, b)}${b.trickRoom ? " (Trick Room)" : ""}`}` : ""}${p.variable && !showHidden ? `\n${tx("Poder variável, estimado")}` : ""}`;
     mini(me, `${me?.name ?? "?"} → ${p.targetName}`, p.moveName, v.race ?? "", early ? tx("cai antes") : v.koNow === "always" ? "KO" : v.koNow === "maybe" ? `${Math.round(v.koRoll * 100)}% KO` : `${v.race ? RACE[v.race] : ""}${mine ? `${v.race ? ", " : ""}${one(mine)}` : ""}`, raceTip);
     const strength = p.effectiveness >= 2 ? tx("Super efetivo") : p.effectiveness === 0 ? tx("Não tem efeito") : p.effectiveness < 1 ? tx("Pouco efetivo") : "";
     const hurts = v.range[1] > 0 && dmgTxt ? (strength ? tx`${strength}, tira ${dmgTxt}` : tx`Tira ${dmgTxt}`) : strength;
@@ -318,7 +315,7 @@ ${tx("Poder variável, estimado")}` : ""}`;
       v.shieldAt !== null && v.allHits ? tx`Nocaute em cerca de ${v.allHits} golpes, contando os escudos` : "",
       p.drawback ? `<li class="warn">${DRAWBACK[p.drawback]}</li>` : "",
       v.lost ? `<li class="warn">${tx`${esc(me?.name ?? "?")} ${me?.statusEffect === 5 ? tx("está congelado") : tx("está dormindo")}: perde ~${turnsText(lostN)} antes de agir${showHidden ? "" : ` ${tx("(média; o contador do jogo é escondido)")}`}`}</li>` : "",
-      v.para ? `<li class="warn">${tx("Paralisado: perde 1 turno em 4")}</li>` : "",
+      v.para ? `<li class="warn">${tx("Paralisado: perde 1 turno em 8")}</li>` : "",
       warnAb ? `<li class="warn"><b>${esc(target!.abilityName)}</b>: ${esc(warnAb)}</li>` : "",
     ].filter(Boolean);
     put(`<div class="ans pick${changed ? " flash" : ""}">${headOf(me, uses(me), p.moveName, two ? p.targetName : "")}`
@@ -447,9 +444,8 @@ ${tx("Poder variável, estimado")}` : ""}`;
     const pick = pickBall(f, c);
     const best = owned.find((x) => x.i === (plan.ball ?? pick?.i)) ?? owned[0];
     // Só a bola sugerida cabe; as outras ficam na dica.
-    const pct = chanceText;
-    const rest = owned.filter((x) => x !== best).map(({ i, p }) => `${BALL_NAMES[i]} ${pct(p)}`).join(", ");
-    const u = assets.item(BALL_FRAMES[best.i]), txt = pct(best.p);
+    const rest = owned.filter((x) => x !== best).map(({ i, p }) => `${BALL_NAMES[i]} ${chanceText(p)}`).join(", ");
+    const u = assets.item(BALL_FRAMES[best.i]), txt = chanceText(best.p);
     const cells = `<span class="ball${plan.now ? " best" : ""}" title="${tx`${plan.now ? `${tx("Jogue agora:")} ` : ""}${BALL_NAMES[best.i]} Ball ${txt} · você tem ${c.balls[best.i]}${rest ? `\n${tx`Outras: ${rest}`}` : ""}`}">${u ? `<img src="${u}" alt="">` : ""}${BALL_NAMES[best.i]} Ball: ${txt}<small>${tx`você tem ${c.balls[best.i]}`}</small></span>`;
     return `<div class="balls" aria-label="${tx("Chance de captura por bola")}">${cells}</div>`;
   }

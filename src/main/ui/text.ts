@@ -1,4 +1,5 @@
 import { lazy, tx } from "../i18n";
+
 export function plural(n: number, one: string, many: string): string {
   return n === 1 ? one : many;
 }
@@ -68,9 +69,8 @@ export function multLabel(x: number): { cls: string; text: string } {
   return { cls: "xq", text: "×¼" };
 }
 
-/** Raridade do item na recompensa (ModifierTier) e a bola que o jogo mostra embaixo dele. */
+/** Raridade do item na recompensa (ModifierTier). */
 export const TIER_LABELS = lazy(["Comum", "Ótimo", "Ultra", "Rogue", "Master", "Luxo"]);
-export const TIER_BALLS = ["pb", "gb", "ub", "rb", "mb", "pb"];
 
 /** Faixas de raridade do bioma (BiomePoolTier), na mesma ordem do jogo. */
 export const RARITY_LABELS = lazy(["Comum", "Incomum", "Raro", "Super raro", "Ultra raro", "Chefe", "Chefe raro", "Chefe super raro", "Chefe ultra raro"]);
