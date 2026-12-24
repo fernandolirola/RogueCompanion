@@ -16,20 +16,23 @@ export type DexView = "mons" | "eggs";
 
 const DEX_FILTERS: Array<{ id: DexFilter; label: string }> = lazy([
   { id: "all", label: "Todos" },
-  { id: "uncaught", label: "Não capturados" },
+  { id: "hunt", label: "Lista de caça" },
+  { id: "canBuy", label: "Passiva pronta" },
+  { id: "nearPassive", label: "Quase na passiva" },
+  { id: "uncaught", label: "Faltando" },
   { id: "noShiny", label: "Sem shiny" },
-  { id: "hunt", label: "Na lista de caça" },
-  { id: "canBuy", label: "Passiva pronta para liberar" },
-  { id: "nearPassive", label: "Passiva quase pronta" },
-  { id: "passiveLocked", label: "Passiva bloqueada" },
-  { id: "pokerus", label: "Com Pokérus hoje" },
+  { id: "passiveLocked", label: "Sem passiva" },
+  { id: "pokerus", label: "Com Pokérus" },
 ]);
 
 const SORTS: Array<{ id: DexSort; label: string }> = lazy([
   { id: "dex", label: "Número" },
   { id: "ivs", label: "IVs" },
-  { id: "candy", label: "Mais perto da passiva" },
+  { id: "candy", label: "Perto da passiva" },
 ]);
+
+/** Ficam na lista mesmo vazios, senão ninguém descobre que existem. */
+const ALWAYS: DexFilter[] = ["all", "hunt", "canBuy"];
 
 const PAGE = 60;
 
@@ -180,7 +183,7 @@ export function renderDex(rows: DexRow[], filter: DexFilter, query: string, page
   const sub = `<div class="dx-views" role="group" aria-label="${tx("Parte da Dex")}"><button type="button" data-view="mons" aria-pressed="${view === "mons"}">Pokémon</button><button type="button" data-view="eggs" aria-pressed="${view === "eggs"}">${tx("Ovos")}<small>${eggs.length}</small></button></div>`;
   if (view === "eggs") return `<div class="dx-bar">${sub}</div>${eggView(eggs, rows, eggState, assets)}`;
   const pick = (kind: string, label: string, opts: { id: string; label: string }[], on: string) => `<label class="dx-pick"><span>${label}</span><select data-dex="${kind}">${opts.map((o) => `<option value="${o.id}"${o.id === on ? " selected" : ""}>${o.label}</option>`).join("")}</select></label>`;
-  const filters = DEX_FILTERS.map((f) => ({ f, n: filterDex(rows, f.id).length })).filter(({ f, n }) => n > 0 || f.id === "all" || f.id === filter).map(({ f, n }) => ({ id: f.id, label: `${f.label} (${n})` }));
+  const filters = DEX_FILTERS.map((f) => ({ f, n: filterDex(rows, f.id).length })).filter(({ f, n }) => n > 0 || ALWAYS.includes(f.id) || f.id === filter).map(({ f, n }) => ({ id: f.id, label: `${f.label} (${n})` }));
   const head = `<div class="dx-bar">${sub}`
     + `<input type="search" class="dex-search" placeholder="${tx("Buscar Pokémon ou evolução")}" aria-label="${tx("Buscar por nome do starter ou da evolução")}" value="${esc(query)}">`
     + `<div class="dx-row2">${pick("filter", tx("Mostrar"), filters, filter)}${pick("sort", tx("Ordenar"), SORTS.map((x) => x), sort)}</div></div>`
@@ -190,7 +193,7 @@ export function renderDex(rows: DexRow[], filter: DexFilter, query: string, page
   }
   const q = fold(query.trim());
   const list = sortDex(filterDex(rows, filter).filter((r) => !q || fold(r.name).includes(q) || evoMatch(r, q) !== undefined), sort);
-  if (!list.length) return head + `<div class="empty">${tx("Nenhum Pokémon com esse filtro.")}</div>`;
+  if (!list.length) return head + `<div class="empty">${q ? tx("Nenhum Pokémon com esse filtro.") : filter === "hunt" ? tx("Sua lista de caça está vazia. Abra um Pokémon e toque em ☆ Caçar.") : filter === "canBuy" ? tx("Nenhuma passiva pronta ainda. Ordene por Perto da passiva para ver as próximas.") : tx("Nenhum Pokémon com esse filtro.")}</div>`;
   const pages = Math.ceil(list.length / PAGE);
   const p = Math.min(Math.max(0, page), pages - 1);
   const slice = list.slice(p * PAGE, p * PAGE + PAGE);

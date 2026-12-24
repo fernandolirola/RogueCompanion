@@ -29,6 +29,14 @@ function routeRow(kind: string, tip: string, r: Route | null, extra = ""): strin
 }
 
 
+/** Caminho até o bioma, dentro do cartão dele. */
+function routeFold(r: SheetRoutes | undefined, open: boolean): string {
+  if (!r) return "";
+  return `<details class="bm-route"${open ? " open" : ""}><summary title="${tx("Rotas do modo Clássico saindo de Town. O número no fim é a onda em que você chega. Ligações tracejadas só aparecem às vezes.")}"><span>${tx("Como chegar")}</span><span class="rt-reach" title="${tx`Chance de passar por ${esc(biomeName(r.biome))} numa run sem Mapa`}">${fmtPct(r.reachWithoutMap)}</span></summary>`
+    + routeRow(tx("Mapa"), tx("Com Mapa: você escolhe o próximo bioma entre os que aparecerem"), r.withMap, r.withMap && r.withMap.chance < 0.999 ? tx`. Ligações aparecem ${fmtPct(r.withMap.chance)} das vezes` : "")
+    + routeRow(tx("Sorte"), tx("Sem Mapa: caminho mais provável"), r.withoutMap, r.withoutMap ? tx`. Este caminho sai ${fmtPct(r.withoutMap.chance)} das vezes` : "") + `</details>`;
+}
+
 /** Bloco do "O que falta": rótulo, contagem e o visual. */
 function tile(label: string, done: number, total: number, body: string, tip = "", wide = false): string {
   return `<div class="pg${wide ? " wide" : ""}${done >= total ? " full" : ""}"${tip ? ` title="${esc(tip)}"` : ""}><div class="pg-h"><span>${label}</span><b>${done}/${total}</b></div>${body}</div>`;
@@ -37,7 +45,7 @@ function tile(label: string, done: number, total: number, body: string, tip = ""
 const names = (l: [boolean, string, string][]) => `<ul class="pg-n">${l.map(([on, name, what]) => `<li class="${on ? "on" : ""}" title="${esc(`${name ? `${name}\n` : ""}${what}${on ? "" : ` ${tx("(falta)")}`}`)}"><i>${on ? "✓" : ""}</i><span>${esc(name || what)}</span></li>`).join("")}</ul>`;
 const dot = (on: boolean, cls = "", tip = "", text = "") => `<i class="pg-d${on ? " on" : ""}${cls ? ` ${cls}` : ""}"${tip ? ` title="${esc(tip)}"` : ""}>${text}</i>`;
 
-function progressHtml(d: SpeciesDetail): string {
+function progressHtml(d: SpeciesDetail, candyEgg = true): string {
   const c = d.caughtAttr;
   const got = c !== 0n;
   // Captura: capturado, shiny 1-3 nas cores do jogo e gêneros (bits de DexAttr).
@@ -71,7 +79,7 @@ function progressHtml(d: SpeciesDetail): string {
   h += tile(tx("Golpes de ovo"), eggs, 4, names([0, 1, 2, 3].map((k) => [(d.eggMoves & (1 << k)) !== 0, d.eggNames?.[k] ?? "", k === 3 ? tx("Golpe de ovo raro") : tx`Golpe de ovo ${k + 1}`])));
   h += tile(tx("Custo"), red, 2, `<div class="pg-t">${d.cost !== null ? tx`Custa ${d.cost} pontos` : ""}</div><small class="meta">${red === 2 ? tx("Não dá para baixar mais") : red ? tx("Dá para baixar mais 1 vez") : tx("Dá para baixar 2 vezes")}</small>`);
 
-  if (d.candyEggs) {
+  if (d.candyEggs && candyEgg) {
     const e = d.candyEggs, price = EGG[baseCost(d.cost, d.valueReduction) - 1], chance = candyShiny(e.shiny);
     const tip = [tx`Ovo desta espécie, comprado com doces. Habilidade oculta: 1 em 8. Golpe de ovo raro: 1 em ${RARE_MOVE.boosted[eggTier(d.rootId)]}`,
       tx`${e.shiny} ovos de doce desde o último shiny. Shiny garantido em até ${candyShinyLeft(e.shiny)}`,
@@ -119,10 +127,13 @@ function sightingHtml(c: BiomeChance): string {
     + stat(c.pPass, tx("passagem"), tx("Chance de ver ao menos uma vez passando pelo bioma")) + `</div>`;
 }
 
+/** Falta algum shiny do nível caçado. */
+const shinyLeft = (d: SpeciesDetail, target: ShinyTarget): boolean => { const m = missingTiers(d.caughtAttr, d.variants); return target ? m.includes(target) : m.length > 0; };
+
 /** Escolha da caça e, para shiny, o que cada caminho rende. */
 function huntHtml(d: SpeciesDetail, target: ShinyTarget | null, rate: number | null, chances: BiomeChance[] | null): string {
   const opt = (id: string, on: boolean, label: string, tip: string, done = false) => `<button type="button" data-hunt-goal="${id}" aria-pressed="${on}" title="${esc(tip)}"${done ? ' class="done"' : ""}>${label}</button>`;
-  const missing = missingTiers(d.caughtAttr, d.variants), n = (x: number) => x.toLocaleString(locale());
+  const n = (x: number) => x.toLocaleString(locale());
   let h = `<section class="hunt-box"><div class="seg hunt-seg" role="group" aria-label="${tx("O que você caça")}">${opt("any", target === null, tx("Qualquer um"), tx("Avisa sempre que ele aparecer"))}`
     + `${opt("0", target !== null, tx("✦ Só shiny"), tx("Avisa só quando ele aparecer shiny"))}</div>`;
   if (target === null) return h + `</section>`;
@@ -130,13 +141,13 @@ function huntHtml(d: SpeciesDetail, target: ShinyTarget | null, rate: number | n
     h += `<div class="seg hunt-seg tiers" role="group" aria-label="${tx("Nível do shiny")}">${opt("0", target === 0, tx("Faltam"), tx("Qualquer nível de shiny que você ainda não tem"))}`
       + ([1, 2, 3] as const).filter((t) => d.variants[t - 1]).map((t) => opt(String(t), target === t, `<i class="s${t}">✦</i>${t}${tierDone(d.caughtAttr, t) ? " ✓" : ""}`, tierDone(d.caughtAttr, t) ? tx`Você já tem o shiny ${t}` : tx`Só o shiny ${t}`, tierDone(d.caughtAttr, t))).join("") + `</div>`;
   }
-  if (target ? !missing.includes(target) : !missing.length) return h + `<p class="hunt-ok">${target ? tx`✓ Você já tem o shiny ${target}.` : tx("✓ Você já tem todos os shinies dele.")}</p></section>`;
+  if (!shinyLeft(d, target)) return h + `<p class="hunt-ok">${target ? tx`✓ Você já tem o shiny ${target}.` : tx("✓ Você já tem todos os shinies dele.")}</p></section>`;
   const wild = rate === null ? null : wildOdds(rate, hitShare(target, d.caughtAttr, d.variants), chances), e = d.candyEggs;
   const row = (icon: string, name: string, main: string, sub: string, tip: string, best = false) => `<div class="hunt-way${best ? " best" : ""}" title="${esc(tip)}"><span class="hw-i" aria-hidden="true">${icon}</span><div><b>${name}</b><small>${sub}</small></div><strong>${main}</strong></div>`;
   const inWild = !!chances?.some((c) => c.pWild > 0);
   if (e) {
     const price = EGG[baseCost(d.cost, d.valueReduction) - 1], left = candyShinyLeft(e.shiny);
-    h += row("🥚", tx("Ovo de doce"), tx`1 em ${n(Math.max(1, Math.round(1 / candyShiny(e.shiny))))}`, `${tx`Shiny garantido em até ${left} ovos (${n(left * price)} doces)`}. ${tx`Você tem ${n(d.candyCount)}`}`,
+    h += row("🥚", tx("Ovo de doce"), tx`1 em ${n(Math.max(1, Math.round(1 / candyShiny(e.shiny))))}`, `${tx`Shiny garantido em até ${left} ovos (${n(left * price)} doces)`}. ${tx`Você tem ${n(d.candyCount)}`}${e.missing ? `<br>${candyVariantLeft(e.variant) === 1 ? tx("Variante que falta: no próximo shiny") : tx`Variante que falta: em até ${candyVariantLeft(e.variant)} shinies`}` : ""}`,
       tx("Chance de shiny por ovo desta espécie, comprado com os doces dela") + (e.missing ? `\n${tx`Um nível que falta é garantido em até ${candyVariantLeft(e.variant)} shinies de doce`}` : ""), true);
   }
   if (wild && inWild) h += row("🌿", tx("Na natureza"), tx`1 em ${n(wild.perMeet)}`, `${tx`Em ${biomeName(wild.biome!)}: 1 a cada ${n(wild.perBattle!)} batalhas`}${d.seenCount ? `. ${tx`Você já viu ${n(d.seenCount)}`}` : ""}`,
@@ -164,20 +175,11 @@ export function renderSheet(
     ? `<p class="meta">${tx("Os biomas aparecem quando o jogo carregar um bioma (na tela de título ou numa run).")}</p>`
     : !chances.length
       ? `<p class="meta">${tx("Não aparece na natureza em nenhum bioma. Pode vir de ovos, eventos ou outras fontes.")}</p>`
-      : `<ul class="bm-list">${chances.slice(0, 6).map((c) => `<li class="card bm">${sightingHtml(c)}</li>`).join("")}</ul>`;
-
-  const routeHtml = routes.length
-    ? `<section><h2 title="${tx("Rotas do modo Clássico saindo de Town. O número no fim é a onda em que você chega. Ligações tracejadas só aparecem às vezes.")}">${tx("Rotas")}</h2>${routes.map((r) => `<details class="card bm-route"${r === routes[0] ? " open" : ""}>`
-      + `<summary><span class="bm-name">${esc(biomeName(r.biome))}</span><span class="rt-reach" title="${tx`Chance de passar por ${esc(biomeName(r.biome))} numa run sem Mapa`}">${fmtPct(r.reachWithoutMap)}</span></summary>`
-      + routeRow(tx("Mapa"), tx("Com Mapa: você escolhe o próximo bioma entre os que aparecerem"), r.withMap, r.withMap && r.withMap.chance < 0.999 ? tx`. Ligações aparecem ${fmtPct(r.withMap.chance)} das vezes` : "")
-      + routeRow(tx("Sorte"), tx("Sem Mapa: caminho mais provável"), r.withoutMap, r.withoutMap ? tx`. Este caminho sai ${fmtPct(r.withoutMap.chance)} das vezes` : "")
-      + `</details>`).join("")}</section>`
-    : "";
+      : `<ul class="bm-list">${chances.slice(0, 6).map((c, i) => `<li class="card bm">${sightingHtml(c)}${routeFold(routes.find((r) => r.biome === c.biome), i === 0)}</li>`).join("")}</ul>`;
 
   const whereSec = `<section><h2 title="${tx("Chances sem contar a sorte (Luck)")}\n${tx("Em ondas altas pode vir já evoluído")}">${tx("Onde encontrar")}</h2>${where}</section>`;
-  const todoSec = `<section><h2>${tx("O que falta")}</h2>${progressHtml(d)}</section>`;
+  const todoSec = `<section><h2>${tx("O que falta")}</h2>${progressHtml(d, !(hunting && target !== null && shinyLeft(d, target)))}</section>`;
   if (hunting) h += huntHtml(d, target, rate, chances);
-  h += goal + evolutionHtml(d.line, assets);
-  h += caught ? todoSec + whereSec + routeHtml : whereSec + routeHtml + todoSec;
+  h += goal + (caught ? todoSec + evolutionHtml(d.line, assets) + whereSec : whereSec + todoSec + evolutionHtml(d.line, assets));
   return h + `</div>`;
 }
