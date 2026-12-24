@@ -40,9 +40,10 @@ export function natureEffect(n: number): { up: number; down: number } | null {
 }
 
 /** DexAttr (src/enums/dex-attr.ts), os bits de caughtAttr. As formas são 128 << índice. */
-export const DEX_SHINY_BIT = 2n, DEX_MALE_BIT = 4n, DEX_FEMALE_BIT = 8n, DEX_VARIANT2_BIT = 32n, DEX_VARIANT3_BIT = 64n, DEX_FORM_FIRST_BIT = 128n;
+export const DEX_SHINY_BIT = 2n, DEX_MALE_BIT = 4n, DEX_FEMALE_BIT = 8n, DEX_VARIANT1_BIT = 16n, DEX_VARIANT2_BIT = 32n, DEX_VARIANT3_BIT = 64n, DEX_FORM_FIRST_BIT = 128n;
 export const DEX_GENDER_BITS = DEX_MALE_BIT | DEX_FEMALE_BIT;
-export const DEX_VARIANT_BITS = DEX_VARIANT2_BIT | DEX_VARIANT3_BIT;
+/** Cada variante é marcada à parte: pegar a 3 não marca a 2 nem a 1. O bit da 1 também vem de qualquer captura comum. */
+export const DEX_VARIANT_BITS = DEX_VARIANT1_BIT | DEX_VARIANT2_BIT | DEX_VARIANT3_BIT;
 
 export const PHASE = {
   waveStart: "NewBattlePhase",

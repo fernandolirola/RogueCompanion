@@ -6,6 +6,11 @@ import { damageFor } from "./damage";
 import { compareWithDex, ownedLine, type DexCompare } from "./dex-compare";
 import { canUseHidden, hiddenState, redact, redactMon, type Settings, type Tab } from "./redact";
 import { entries } from "./lookahead";
+import type { EggState } from "./eggs";
+import { DAILY_MODE_ID } from "./constants";
+import type { Forecast } from "./forecast";
+import { fromHere, planDaily, type DailyPlan } from "./daily";
+import { dailySection } from "./ui/tab-daily";
 import { canBeCaught, catchKeep, recommend, refine, risks, threats, withCover } from "./recommend";
 import { guessUsedReward, heldWarning, scoreRewards } from "./rewards";
 import { createTracker } from "./run-tracker";
@@ -82,8 +87,7 @@ function createLoop(deps: LoopDeps) {
   const tracker = createTracker();
   const past = deps.pastRuns;
   tracker.resumeFrom(past);
-  const openRun = past.length && past[past.length - 1].endedAt === null ? past.pop()! : null;
-  let savedWaves = openRun ? openRun.waves.length : 0;
+  let savedWaves = "";
   // Assinatura da Dex: o texto é grande, então as outras chaves usam só o número da versão (0 = ainda não lida).
   let dexDataSig = "", dexVer = 0;
   const lastSig: Partial<Record<Tab, string>> = {};
@@ -193,6 +197,7 @@ function createLoop(deps: LoopDeps) {
     return learnCache.advice;
   };
   let eggs: EggInfo[] = [];
+  let eggState: EggState | null = null;
   let pokerus: number[] = [];
   let eggsOpen = false;
   const teamOf = (party: MonSnap[]) => (party.length ? analyzeTeam(party, (def, t) => adapter.effectiveness(def.uid, t, -1)) : null);
@@ -259,6 +264,7 @@ function createLoop(deps: LoopDeps) {
       for (const r of dexRows) r.evos = evos.get(r.speciesId);
       dexAt = now;
       eggs = adapter.readEggs();
+      eggState = adapter.readEggState();
       pokerus = adapter.readPokerus();
       const dataSig = dexRows.map((r) => `${r.speciesId}:${r.caughtAttr}:${r.natureAttr}:${r.abilityAttr}:${r.passiveAttr}:${r.candyCount}:${r.valueReduction ?? 0}:${r.ivs.join(".")}`).join("|");
       if (dataSig !== dexDataSig) { dexDataSig = dataSig; dexVer++; }
@@ -294,8 +300,8 @@ function createLoop(deps: LoopDeps) {
       dexState.open = null;
     }
     const candy = candyMemo([dexVer], () => candyPlan(dexRows, adapter.readSpeciesLines()));
-    const sig = JSON.stringify([dexState, dexVer, hunt, eggs, eggsOpen, pokerus, artOn && artVer]);
-    draw("dex", sig, () => renderDex(dexRows, dexState.filter, dexState.query, dexState.page, dexState.sort, assets, eggs, eggsOpen, artMap, candy));
+    const sig = JSON.stringify([dexState, dexVer, hunt, eggs, eggState, Math.floor(now / 864e5), eggsOpen, pokerus, artOn && artVer]);
+    draw("dex", sig, () => renderDex(dexRows, dexState.filter, dexState.query, dexState.page, dexState.sort, assets, eggs, eggsOpen, artMap, candy, eggState));
     wantArts();
   };
 
@@ -351,6 +357,38 @@ function createLoop(deps: LoopDeps) {
     if (next) { next.focus(); next.setSelectionRange(next.value.length, next.value.length); }
   });
   bindRunActions(panel.body("run"), () => tracker.current(), () => past);
+  panel.body("run").addEventListener("click", (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>("[data-daily]");
+    if (!b) return;
+    panel.updateSettings({ dailyReveal: b.dataset.daily === "1" });
+    tick();
+  });
+
+  // Previsão da Daily: uma onda por vez, só nas telas paradas, para não travar o jogo.
+  const FORECAST_GAP_MS = 40;
+  let forecast: { key: string; run: Forecast | null } | null = null, forecastTimer = false;
+  const dailyMemo = memoLast<DailyPlan | null>();
+  const calm = () => { const p = adapter.readPhase(); return p === "CommandPhase" || p === PHASE.rewards; };
+  const pumpForecast = () => {
+    forecastTimer = false;
+    const f = forecast?.run;
+    if (!f || f.ready || !deps.getSettings().dailyReveal) return;
+    if (calm()) f.step();
+    if (!f.ready) { forecastTimer = true; setTimeout(pumpForecast, calm() ? FORECAST_GAP_MS : 500); } else tick();
+  };
+  const dailyNow = (party: MonSnap[], team: ReturnType<typeof teamNow>): { ready: boolean; plan: DailyPlan | null } => {
+    const here = adapter.readBiomeId(), key = adapter.forecastKey();
+    const lost = () => !!forecast?.run?.ready && here != null && forecast.run.paths.length > 0 && !fromHere(forecast.run.paths, lastWave, here);
+    if (calm() && lastWave < 50 && (!forecast || forecast.key !== key || lost())) forecast = { key, run: adapter.startForecast() };
+    const f = forecast?.run;
+    if (f && !f.ready && !forecastTimer) { forecastTimer = true; setTimeout(pumpForecast, FORECAST_GAP_MS); }
+    if (!f?.ready) return { ready: lastWave >= 50, plan: null };
+    const plan = dailyMemo([f, lastWave, here, party.map((m) => [m.uid, m.speciesId, m.moves.map((x) => x.id).join()].join(":")).join("|")], () => {
+      const paths = here == null ? null : fromHere(f.paths, lastWave, here);
+      return paths ? planDaily(paths, party, team, linesNow(), lastWave) : null;
+    });
+    return { ready: true, plan };
+  };
   const ADD_FAIL = {
     full: tx("o time já tem 6"), points: tx("faltam pontos"), refused: tx("o jogo recusou (desafio ou Pokémon não capturado)"), busy: tx("feche o menu aberto no jogo e tente de novo"),
   } as const;
@@ -533,7 +571,8 @@ function createLoop(deps: LoopDeps) {
       prevPhase = phase;
 
       const ended = tracker.observe(phase, battle, reward, adapter.readFaint() ?? null);
-      if (ended) { past.push(ended); deps.saveRun(ended); savedWaves = 0; }
+      if (ended) { past.push(ended); deps.saveRun(ended); savedWaves = ""; }
+      for (const r of tracker.takeParked()) { past.push(r); deps.saveRun(r); }
       const lastThrow = adapter.watchCapture() ?? null;
       if (lastThrow && lastThrow.result === "failed" && !missSeen.has(lastThrow)) {
         missSeen.add(lastThrow);
@@ -542,6 +581,8 @@ function createLoop(deps: LoopDeps) {
       }
       const threw = tracker.noteCapture(lastThrow);
       const cur = tracker.current();
+      const again = cur ? past.findIndex((r) => r.id === cur.id) : -1;
+      if (again >= 0) past.splice(again, 1);
       if (cur) {
         // Conferir previsões nunca pode derrubar o painel.
         try {
@@ -549,7 +590,8 @@ function createLoop(deps: LoopDeps) {
           if (recorder.observe(phase, battle, adapter.readTurnLog() ?? null, allow, acc)) cur.acc = acc;
         } catch (e) { console.warn("[RogueCompanion] conferência", e); }
       }
-      if (cur && (threw || cur.waves.length !== savedWaves)) { savedWaves = cur.waves.length; deps.saveRun(cur); }
+      const waveKey = cur ? `${cur.id}:${cur.waves.length}` : "";
+      if (cur && (threw || waveKey !== savedWaves)) { savedWaves = waveKey; deps.saveRun(cur); }
 
       panel.setBadge("run", cur ? String(cur.reachedWave) : null);
       panel.setBadge("rewards", inRewards ? "●" : null);
@@ -716,10 +758,12 @@ function createLoop(deps: LoopDeps) {
         const items = party.map((m) => ({ mon: m, items: (held[m.uid] ?? []).map((it) => ({ ...it, warn: heldWarning(it, m, lines) })) }));
         const sets = ideal.request(party, (uid) => adapter.readRelearn(uid), runCtx());
         const fights = cur ? fightsNow(cur, party) : [];
+        const reveal = s.dailyReveal, inDaily = !!cur && lastModeId === DAILY_MODE_ID && lastWave > 0 && party.length > 0;
+        const daily = inDaily ? { wave: lastWave, reveal, ...(reveal ? dailyNow(party, team) : { ready: true, plan: null }) } : null;
         const warned = items.flatMap((r) => r.items.filter((it) => it.warn).map((it) => ({ mon: r.mon, item: it.name, warn: it.warn! })));
         const warns = new Map(items.map((r) => [r.mon.uid, r.items.filter((it) => it.warn).map((it) => `${it.name}: ${it.warn}`)]));
-        draw("run", JSON.stringify([cur, past.length, team, evos, catches, teras, items, sets, fights]), () => renderRun(cur, past, assets, {
-          now: todoSection(runTodos(assets, sets.list, warned, catches), sets.pending > 0) + fightsSection(fights, assets)
+        draw("run", JSON.stringify([cur, past.length, team, evos, catches, teras, items, sets, fights, daily]), () => renderRun(cur, past, assets, {
+          now: (daily ? dailySection(daily, assets) : "") + todoSection(runTodos(assets, sets.list, warned, catches), sets.pending > 0) + fightsSection(fights, assets)
             + teamSection(team, assets, { party, kos: cur?.kos, faints: cur?.faints, warns, evos, catches, teras }),
           more: setsSection(sets, assets) + heldSection(items, assets) + accuracySection(sumAccuracy([...past.map((r) => r.acc), cur?.acc]), [...past, ...(cur ? [cur] : [])].flatMap((r) => r.throws ?? [])),
         }));

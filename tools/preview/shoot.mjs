@@ -22,7 +22,6 @@ const { scenes, CSS } = await import(pathToFileURL(bundle).href);
 const SKIN = "https://pokerogue.net/images/ui/windows/window_1.png";
 const tabs = (on) => ["Battle", "Run", "Dex", "Rewards"].map((t) => `<button role="tab"${t === on ? ' aria-selected="true"' : ""}>${t}</button>`).join("");
 const page = (body, tab) => `<!doctype html><html><head><meta charset="utf-8">
-<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
 <style>@font-face{font-family:"emerald";src:url(https://pokerogue.net/fonts/pokemon-emerald-pro.ttf)}html,body{margin:0;background:#000}</style></head><body>
 <div id="h" style="--win-img:url(${SKIN});--win-e:#C73625;--win-i:#7A3033;--win-c:#362D3E"></div>
 <script>const r=document.getElementById("h").attachShadow({mode:"open"});r.innerHTML=${JSON.stringify(`<style>${CSS}</style><aside class="rc${/class="MINI/.test(body) ? ` mini${/class="MINI float/.test(body) ? " float" : ""}` : ""}"><div class="top"><header><div class="logo">Rogue<span>Companion</span></div><span class="dot on"></span><div class="tools"><button class="gear">⚙</button></div></header><nav role="tablist">${tabs(tab)}</nav></div>${/class="MINI/.test(body) ? `<div class="mini-bar"><div class="mini-list">${body.replace(/^.*?class="MINI[^>]*>|<\/div>$/g, "")}</div><button class="gear">▣</button></div>` : `<div role="tabpanel" id="rc-body-battle">${body}</div>`}</aside>`)};</script></body></html>`;

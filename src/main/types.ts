@@ -222,6 +222,10 @@ export type SpeciesDetail = {
   variants: [boolean, boolean, boolean];
   caughtAttr: bigint; natureAttr: bigint; ivs: number[];
   abilityAttr: number; passiveAttr: number; eggMoves: number; valueReduction: number; candyCount: number; cost: number | null;
+  /** Nomes dos 4 golpes de ovo e das habilidades (1, 2 e oculta), para a ficha. */
+  eggNames?: string[]; abilityNames?: string[];
+  /** Ovos de doce desta espécie: contador sem shiny, contador de shinies sem variante nova, e se ainda falta variante. */
+  candyEggs?: { shiny: number; variant: number; missing: boolean };
 };
 
 /** Evolução por nível lida da tabela do jogo: espécie alvo, nível e se tem condição extra (amizade, hora, item segurado...). */
@@ -242,6 +246,13 @@ export type StarterInfo = {
 
 /** Tela de seleção: pontos da run e desafios ativos (Challenges: 0 geração, 1 tipo, 2 custo máximo menor). */
 export type StarterScreen = { modeId: number | null; budget: number; party: number[]; challenges: { id: number; value: number }[]; starters: StarterInfo[] };
+
+/** Inimigo de uma onda futura da Daily. variant: 0 ou a variante shiny de 1 a 3. */
+export type DailyMon = { mon: MonSnap; variant: number; bst: number; caught: boolean };
+/** unsure: um item seu pode trocar o inimigo desta onda. */
+export type DailyWave = { wave: number; biome: number; double: boolean; trainer: string | null; mons: DailyMon[]; unsure?: boolean };
+/** Trecho da Daily num bioma: ondas de from a to e os biomas que podem vir depois. */
+export type DailyPath = { from: number; to: number; biome: number; waves: DailyWave[]; next: number[] };
 
 export type EggInfo = { hatchWaves: number; speciesId: number | null; tier: number };
 

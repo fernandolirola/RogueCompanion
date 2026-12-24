@@ -90,7 +90,7 @@ export function scenes(): Record<string, string> {
   const rows: DexRow[] = [row(1, "Bulbasaur", [11, 3], true, { pokerus: true }), row(4, "Charmander", [9], true, { caughtAttr: 131n, candyCount: 80 }), row(7, "Squirtle", [10], true, { hunted: true }),
     row(25, "Pikachu", [12], true, { passiveAttr: 1 }), row(63, "Abra", [13], false), row(66, "Machop", [1], true), row(74, "Geodude", [5, 4], false), row(92, "Gastly", [7, 3], true), row(147, "Dratini", [15], false, { hunted: true }), row(246, "Larvitar", [5, 4], true)];
   const sp: SpeciesDetail = { rootId: 60, name: "Poliwag", iconKey: "Poliwag", iconFrame: "", types: [10], line: [{ id: 60, name: "Poliwag", from: null, caught: true, iconKey: "Poliwag" }, { id: 61, name: "Poliwhirl", from: 60, level: 25, caught: true, iconKey: "Poliwhirl" }, { id: 62, name: "Poliwrath", from: 61, level: 1, how: "Using a Water Stone", caught: false, iconKey: "Poliwrath" }, { id: 186, name: "Politoed", from: 61, level: 1, how: "Using a Linking Cord", caught: true, iconKey: "Politoed" }],
-    forms: [], malePercent: 50, hasAbility2: false, hasHidden: true, variants: [true, true, true], caughtAttr: 129n, natureAttr: 0n, ivs: [20, 31, 12, 25, 18, 31], abilityAttr: 1, passiveAttr: 0, eggMoves: 1, valueReduction: 0, candyCount: 22, cost: 4 };
+    forms: [], malePercent: 50, hasAbility2: false, hasHidden: true, variants: [true, true, true], caughtAttr: 129n, natureAttr: 0n, ivs: [20, 31, 12, 25, 18, 31], abilityAttr: 1, passiveAttr: 0, eggMoves: 1, valueReduction: 0, candyCount: 22, cost: 4, candyEggs: { shiny: 17, variant: 4, missing: true } };
   const sheet = renderSheet(sp, [{ group: "a", label: "x", done: true }, { group: "a", label: "y", done: false }], [
     { biome: 8, forms: [], pWild: 0.034, pBoss: 0, pPass: 0.21 }, { biome: 14, forms: [], pWild: 0.012, pBoss: 0.05, pPass: 0.09 }], [], assets, true);
   const off = (name: string, delta: number, iv: number, o: Partial<GtsOffer> = {}): GtsOffer => ({ mon: mon({ name, nature: 3 }), score: delta, best: false, finalName: name, finalBst: 500 + delta, ivSum: iv, fit: null, strongFit: false, reasons: [], natureVerdict: null, ...o });
@@ -160,7 +160,7 @@ export function scenes(): Record<string, string> {
       cal: { ko: [[30, 21.4, 19]], win: [[18, 13.2, 14]], foe: [[35, 19.8, 22]] },
       by: { "m:Knock Off": [5, 1.6], "d:Multiscale": [4, -2.6], "j:EVIOLITE": [3, -0.6], "w:2": [6, 0.1] } },
       Array.from({ length: 26 }, (_, i) => ({ chance: 0.62, caught: i < 9, ball: i % 3 }))),
-    dex: renderDex(rows, "all", "", 0, "dex", assets, [{ hatchWaves: 3, speciesId: 147, tier: 2 }]), sheet,
+    dex: renderDex(rows, "all", "", 0, "dex", assets, [{ hatchWaves: 3, speciesId: 147, tier: 2 }], true, null, [], { pity: [0, 6, 41, 187], fresh: [2, 9, 4, 1], vouchers: [7, 2, 0, 1], held: 1 }), sheet,
     rewards, run: renderRun(cur, past, assets, parts), sets, last: renderRun(null, past, assets),
     single: renderBattle(base(single, singlePicks, { threats, risks, dex: new Map([[cop.uid, cmp([tx("Shiny novo")])]]) })).html,
     duo: renderBattle(base(duo, duoPicks, { threats: duoThreats, catchCtx, teamFit: new Map([[ex.uid, `${tx`No lugar de ${up.out.name}`} | ${swapLines(up).slice(1).join("\n")}`]]), dex: new Map([[cop2.uid, cmp([tx("Espécie nova")])]]), keep: new Set([ex.uid]) })).html,

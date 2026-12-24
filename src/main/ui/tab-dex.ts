@@ -3,6 +3,7 @@ import { DEX_SHINY_BIT, passiveCandyCost, sum, PASSIVE_UNLOCKED_BIT } from "../c
 import type { CandyPick } from "../candy";
 import type { CardArt } from "../bridge-client";
 import type { DexEntry, EggInfo } from "../types";
+import { MAX_EGGS, PITY, dayLegend, freshLeft, missingByTier, nextMissing, pityLeft, type EggState } from "../eggs";
 import type { Assets } from "./assets";
 import { STAT_LABELS, artVars, esc, plural } from "./text";
 
@@ -140,24 +141,48 @@ function pokerusStrip(rows: DexRow[], assets?: Assets): string {
 
 const EGG_TIERS = lazy(["Comum", "Raro", "Épico", "Lendário", "Manaphy"]);
 
-function eggSection(eggs: EggInfo[], rows: DexRow[], open: boolean): string {
-  if (!eggs.length) return "";
+const TIER_KEYS = lazy(["Comuns", "Raros", "Épicos", "Lendários"]);
+const VOUCHERS = lazy(["Vale de 1 ovo", "Vale Plus, 5 ovos", "Vale Premium, 10 ovos", "Vale Gold, 25 ovos"]);
+const inEggs = (n: number) => (n === 1 ? tx("no próximo") : tx`em até ${n}`);
+
+/** Garantias por nível, lendário do dia, vales e máquinas. */
+function eggOdds(st: EggState, rows: DexRow[], assets?: Assets): string {
+  const now = Date.now(), byId = new Map(rows.map((r) => [r.speciesId, r])), missing = missingByTier(rows);
+  const line = [3, 2, 1, 0].map((t) => {
+    const left = t ? pityLeft(t, st.pity[t]) : 0, fresh = freshLeft(st.fresh[t]);
+    const tip = !t ? "" : tx`${st.pity[t]} de ${PITY[t]} ovos sem um deste nível. A garantia troca o próximo ovo que sairia comum` + (t === 3 ? `. ${tx`Na máquina Legendary UP! cada ovo conta em dobro aqui: em até ${pityLeft(3, st.pity[3], true)}`}` : "");
+    const newTip = missing[t] ? tx`${Math.min(9, st.fresh[t])} de 9 ovos deste nível sem espécie nova. Depois disso o próximo traz uma que falta` : tx("Você já tem todos deste nível");
+    return `<div class="eg-r t${t}"><b>${TIER_KEYS[t]}</b><span title="${esc(tip)}">${t ? `<i class="pg-bar"><i style="width:${Math.min(100, (st.pity[t] / PITY[t]) * 100)}%"></i></i>${inEggs(left)}` : "-"}</span>`
+      + `<span title="${esc(newTip)}">${missing[t] ? inEggs(fresh) : "✓"}</span><span>${missing[t]}</span></div>`;
+  }).join("");
+  const mon = (id: number) => { const r = byId.get(id), ic = r && assets && r.iconKey ? assets.icon(r.iconKey, r.iconFrame ?? "") : "";
+    return `<button type="button" class="pkrs-mon${r && caught(r) ? "" : " un"}" data-root="${id}" aria-label="${tx`Abrir ficha de ${esc(r?.name ?? "?")}`}">${ic ? `<img src="${ic}" alt="">` : ""}${esc(r?.name ?? "?")}</button>`; };
+  const today = dayLegend(now), has = !!byId.get(today) && caught(byId.get(today)!), next = has ? nextMissing(now, (id) => !!byId.get(id) && !caught(byId.get(id)!)) : null;
+  const legend = `<div class="eg-leg" title="${tx("Máquina Legendary UP!. Metade dos ovos lendários dela traz o destaque do dia, que troca à meia-noite UTC")}"><span class="pkrs-cap">${tx("Lendário de hoje")}</span>${mon(today)}${has ? `<small>${tx("você já tem")}</small>` : ""}`
+    + (next ? `<span class="pkrs-cap">${next.days === 1 ? tx("Próximo que falta, amanhã") : tx`Próximo que falta, em ${next.days} dias`}</span>${mon(next.id)}` : "") + `</div>`;
+  const vouchers = `<div class="eg-leg"><span class="pkrs-cap">${tx("Vales")}</span>${[1, 5, 10, 25].map((n, i) => `<span class="eg-v${st.vouchers[i] ? " on" : ""}" title="${esc(VOUCHERS[i])}"><b>${st.vouchers[i]}</b> × ${n}🥚</span>`).join("")}</div>`;
+  const machines = `<ul class="eg-m"><li><b>Move UP!</b> ${tx("golpe de ovo raro: 1 em 12 nos comuns, contra 1 em 36")}</li><li><b>Legendary UP!</b> ${tx("lendário: 1 em 128, contra 1 em 256")}</li><li><b>Shiny UP!</b> ${tx("shiny: 1 em 64, contra 1 em 128")}</li></ul>`;
+  return `<div class="eg-t"><div class="eg-r eg-h"><span></span><span>${tx("Garantido")}</span><span>${tx("Espécie nova")}</span><span title="${tx("Starters deste nível que ainda faltam e saem nas máquinas")}">${tx("Faltam")}</span></div>${line}</div>${legend}${vouchers}${machines}`;
+}
+
+function eggSection(eggs: EggInfo[], rows: DexRow[], open: boolean, st: EggState | null, assets?: Assets): string {
+  if (!eggs.length && !(st && rows.length)) return "";
   const names = new Map(rows.map((r) => [r.speciesId, r.name]));
   const list = [...eggs].sort((a, b) => a.hatchWaves - b.hatchWaves).map((e) => {
     const name = e.speciesId !== null ? names.get(e.speciesId) : undefined;
     return `<span class="egg t${e.tier}" title="${tx`Ovo ${EGG_TIERS[e.tier] ?? ""}`}">🥚 ${name ? `${esc(name)}, ` : ""}<b>${e.hatchWaves}</b> ${e.hatchWaves === 1 ? tx("onda") : tx("ondas")}</span>`;
   }).join("");
-  return `<details class="more fold eggs" data-eggs${open ? " open" : ""}><summary>${tx`Ovos (${eggs.length})`}</summary><div class="egglist">${list}</div></details>`;
+  return `<details class="more fold eggs" data-eggs${open ? " open" : ""}><summary>${tx`Ovos (${eggs.length}/${MAX_EGGS})`}</summary>${list ? `<div class="egglist">${list}</div>` : ""}${st && rows.length ? eggOdds(st, rows, assets) : ""}</details>`;
 }
 
-export function renderDex(rows: DexRow[], filter: DexFilter, query: string, page = 0, sort: DexSort = "dex", assets?: Assets, eggs: EggInfo[] = [], eggsOpen = false, arts: Map<number, CardArt | null> | null = null, candy: CandyPick[] = []): string {
+export function renderDex(rows: DexRow[], filter: DexFilter, query: string, page = 0, sort: DexSort = "dex", assets?: Assets, eggs: EggInfo[] = [], eggsOpen = false, arts: Map<number, CardArt | null> | null = null, candy: CandyPick[] = [], eggState: EggState | null = null): string {
   const head = `<div class="dx-bar">`
     + `<div class="dx-filters" role="group" aria-label="${tx("Filtro da Dex")}">${DEX_FILTERS.map((f) => ({ f, n: filterDex(rows, f.id).length }))
       .filter(({ f, n }) => n > 0 || f.id === "all" || f.id === filter)
       .map(({ f, n }) => `<button type="button" class="chipbtn sm" data-filter="${f.id}" aria-pressed="${f.id === filter}" title="${esc(f.tip)}">${f.label}<small>${n}</small></button>`).join("")}</div>`
     + `<div class="dx-row2"><input type="search" class="dex-search" placeholder="${tx("Buscar")}" title="${tx("Nome do starter ou de uma evolução")}" aria-label="${tx("Buscar por nome do starter ou da evolução")}" value="${esc(query)}">`
     + `<div class="seg dx-sort" role="group" aria-label="${tx("Ordenar")}">${SORTS.map((s) => `<button type="button" data-sort="${s.id}" aria-pressed="${s.id === sort}" title="${esc(s.tip)}">${s.label}</button>`).join("")}</div></div></div>`
-    + pokerusStrip(rows, assets) + candyStrip(candy, assets) + eggSection(eggs, rows, eggsOpen);
+    + pokerusStrip(rows, assets) + candyStrip(candy, assets) + eggSection(eggs, rows, eggsOpen, eggState, assets);
   if (!rows.length) {
     return head + `<div class="empty">${tx("Não encontrei a lista de Pokémon do jogo. Abra a tela de seleção de Pokémon uma vez e volte aqui.")}</div>`;
   }

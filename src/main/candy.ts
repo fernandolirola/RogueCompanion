@@ -10,7 +10,8 @@ const REDUCTION: readonly (readonly [number, number])[] = [[25, 60], [25, 60], [
 export type CandyRow = { speciesId: number; name: string; iconKey?: string; iconFrame?: string; candyCount: number; passiveAttr: number; valueReduction?: number; cost: number | null };
 export type CandyPick = { id: number; name: string; iconKey: string; iconFrame: string; kind: "passive" | "cost"; have: number; need: number; power: number };
 
-const EGG: readonly number[] = [20, 20, 15, 12, 10, 8, 7, 6, 6, 5];
+/** Preço em doces de um ovo da espécie, por custo base. */
+export const EGG: readonly number[] = [20, 20, 15, 12, 10, 8, 7, 6, 6, 5];
 /** Amizade de doce: teto por custo (balance/starters.ts); cada batalha dá 3, ×3 no clássico. */
 const FRIEND_CAP: readonly number[] = [25, 50, 75, 100, 150, 200, 300, 450, 450, 600];
 const FRIEND_PER_BATTLE = 9;

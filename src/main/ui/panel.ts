@@ -40,6 +40,7 @@ export function parseBackup(raw: unknown): Partial<Settings> | null {
   if (typeof v.shinySound === "boolean") out.shinySound = v.shinySound;
   if (typeof v.catchSound === "boolean") out.catchSound = v.catchSound;
   if (typeof v.compact === "boolean") out.compact = v.compact;
+  if (typeof v.dailyReveal === "boolean") out.dailyReveal = v.dailyReveal;
   if (typeof v.cardArt === "boolean") out.cardArt = v.cardArt;
   if (v.sideWidth === null || isNum(v.sideWidth)) out.sideWidth = v.sideWidth as number | null;
   const r = v.floatRect as Record<string, unknown> | null | undefined;
@@ -91,17 +92,20 @@ export function mountPanel(opts: PanelOpts) {
       </div>
     </header>
     <div class="opts" id="rc-opts" hidden>
-      <div class="bk lang">Idioma <div class="seg" role="group" aria-label="Idioma"><button type="button" data-lang="en" lang="en">English</button><button type="button" data-lang="pt" lang="pt-BR">Português</button></div></div>
-      <label class="switch"><input type="checkbox" role="switch" id="rc-hidden"> Mostrar informação escondida</label>
-      <label class="switch"><input type="checkbox" role="switch" id="rc-sound"> Som quando aparecer shiny</label>
-      <label class="switch"><input type="checkbox" role="switch" id="rc-csound"> Som para captura boa</label>
-      <label class="switch" title="Baixa da pokemontcg.io a arte de uma carta de cada Pokémon que aparece na Dex"><input type="checkbox" role="switch" id="rc-cards"> Artes de cartas na Dex</label>
-      <span class="chip hidden-state off">Info escondida desligada</span>
-      <div class="bk"><button type="button" class="btn" data-act="export-settings">Exportar configurações</button><button type="button" class="btn" data-act="import-settings">Importar</button><button type="button" class="btn" data-act="clear-art" title="Apaga as artes guardadas; elas são baixadas de novo quando aparecerem">Limpar artes</button><input type="file" accept="application/json,.json" id="rc-import" hidden></div>
-      <div class="bk"><a class="btn upd" data-act="update" target="_blank" rel="noreferrer" hidden></a><button type="button" class="btn" data-act="check-update">Procurar atualização</button><span class="meta upd-msg" role="status"></span></div>
-      <div class="upd-steps" hidden><ol><li>Extraia o zip e copie a pasta RogueCompanion por cima da sua, substituindo os arquivos.</li><li><button type="button" class="btn" data-act="reload-ext">Recarregar extensão</button></li><li>Recarregue a página do jogo, de preferência entre batalhas.</li></ol></div>
-      <span class="meta bk-msg" role="status"></span>
-      <span class="meta">Alt+R mostra ou esconde o painel. Alt+1 a Alt+4 trocam a aba. Alt+C liga o modo compacto.</span>
+      <div class="og"><h3>Geral</h3>
+        <div class="or lang"><span>Idioma</span><div class="seg" role="group" aria-label="Idioma"><button type="button" data-lang="en" lang="en">English</button><button type="button" data-lang="pt" lang="pt-BR">Português</button></div></div>
+        <label class="or switch"><span>Mostrar informação escondida<small class="hidden-state off">Info escondida desligada</small></span><input type="checkbox" role="switch" id="rc-hidden"></label>
+        <label class="or switch" title="Baixa da pokemontcg.io a arte de uma carta de cada Pokémon que aparece na Dex"><span>Artes de cartas na Dex</span><input type="checkbox" role="switch" id="rc-cards"></label></div>
+      <div class="og"><h3>Sons</h3>
+        <label class="or switch"><span>Som quando aparecer shiny</span><input type="checkbox" role="switch" id="rc-sound"></label>
+        <label class="or switch"><span>Som para captura boa</span><input type="checkbox" role="switch" id="rc-csound"></label></div>
+      <div class="og"><h3>Dados</h3>
+        <div class="ob"><button type="button" class="btn" data-act="export-settings">Exportar configurações</button><button type="button" class="btn" data-act="import-settings">Importar</button><button type="button" class="btn" data-act="clear-art" title="Apaga as artes guardadas; elas são baixadas de novo quando aparecerem">Limpar artes</button><input type="file" accept="application/json,.json" id="rc-import" hidden></div>
+        <span class="meta bk-msg" role="status"></span></div>
+      <div class="og"><h3>Versão</h3>
+        <div class="or"><span class="meta upd-msg" role="status"></span><a class="btn upd" data-act="update" target="_blank" rel="noreferrer" hidden></a><button type="button" class="btn" data-act="check-update">Procurar atualização</button></div>
+        <div class="upd-steps" hidden><ol><li>Extraia o zip e copie a pasta RogueCompanion por cima da sua, substituindo os arquivos.</li><li><button type="button" class="btn" data-act="reload-ext">Recarregar extensão</button></li><li>Recarregue a página do jogo, de preferência entre batalhas.</li></ol></div></div>
+      <div class="ok"><span><kbd>Alt+R</kbd> <span>mostra o painel</span></span><span><kbd>Alt+1…4</kbd> <span>troca a aba</span></span><span><kbd>Alt+C</kbd> <span>modo compacto</span></span></div>
     </div>
     <p class="health-note" role="status" hidden></p>
     <nav role="tablist">${TABS.map((t) => `<button type="button" role="tab" data-tab="${t.id}" id="rc-tab-${t.id}" aria-controls="rc-body-${t.id}">${t.label}<span class="badge" hidden></span></button>`).join("")}</nav>
@@ -425,7 +429,7 @@ export function mountPanel(opts: PanelOpts) {
     body(tab: Tab): HTMLElement { return $<HTMLElement>(`#rc-body-${tab}`); },
     setHiddenState(state: "on" | "off" | "daily") {
       if (!changed("hidden", state)) return;
-      chip.className = `chip hidden-state ${state}`;
+      chip.className = `hidden-state ${state}`;
       chip.textContent = HIDDEN_STATE_TEXT[state];
       dot.className = `dot ${state}`;
       dot.title = HIDDEN_STATE_TEXT[state];

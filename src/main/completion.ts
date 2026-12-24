@@ -1,5 +1,5 @@
 import { tx } from "./i18n";
-import { DEX_FEMALE_BIT, DEX_FORM_FIRST_BIT, DEX_MALE_BIT, DEX_SHINY_BIT, DEX_VARIANT2_BIT, DEX_VARIANT3_BIT, NATURE_NAMES, passiveCandyCost, PASSIVE_UNLOCKED_BIT, natureBit } from "./constants";
+import { DEX_FEMALE_BIT, DEX_FORM_FIRST_BIT, DEX_MALE_BIT, DEX_SHINY_BIT, DEX_VARIANT1_BIT, DEX_VARIANT2_BIT, DEX_VARIANT3_BIT, NATURE_NAMES, passiveCandyCost, PASSIVE_UNLOCKED_BIT, natureBit } from "./constants";
 import type { SpeciesDetail } from "./types";
 import { STAT_LABELS } from "./ui/text";
 
@@ -14,7 +14,7 @@ export function checklist(d: SpeciesDetail): ChecklistItem[] {
   const out: ChecklistItem[] = [];
   const caught = d.caughtAttr !== 0n;
   out.push({ group: tx("Captura"), label: tx("Capturado"), done: caught });
-  out.push({ group: tx("Captura"), label: "Shiny", done: has(d.caughtAttr, DEX_SHINY_BIT) });
+  out.push({ group: tx("Captura"), label: d.variants[1] || d.variants[2] ? tx("Shiny variante 1") : "Shiny", done: has(d.caughtAttr, DEX_SHINY_BIT) && has(d.caughtAttr, DEX_VARIANT1_BIT) });
   if (d.variants[1]) out.push({ group: tx("Captura"), label: tx("Shiny variante 2"), done: has(d.caughtAttr, DEX_VARIANT2_BIT) });
   if (d.variants[2]) out.push({ group: tx("Captura"), label: tx("Shiny variante 3"), done: has(d.caughtAttr, DEX_VARIANT3_BIT) });
   if (d.malePercent !== null && d.malePercent > 0) out.push({ group: tx("Captura"), label: tx("Macho"), done: has(d.caughtAttr, DEX_MALE_BIT) });

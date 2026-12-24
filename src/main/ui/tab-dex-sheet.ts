@@ -1,10 +1,12 @@
 import { num, tx } from "../i18n";
-import { DEX_FEMALE_BIT, DEX_FORM_FIRST_BIT, DEX_MALE_BIT, DEX_SHINY_BIT, DEX_VARIANT2_BIT, DEX_VARIANT3_BIT, PASSIVE_UNLOCKED_BIT, biomeName, passiveCandyCost } from "../constants";
+import { DEX_FEMALE_BIT, DEX_FORM_FIRST_BIT, DEX_MALE_BIT, DEX_SHINY_BIT, DEX_VARIANT1_BIT, DEX_VARIANT2_BIT, DEX_VARIANT3_BIT, PASSIVE_UNLOCKED_BIT, biomeName, passiveCandyCost } from "../constants";
 import type { BiomeChance, Route } from "../biomes";
 import { TOD_NAMES } from "../biomes";
 import type { ChecklistItem } from "../completion";
 import { completionPct, has, missingNatures, popcount } from "../completion";
 import type { CardArt } from "../bridge-client";
+import { EGG, baseCost } from "../candy";
+import { RARE_MOVE, candyShiny, candyShinyLeft, candyVariantLeft, eggTier } from "../eggs";
 import type { EvoStage, SpeciesDetail } from "../types";
 import type { Assets } from "./assets";
 import { RARITY_LABELS, STAT_LABELS, artVars, esc } from "./text";
@@ -30,13 +32,15 @@ function routeRow(kind: string, tip: string, r: Route | null, extra = ""): strin
 function tile(label: string, done: number, total: number, body: string, tip = "", wide = false): string {
   return `<div class="pg${wide ? " wide" : ""}${done >= total ? " full" : ""}"${tip ? ` title="${esc(tip)}"` : ""}><div class="pg-h"><span>${label}</span><b>${done}/${total}</b></div>${body}</div>`;
 }
+/** Lista com o nome de cada item: ✓ no que você tem. A dica diz o que é e se falta. */
+const names = (l: [boolean, string, string][]) => `<ul class="pg-n">${l.map(([on, name, what]) => `<li class="${on ? "on" : ""}" title="${esc(`${name ? `${name}\n` : ""}${what}${on ? "" : ` ${tx("(falta)")}`}`)}"><i>${on ? "✓" : ""}</i><span>${esc(name || what)}</span></li>`).join("")}</ul>`;
 const dot = (on: boolean, cls = "", tip = "", text = "") => `<i class="pg-d${on ? " on" : ""}${cls ? ` ${cls}` : ""}"${tip ? ` title="${esc(tip)}"` : ""}>${text}</i>`;
 
 function progressHtml(d: SpeciesDetail): string {
   const c = d.caughtAttr;
   const got = c !== 0n;
   // Captura: capturado, shiny 1-3 nas cores do jogo e gêneros (bits de DexAttr).
-  const cap: [boolean, string, string, string][] = [[got, "cap", tx("Capturado"), "●"], [has(c, DEX_SHINY_BIT), "s1", "Shiny", "✦"]];
+  const cap: [boolean, string, string, string][] = [[got, "cap", tx("Capturado"), "●"], [has(c, DEX_SHINY_BIT) && has(c, DEX_VARIANT1_BIT), "s1", d.variants[1] || d.variants[2] ? tx("Shiny variante 1") : "Shiny", "✦"]];
   if (d.variants[1]) cap.push([has(c, DEX_VARIANT2_BIT), "s2", tx("Shiny variante 2"), "✦"]);
   if (d.variants[2]) cap.push([has(c, DEX_VARIANT3_BIT), "s3", tx("Shiny variante 3"), "✦"]);
   if (d.malePercent !== null && d.malePercent > 0) cap.push([has(c, DEX_MALE_BIT), "g", tx("Macho"), "♂"]);
@@ -47,10 +51,10 @@ function progressHtml(d: SpeciesDetail): string {
   const nat = 25 - missing.length;
   h += tile(tx("Naturezas"), nat, 25, `<div class="pg-bar"><i style="width:${(nat / 25) * 100}%"></i></div>`, missing.length && missing.length < 25 ? tx`Faltam: ${missing.join(", ")}` : "");
 
-  const ab: [boolean, string, string][] = [[(d.abilityAttr & 1) !== 0, "1", tx("Habilidade 1")]];
-  if (d.hasAbility2) ab.push([(d.abilityAttr & 2) !== 0, "2", tx("Habilidade 2")]);
-  if (d.hasHidden) ab.push([(d.abilityAttr & 4) !== 0, "H", tx("Habilidade oculta")]);
-  h += tile(tx("Habilidades"), ab.filter((x) => x[0]).length, ab.length, `<div class="pg-row">${ab.map(([on, t, tip]) => dot(on, "slot", tip, t)).join("")}</div>`);
+  const ab: [boolean, string, string][] = [[(d.abilityAttr & 1) !== 0, d.abilityNames?.[0] ?? "", tx("Habilidade 1")]];
+  if (d.hasAbility2) ab.push([(d.abilityAttr & 2) !== 0, d.abilityNames?.[1] ?? "", tx("Habilidade 2")]);
+  if (d.hasHidden) ab.push([(d.abilityAttr & 4) !== 0, d.abilityNames?.[2] ?? "", tx("Habilidade oculta")]);
+  h += tile(tx("Habilidades"), ab.filter((x) => x[0]).length, ab.length, names(ab));
 
   const passive = (d.passiveAttr & PASSIVE_UNLOCKED_BIT) !== 0;
   const cost = d.cost ? passiveCandyCost(d.cost) : null;
@@ -63,8 +67,19 @@ function progressHtml(d: SpeciesDetail): string {
 
   const eggs = popcount(d.eggMoves & 15);
   const red = Math.min(2, d.valueReduction);
-  h += tile(tx("Golpes de ovo"), eggs, 4, `<div class="pg-row">${[0, 1, 2, 3].map((k) => dot((d.eggMoves & (1 << k)) !== 0, "pg-egg", tx`Golpe de ovo ${k + 1}`, "<b></b>")).join("")}</div>`);
+  h += tile(tx("Golpes de ovo"), eggs, 4, names([0, 1, 2, 3].map((k) => [(d.eggMoves & (1 << k)) !== 0, d.eggNames?.[k] ?? "", k === 3 ? tx("Golpe de ovo raro") : tx`Golpe de ovo ${k + 1}`])));
   h += tile(tx("Custo"), red, 2, `<div class="pg-row">${[0, 1].map((k) => dot(k < red, "slot", tx`Redução de custo ${k + 1}`, "−1")).join("")}</div>`, d.cost !== null ? tx`Custo atual ${d.cost}` : "");
+
+  if (d.candyEggs) {
+    const e = d.candyEggs, price = EGG[baseCost(d.cost, d.valueReduction) - 1], chance = candyShiny(e.shiny);
+    const tip = [tx`Ovo desta espécie, comprado com doces. Habilidade oculta: 1 em 8. Golpe de ovo raro: 1 em ${RARE_MOVE.boosted[eggTier(d.rootId)]}`,
+      tx`${e.shiny} ovos de doce desde o último shiny. Shiny garantido em até ${candyShinyLeft(e.shiny)}`,
+      e.missing ? tx`${e.variant} shinies de doce sem variante nova. Uma que falta é garantida em até ${candyVariantLeft(e.variant)}` : ""].filter(Boolean).join("\n");
+    h += `<div class="pg wide${d.candyCount >= price ? " full" : ""}" title="${esc(tip)}"><div class="pg-h"><span>${tx("Ovo de doce")}</span><b>${d.candyCount}/${price}</b></div>`
+      + `<div class="eg-c"><span>${tx`Shiny no próximo: ${fmtPct(chance)}`}</span><span>${candyShinyLeft(e.shiny) === 1 ? tx("garantido agora") : tx`garantido em até ${candyShinyLeft(e.shiny)}`}</span></div>`
+      + `<div class="pg-bar"><i style="width:${Math.min(100, (e.shiny / 20) * 100)}%"></i></div>`
+      + (e.missing ? `<div class="eg-c"><span>${tx("Variante que falta")}</span><span>${candyVariantLeft(e.variant) === 1 ? tx("no próximo shiny") : tx`em até ${candyVariantLeft(e.variant)} shinies`}</span></div>` : "") + `</div>`;
+  }
 
   if (d.forms.length > 1) {
     const f = d.forms.map((name, i) => [has(c, DEX_FORM_FIRST_BIT << BigInt(i)), name] as const);

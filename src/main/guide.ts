@@ -38,3 +38,5 @@ export function strengthOf(rootId: number, finalId: number, u: Unlocks | null): 
 }
 
 export const unlocksOf = (st: StarterInfo): Unlocks | null => st.eggBits === undefined ? null : { passive: !!st.passive, abilityAttr: st.abilityAttr ?? 7, eggBits: st.eggBits };
+/** Golpes de ovo do starter, na ordem dos bits do save. */
+export const eggIds = (rootId: number): number[] => g.egg[rootId] ?? [];

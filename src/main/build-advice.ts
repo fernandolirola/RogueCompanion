@@ -10,6 +10,7 @@ const table = data as unknown as { n: Record<string, [number, number][]>; a: Rec
 /** n: nome do golpe. s: por starter, golpes possíveis (os 4 de ovo por último) e o melhor conjunto para cada combinação de ovos liberados, em índices. */
 const starts = startData as unknown as { n: Record<string, string>; s: Record<string, [number[], string]> };
 
+export const startMoveName = (id: number): string => starts.n[id] ?? "";
 export const abilityName = (id: number | null) => (id == null ? "?" : table.an[id] || `#${id}`);
 
 /** Passivas que atrapalham: Truant, Slow Start, Defeatist, Klutz, Stall. */

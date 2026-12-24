@@ -22,6 +22,8 @@ export type Settings = {
   cardArt: boolean;
   /** Seções da aba Batalha recolhidas pelo usuário (data-fold). */
   folded?: string[];
+  /** Guia da Daily: revelar as ondas ou só o que dá para ver. Sem valor, o painel pergunta. */
+  dailyReveal?: boolean;
   /** Modo compacto: só a jogada, numa faixa. */
   compact?: boolean;
 };

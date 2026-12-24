@@ -1,9 +1,12 @@
 import { tx } from "./i18n";
 import { TIER_ODDS } from "./biomes";
+import type { EggState } from "./eggs";
+import { forecastKey, startForecast, type Forecast } from "./forecast";
 import { PHASE, natureBit, PASSIVE_UNLOCKED_BIT } from "./constants";
 import { BALL_MULTIPLIERS, catchChance, catchMath, catchRateOf, setShinyCatch, type CaptureLog } from "./catch";
 import { DELAYED, MOVE_COND, REGEN, SCREENS } from "./move-facts";
-import { abilityName } from "./build-advice";
+import { abilityName, startMoveName } from "./build-advice";
+import { eggIds } from "./guide";
 import { CHAINED } from "./damage";
 import type { TurnLog, HeldItem, FaintEvent, EggInfo, EvoInfo, BattleSnap, StarterInfo, StarterScreen, BiomeInfo, BiomeTable, DexEntry, MonSnap, MoveSnap, PartyMon, RewardContext, RewardOption, SpeciesDetail, StarterBuild, GtsGroup, EncounterSnap } from "./types";
 
@@ -470,6 +473,9 @@ export function createAdapter(scene: unknown) {
     }
   };
 
+  /** Nome do golpe no idioma do jogo; sem nenhum Pokémon carregado, o nome em inglês da tabela. */
+  const moveName = (id: number): string => safe(() => { const C = (S.getPlayerParty() as Any[])[0].moveset.find(Boolean).constructor; return String(new C(id).getName()); }, "") || startMoveName(id);
+
   return {
     readBattle(): BattleSnap | null {
       const wild = safe(() => S.currentBattle.battleType !== BATTLE_TRAINER && !S.currentBattle.trainer, false);
@@ -849,6 +855,13 @@ export function createAdapter(scene: unknown) {
         valueReduction: safe(() => Number(st.valueReduction) || 0, 0),
         candyCount: dex.candyCount,
         cost: safe(() => S.gameData.getSpeciesStarterValue(rootId) as number, null),
+        eggNames: eggIds(rootId).map(moveName),
+        abilityNames: ["ability1", "ability2", "abilityHidden"].map((k) => { const id = safe(() => Number(sp[k]) || 0, 0); return id ? abilityName(id) : ""; }),
+        candyEggs: safe(() => {
+          const pity = st.pity as number[], held = (S.gameData.eggs as Any[]).filter((e) => e.species === rootId).map((e) => Number(e.variantTier));
+          if (!Array.isArray(pity)) return undefined;
+          return { shiny: Number(pity[0]) || 0, variant: Number(pity[1]) || 0, missing: [1, 2].some((v) => hasVariant(v) && !(dex.caughtAttr & (16n << BigInt(v))) && !held.includes(v)) };
+        }, undefined),
       };
     },
 
@@ -1100,6 +1113,19 @@ export function createAdapter(scene: unknown) {
         speciesId: Number(e.species) || null,
         tier: Number(e.tier) || 0,
       })), [] as EggInfo[]);
+    },
+
+    /** Previsão das ondas da Daily, uma onda por passo. Nulo fora da Daily ou na última onda. */
+    startForecast(): Forecast | null { return safe(() => startForecast(S, monSnap), null); },
+    forecastKey(): string { return safe(() => forecastKey(S), ""); },
+    levelCap(): number { return safe(() => Number(S.getMaxExpLevel()), 0); },
+
+    /** Garantias e vales de ovos do save, ou null se o jogo não informa. */
+    readEggState(): EggState | null {
+      return safe(() => {
+        const g = S.gameData, nums = (x: Any) => [0, 1, 2, 3].map((i) => Number(x[i]) || 0);
+        return Array.isArray(g.eggPity) && Array.isArray(g.unlockPity) ? { pity: nums(g.eggPity), fresh: nums(g.unlockPity), vouchers: nums(g.voucherCounts ?? {}), held: g.eggs.length } : null;
+      }, null);
     },
 
     /** FaintPhase atual: quem desmaiou e a fonte do golpe (campo source do jogo). */
