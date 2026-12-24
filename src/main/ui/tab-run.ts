@@ -15,16 +15,6 @@ const fmtDate = (iso: string) => {
 
 const avg = (xs: number[]) => (xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : 0);
 
-function timeline(r: RunRecord): string {
-  const waves = r.waves.slice(-40);
-  if (!waves.length) return "";
-  return `<div class="tl" role="img" aria-label="${tx("HP médio do time por onda")}">${waves.map((w) => {
-    const hp = avg(w.teamHpPct);
-    const cls = hp > 50 ? "ok" : hp > 20 ? "meh" : "bad";
-    return `<span class="${cls}${w.captured.length ? " cap" : ""}" style="height:${Math.max(6, hp)}%" title="${tx`Onda ${w.wave}: ${hp}% de HP${w.captured.length ? tx`, capturou ${esc(w.captured.join(", "))}` : ""}`}"></span>`;
-  }).join("")}</div>`;
-}
-
 /** Uma peça por onda (últimas 40): cor pelo HP do time, bola se capturou, losango se pegou item, borda dourada na onda de chefe. */
 function strip(r: RunRecord, assets?: Assets): string {
   const waves = r.waves.slice(-40);
@@ -94,7 +84,7 @@ export function renderRun(current: RunRecord | null, past: RunRecord[], assets?:
   return `<section class="r-top">${summary(shown, current ? mode : tx`Última run, ${mode}, ${esc(fmtDate(shown.startedAt))}`, current ? past : past.slice(0, -1))}</section>${current ? "" : parts.earned ?? ""}${now}${current ? parts.earned ?? "" : ""}`
     + `<div class="folds">${parts.more ?? ""}`
     + shutFold("runs", tx("Histórico e exportar"), "",
-      `<h3>${current ? tx("Esta run, onda por onda") : tx("Última run, onda por onda")}</h3>${timeline(shown)}${strip(shown, assets)}<p class="meta">${tx("A cor mostra o HP do time no fim da onda. Bola: captura. Losango: item. Borda dourada: chefe.")}</p>${luck(shown)}`
+      `<h3>${current ? tx("Esta run, onda por onda") : tx("Última run, onda por onda")}</h3>${strip(shown, assets)}<p class="meta">${tx("A cor mostra o HP do time no fim da onda. Bola: captura. Losango: item. Borda dourada: chefe.")}</p>${luck(shown)}`
       + (caps.length ? `<h3>${tx("Capturas")}</h3><div class="caps">${caps.map((x) => `<span>${esc(x)}</span>`).join("")}</div>` : "")
       + (list ? `<h3>${tx("Runs anteriores")}</h3>${list}` : "")
       + `<h3>${tx("Exportar")}</h3><div class="bk">${current ? btn("export-current", tx("Esta run")) : ""}${past.length ? btn("export-all", tx("Todas as runs")) : ""}</div>`) + `</div>`;

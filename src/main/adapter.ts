@@ -321,6 +321,9 @@ const DOT_TAGS: Record<string, string> = {
   SAND_TOMB: "trap", MAGMA_STORM: "trap", SNAP_TRAP: "trap", THUNDER_CAGE: "trap", INFESTATION: "trap",
 };
 
+/** Nome com a região ("Ponyta de Galar"): sem ela, o regional aparece igual ao comum. */
+const fullName = (sp: Any): string => String(safe(() => sp.getExpandedSpeciesName(), null) || sp.name);
+
 export function createAdapter(scene: unknown) {
   const S = scene as Any;
   allMons = () => [...safe(() => S.getPlayerParty() as Any[], [] as Any[]), ...safe(() => S.getEnemyParty() as Any[], [] as Any[])];
@@ -646,7 +649,7 @@ export function createAdapter(scene: unknown) {
       const r = rootSpeciesId !== speciesId ? safe(() => S.gameData.dexData[rootSpeciesId], null as Any) : null;
       return {
         ...(r ? { root: {
-          name: safe(() => String(allSpecies().find((x: Any) => Number(x.speciesId) === rootSpeciesId).name), `#${rootSpeciesId}`),
+          name: safe(() => fullName(allSpecies().find((x: Any) => Number(x.speciesId) === rootSpeciesId)), `#${rootSpeciesId}`),
           ivs: safe(() => [...r.ivs], [0, 0, 0, 0, 0, 0]), natureAttr: toBig(safe(() => r.natureAttr, 0)), caughtAttr: toBig(safe(() => r.caughtAttr, 0)),
         } } : {}),
         ivs: safe(() => [...d.ivs], [0, 0, 0, 0, 0, 0]),
@@ -669,7 +672,7 @@ export function createAdapter(scene: unknown) {
         const entry = this.readDex(id, id);
         if (entry) out.push({
           speciesId: id,
-          name: safe(() => sp.name, `#${id}`),
+          name: safe(() => fullName(sp), `#${id}`),
           cost: safe(() => S.gameData.getSpeciesStarterValue(id) as number, null),
           ...iconOf(sp),
           types: typesOf(sp),
@@ -724,8 +727,8 @@ export function createAdapter(scene: unknown) {
           const id = Number(sp.speciesId);
           const evos = seen.filter((x) => x !== sp && Number(x.speciesId) !== id)
             .filter((x, i, a) => a.findIndex((y) => y.speciesId === x.speciesId) === i)
-            .map((x: Any) => ({ id: Number(x.speciesId), name: String(x.name), types: typesOf(x), bst: Number(x.baseTotal) || 0, stats: Array.isArray(x.baseStats) ? x.baseStats.map(Number) : undefined }));
-          list.push({ id, name: String(sp.name), cost: 0, types: typesOf(sp), bst: Number(sp.baseTotal) || 0, stats: Array.isArray(sp.baseStats) ? sp.baseStats.map(Number) : undefined, eggMoves: 0, evos, ...iconOf(sp) });
+            .map((x: Any) => ({ id: Number(x.speciesId), name: fullName(x), types: typesOf(x), bst: Number(x.baseTotal) || 0, stats: Array.isArray(x.baseStats) ? x.baseStats.map(Number) : undefined }));
+          list.push({ id, name: fullName(sp), cost: 0, types: typesOf(sp), bst: Number(sp.baseTotal) || 0, stats: Array.isArray(sp.baseStats) ? sp.baseStats.map(Number) : undefined, eggMoves: 0, evos, ...iconOf(sp) });
         }
         starterCache = list;
       }
@@ -821,7 +824,7 @@ export function createAdapter(scene: unknown) {
         if (safe(() => !!sp.abilityHidden, false)) slots.push({ bit: 4, id: ab(fin, "abilityHidden") });
         out.push({
           rootId, finalId: safe(() => Number(fin.speciesId), rootId),
-          name: safe(() => String(sp.name), `#${rootId}`), finalName: safe(() => String(fin.name), ""),
+          name: safe(() => fullName(sp), `#${rootId}`), finalName: safe(() => fullName(fin), ""),
           ...iconOf(sp),
           stats: safe(() => (fin.baseStats as number[]).map(Number), [] as number[]),
           slots: slots.map((x) => ({ ...x, unlocked: (dex.abilityAttr & x.bit) !== 0 })),
@@ -850,7 +853,7 @@ export function createAdapter(scene: unknown) {
           const id = safe(() => Number(x.speciesId), -1), t = tree.get(id);
           // description é o texto do próprio jogo ("Nível 16", "Usando Pedra do Fogo"), já no idioma dele.
           const how = t && table ? safe(() => String((table[t.from] as Any[]).find((e) => Number(e.speciesId) === id).description || ""), "") : "";
-          return { id, name: safe(() => String(x.name), "?"), from: t?.from ?? null, level: t?.level ?? null, ...(how ? { how } : {}),
+          return { id, name: safe(() => fullName(x), "?"), from: t?.from ?? null, level: t?.level ?? null, ...(how ? { how } : {}),
             caught: safe(() => toBig(S.gameData.dexData[id].caughtAttr) !== 0n, false), ...iconOf(x) };
         })
         .filter((x, i, a) => x.id >= 0 && a.findIndex((y) => y.id === x.id) === i);
@@ -858,7 +861,7 @@ export function createAdapter(scene: unknown) {
       const hasVariant = (v: number) => safe(() => String(sp.getIconAtlasKey(0, true, v)).endsWith("v"), false);
       return {
         rootId,
-        name: safe(() => String(sp.name), `#${rootId}`),
+        name: safe(() => fullName(sp), `#${rootId}`),
         types: typesOf(sp),
         ...iconOf(sp),
         line,

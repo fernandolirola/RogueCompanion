@@ -34,6 +34,10 @@ const SORTS: Array<{ id: DexSort; label: string }> = lazy([
 /** Ficam na lista mesmo vazios, senão ninguém descobre que existem. */
 const ALWAYS: DexFilter[] = ["all", "hunt", "canBuy"];
 
+const IV_MAX = 186;
+/** Do vermelho ao verde entre 90 e 185; os 6 perfeitos ficam dourados. */
+const ivColor = (n: number) => (n >= IV_MAX ? "var(--gold)" : `hsl(${Math.round(Math.max(0, Math.min(1, (n - 90) / 95)) * 135)} 65% 70%)`);
+
 const PAGE = 60;
 
 const caught = (r: DexRow) => r.caughtAttr !== 0n;
@@ -104,7 +108,7 @@ function card(r: DexRow, assets?: Assets, arts?: Map<number, CardArt | null> | n
   const art = arts?.get(r.speciesId);
   const icon = assets && r.iconKey ? assets.icon(r.iconKey, r.iconFrame ?? "") : "";
   const cost = passiveCost(r);
-  const no = String(r.speciesId).padStart(4, "0");
+  const no = String(r.speciesId % 2000).padStart(4, "0");
   const got = caught(r);
   const iv = ivTotal(r);
   const nat = countNatures(r.natureAttr);
@@ -115,7 +119,7 @@ function card(r: DexRow, assets?: Assets, arts?: Map<number, CardArt | null> | n
 
   const [cls, text] = status(r);
   const via = evo ? `<p class="dx-evo">${tx`evolui para ${esc(evo)}`}</p>` : "";
-  const side = got ? `<span class="dx-side">${iv} IV</span>` : "";
+  const side = got ? `<span class="dx-side${iv === IV_MAX ? " max" : ""}" style="color:${ivColor(iv)}">${iv} IV</span>` : "";
   const marks = (got && shiny(r) ? `<i class="dx-sh">Shiny</i>` : "") + (r.pokerus ? `<i class="dx-pk">${tx("Pokérus")}</i>` : "");
   const pic = art ? `<span class="dx-pic ${art.kind}" style="--art:url('${art.src}');${artVars(r.types)}"></span>` : "";
   return `<li class="dx${got ? "" : " dx-un"}${art ? " art" : ""}" data-root="${r.speciesId}" role="button" tabindex="0" title="${esc(tip)}" aria-label="${tx`Abrir ficha de ${esc(r.name)}`}">${pic}`
@@ -170,13 +174,13 @@ function eggOdds(st: EggState, rows: DexRow[], assets?: Assets): string {
 }
 
 function eggView(eggs: EggInfo[], rows: DexRow[], st: EggState | null, assets?: Assets): string {
-  const names = new Map(rows.map((r) => [r.speciesId, r.name]));
+  const byId = new Map(rows.map((r) => [r.speciesId, r]));
   const list = [...eggs].sort((a, b) => a.hatchWaves - b.hatchWaves).map((e) => {
-    const name = e.speciesId !== null ? names.get(e.speciesId) : undefined;
-    return `<li class="t${e.tier}"><b>${tx`Ovo ${EGG_TIERS[e.tier] ?? ""}`}</b>${name ? ` ${esc(name)}` : ""}<span>${e.hatchWaves === 1 ? tx("choca em 1 onda") : tx`choca em ${e.hatchWaves} ondas`}</span></li>`;
+    const r = e.speciesId !== null ? byId.get(e.speciesId) : undefined, ic = r?.iconKey && assets ? assets.icon(r.iconKey, r.iconFrame ?? "") : "";
+    return `<li class="t${e.tier}">${ic ? `<img src="${ic}" alt="">` : '<span class="egi"></span>'}<div><strong>${r ? esc(r.name) : tx("Ovo")}</strong><b>${tx`Ovo ${EGG_TIERS[e.tier] ?? ""}`}</b></div><span>${e.hatchWaves === 1 ? tx("choca em 1 onda") : tx`choca em ${e.hatchWaves} ondas`}</span></li>`;
   });
   const first = list.slice(0, 5), rest = list.slice(5);
-  return `<section class="eg"><h2>${tx("Ovos chocando")}<span>${eggs.length}/${MAX_EGGS}</span></h2>${list.length ? `<ul class="egl">${first.join("")}</ul>${shutFold("eggs-more", tx`Mais ${rest.length} ovos`, "", rest.length ? `<ul class="egl">${rest.join("")}</ul>` : "")}` : `<p class="meta">${tx("Nenhum ovo agora.")}</p>`}`
+  return `<section class="eg"><h2>${tx("Ovos chocando")}<span>${eggs.length}/${MAX_EGGS}</span></h2>${list.length ? `<ul class="egl">${first.join("")}</ul>${shutFold("eggs-more", rest.length === 1 ? tx("Mais 1 ovo") : tx`Mais ${rest.length} ovos`, "", rest.length ? `<ul class="egl">${rest.join("")}</ul>` : "")}` : `<p class="meta">${tx("Nenhum ovo agora.")}</p>`}`
     + (st && rows.length ? eggOdds(st, rows, assets) : "") + `</section>`;
 }
 

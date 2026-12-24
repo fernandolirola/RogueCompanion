@@ -131,10 +131,12 @@ function sightingHtml(c: BiomeChance): string {
 const shinyLeft = (d: SpeciesDetail, target: ShinyTarget): boolean => { const m = missingTiers(d.caughtAttr, d.variants); return target ? m.includes(target) : m.length > 0; };
 
 /** Escolha da caça e, para shiny, o que cada caminho rende. */
-function huntHtml(d: SpeciesDetail, target: ShinyTarget | null, rate: number | null, chances: BiomeChance[] | null): string {
+function huntHtml(d: SpeciesDetail, hunting: boolean, target: ShinyTarget | null, rate: number | null, chances: BiomeChance[] | null): string {
   const opt = (id: string, on: boolean, label: string, tip: string, done = false) => `<button type="button" data-hunt-goal="${id}" aria-pressed="${on}" title="${esc(tip)}"${done ? ' class="done"' : ""}>${label}</button>`;
   const n = (x: number) => x.toLocaleString(locale());
-  let h = `<section class="hunt-box"><div class="seg hunt-seg" role="group" aria-label="${tx("O que você caça")}">${opt("any", target === null, tx("Qualquer um"), tx("Avisa sempre que ele aparecer"))}`
+  let h = `<section class="hunt-box"><div class="hunt-top"><h2>${tx("Caça")}</h2><button type="button" class="btn hunt-btn" data-act="hunt-toggle" aria-pressed="${hunting}">${hunting ? tx("★ Caçando") : tx("☆ Caçar")}</button></div>`;
+  if (!hunting) return h + `<p class="meta">${tx("Avisa quando ele aparecer na run.")}</p></section>`;
+  h += `<p class="hunt-q">${tx("Avisar quando aparecer:")}</p><div class="seg hunt-seg" role="group" aria-label="${tx("O que você caça")}">${opt("any", target === null, tx("Qualquer um"), tx("Avisa sempre que ele aparecer"))}`
     + `${opt("0", target !== null, tx("✦ Só shiny"), tx("Avisa só quando ele aparecer shiny"))}</div>`;
   if (target === null) return h + `</section>`;
   if (d.variants[1] || d.variants[2]) {
@@ -166,9 +168,9 @@ export function renderSheet(
   const caught = d.caughtAttr !== 0n;
   const pct = completionPct(items);
   let h = `<div class="sheet"><div class="sh-bar"><button type="button" class="btn back" data-act="dex-back">${tx("‹ Voltar")}</button>`
-    + `<button type="button" class="btn hunt-btn" data-act="hunt-toggle" aria-pressed="${hunting}">${hunting ? tx("★ Caçando") : tx("☆ Caçar")}</button></div>`
+    + `</div>`
     + (art ? `<div class="sh-art ${art.kind}" style="--art:url('${art.src}');${artVars(d.types)}" aria-label="${tx`Arte de ${esc(d.name)}`}">` : "")
-    + `<div class="sh-head"${arts ? ` data-art="${-d.rootId}"` : ""}>${icon ? `<img class="ic" src="${icon}" alt="">` : ""}<div class="grow"><div class="name">${esc(d.name)}<span class="dx-no">#${String(d.rootId).padStart(4, "0")}</span></div>`
+    + `<div class="sh-head"${arts ? ` data-art="${-d.rootId}"` : ""}>${icon ? `<img class="ic" src="${icon}" alt="">` : ""}<div class="grow"><div class="name">${esc(d.name)}<span class="dx-no">#${String(d.rootId % 2000).padStart(4, "0")}</span></div>`
     + `<div class="sh-pct"><div class="dx-prog${pct === 100 ? " ready" : ""}" role="img" aria-label="${tx`${pct}% completo`}"><i style="width:${pct}%"></i></div><span>${tx`${pct}% completo`}</span></div></div></div>${art ? "</div>" : ""}`;
 
   const where = chances === null
@@ -179,7 +181,7 @@ export function renderSheet(
 
   const whereSec = `<section><h2 title="${tx("Chances sem contar a sorte (Luck)")}\n${tx("Em ondas altas pode vir já evoluído")}">${tx("Onde encontrar")}</h2>${where}</section>`;
   const todoSec = `<section><h2>${tx("O que falta")}</h2>${progressHtml(d, !(hunting && target !== null && shinyLeft(d, target)))}</section>`;
-  if (hunting) h += huntHtml(d, target, rate, chances);
+  h += huntHtml(d, hunting, target, rate, chances);
   h += goal + (caught ? todoSec + evolutionHtml(d.line, assets) + whereSec : whereSec + todoSec + evolutionHtml(d.line, assets));
   return h + `</div>`;
 }

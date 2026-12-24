@@ -40,6 +40,9 @@ const CARD_ART = cardArtTable as unknown as Record<string, [string, number]>;
 export type CardArt = { src: string; kind: "card" | "official" };
 const OFFICIAL = "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/";
 
+/** Formas regionais e especiais (id do PokeRogue) na numeração da PokéAPI. */
+const REGIONAL_ART: Record<number, number> = { 2019: 10091, 2027: 10101, 2037: 10103, 2050: 10105, 2052: 10107, 2074: 10109, 2088: 10112, 2658: 10116, 2670: 10061, 4052: 10161, 4077: 10162, 4079: 10164, 4083: 10166, 4144: 10169, 4145: 10170, 4146: 10171, 4222: 10173, 4263: 10174, 4554: 10176, 4562: 10179, 4618: 10180, 6058: 10229, 6100: 10231, 6211: 10234, 6215: 10235, 6550: 10247, 6570: 10238, 8128: 10250, 8194: 10253, 8901: 10272 };
+
 /**
  * Arte da espécie: a carta quando ela é full art (a ilustração cobre a carta e fica nítida no recorte),
  * senão a arte oficial. null quando a imagem falhou.
@@ -52,8 +55,8 @@ export async function loadCardArt(id: number, big = false): Promise<CardArt | nu
     const r = await request("cardArt", { url, crop: "full", width: big ? 640 : 0 }, 45000);
     if (r && !r.error && typeof r.value === "string") return { src: r.value, kind: "card" };
   }
-  // Formas regionais do PokeRogue usam id + 2000/4000/6000/8000: usa a arte da espécie base.
-  const r = await request("cardArt", { url: `${OFFICIAL}${id % 2000}.png`, crop: "none", width: big ? 475 : 240 }, 45000);
+
+  const r = await request("cardArt", { url: `${OFFICIAL}${REGIONAL_ART[id] ?? id % 2000}.png`, crop: "none", width: big ? 475 : 240 }, 45000);
   return !r || r.error || typeof r.value !== "string" ? null : { src: r.value, kind: "official" };
 }
 

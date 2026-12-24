@@ -38,7 +38,7 @@ import { mountPanel } from "./ui/panel";
 import { suggestTeam, typeTierList, type TeamStyle, type TeamSuggestion, type TierRow } from "./starters";
 import { adviseEncounter } from "./encounter";
 import { renderBattle, emptyMemory, type RenderMemory } from "./ui/tab-battle";
-import { accuracySection, buildSection, encounterSection, fightsSection, gtsSection, learnSection, setsSection, starterSection, nextBiomeSection, runTodos, swapLines, membersSection, teamSection, todoSection, type NextBiome, type UpcomingEvo } from "./ui/sections";
+import { accuracySection, buildSection, encounterSection, fightsSection, gtsSection, learnSection, setsSection, starterSection, nextBiomeSection, runTodos, swapLines, membersSection, teamSection, movesFix, terasSection, todoSection, type NextBiome, type UpcomingEvo } from "./ui/sections";
 import { renderDex, type DexFilter, type DexRow, type DexSort, type DexView } from "./ui/tab-dex";
 import { RECOMMEND_SCORE, renderRewards } from "./ui/tab-rewards";
 import { bindRunActions, heldSection, renderRun } from "./ui/tab-run";
@@ -860,18 +860,19 @@ function createLoop(deps: LoopDeps) {
         const teras = party.length ? teraPicks(party, team, lastModeId === 0 && lastWave >= 100) : [];
         const held = adapter.readHeldBy();
         const lines = linesNow();
-        const items = party.map((m) => ({ mon: m, items: (held[m.uid] ?? []).map((it) => ({ ...it, warn: heldWarning(it, m, lines) })) }));
         const sets = ideal.request(party, (uid) => adapter.readRelearn(uid), runCtx());
+        const items = party.map((m) => ({ mon: m, items: (held[m.uid] ?? []).map((it) => ({ ...it, warn: movesFix(sets.list, m.uid, it.moveType) ? null : heldWarning(it, m, lines) })) }));
+
         const fights = cur ? fightsNow(cur, party) : [];
-        const warned = items.flatMap((r) => r.items.filter((it) => it.warn).map((it) => ({ mon: r.mon, item: it.name, warn: it.warn! })));
+        const warned = items.flatMap((r) => r.items.filter((it) => it.warn).map((it) => ({ mon: r.mon, item: it.name, warn: it.warn!, moveType: it.moveType })));
         const warns = new Map(items.map((r) => [r.mon.uid, r.items.filter((it) => it.warn).map((it) => `${it.name}: ${it.warn}`)]));
         if (!dexRows.length) dexRows = adapter.listDex();
         const goals = goalRows(cur, party), last = cur ?? past[past.length - 1];
         draw("run", JSON.stringify([cur, past.length, team, evos, catches, teras, items, sets, fights, goals, last?.earned]), () => renderRun(cur, past, assets, {
           now: todoSection(runTodos(assets, sets.list, warned, catches), sets.pending > 0) + fightsSection(fights, assets)
-            + teamSection(team, assets, { party, evos, catches, teras }) + goalsSection(goals),
+            + teamSection(team, assets, { party, evos, catches }) + goalsSection(goals),
           earned: earnedSection(last?.earned, cur ? tx("O que esta run rendeu") : tx("O que a run rendeu"), face),
-          more: (goals.length ? "" : goalsHint()) + membersSection(assets, { party, kos: cur?.kos, faints: cur?.faints, warns }) + setsSection(sets, assets) + heldSection(items, assets) + accuracySection(sumAccuracy([...past.map((r) => r.acc), cur?.acc]), [...past, ...(cur ? [cur] : [])].flatMap((r) => r.throws ?? [])),
+          more: (goals.length ? "" : goalsHint()) + membersSection(assets, { party, kos: cur?.kos, faints: cur?.faints, warns }) + setsSection(sets, assets) + terasSection(teras, assets) + heldSection(items, assets) + accuracySection(sumAccuracy([...past.map((r) => r.acc), cur?.acc]), [...past, ...(cur ? [cur] : [])].flatMap((r) => r.throws ?? [])),
         }));
       } else if (tab === "daily") {
         const party = adapter.readParty(), reveal = s.dailyReveal;
