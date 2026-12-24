@@ -287,6 +287,7 @@ function monSnap(p: Any): MonSnap {
     catchRate: safe(() => Number(p.species.catchRate) || 0, 0),
     boss: safe(() => (p.isBoss() ? { segments: Number(p.bossSegments) || 1, index: Number(p.bossSegmentIndex) || 0 } : null), null),
     statusEffect: safe(() => Number(p.status?.effect) || 0, 0),
+    ...(safe(() => p.isPlayer() && p.isOnField() && !p.isFainted() && p.canSwitch() === false, false) ? { trapped: true } : {}),
     firstTurn: safe(() => { const n = Number(p.summonData.waveTurnCount); return Number.isFinite(n) ? n <= 1 : undefined; }, undefined as boolean | undefined),
     dots: safe(() => [...new Set((p.summonData.tags as Any[]).map((t: Any) => DOT_TAGS[String(t.tagType)]).filter(Boolean))], [] as string[]),
     sleepTurns: safe(() => (Number(p.status?.effect) === 4 ? Number(p.status.sleepTurnsRemaining) : undefined), undefined as number | undefined),
@@ -538,6 +539,8 @@ export function createAdapter(scene: unknown) {
         wave: safe(() => S.currentBattle.waveIndex, 0),
         modeId: safe(() => S.gameMode.modeId, null),
         double: safe(() => !!S.currentBattle.double, false),
+        ...(wild && safe(() => Number(S.arena.biomeId) !== BIOME_END && (S.currentBattle.mysteryEncounter?.fleeAllowed ?? true) && S.currentBattle.mysteryEncounter?.encounterMode !== 1, false)
+          ? { fleeTries: safe(() => Number(S.currentBattle.escapeAttempts) || 0, 0) } : {}),
         late: safe(() => (S.arena.positionalTagManager.tags as Any[]).filter((x) => x.tagType === "DELAYED_ATTACK").map((x) => ({ from: Number(x.sourceId), move: Number(x.sourceMove), slot: Number(x.targetIndex) % 2, t: Number(x.turnCount) })), []),
         weather: safe(() => S.arena.weather.weatherType, null),
         // ArenaTagSide: 0 os dois lados, 1 jogador, 2 inimigo.
@@ -849,6 +852,7 @@ export function createAdapter(scene: unknown) {
         hasAbility2: safe(() => sp.ability2 !== sp.ability1, true),
         hasHidden: safe(() => !!sp.abilityHidden, true),
         variants: [true, hasVariant(1), hasVariant(2)],
+        seenCount: line.reduce((a, x) => a + safe(() => Number(S.gameData.dexData[x.id].seenCount) || 0, 0), 0),
         caughtAttr: dex.caughtAttr, natureAttr: dex.natureAttr, ivs: dex.ivs,
         abilityAttr: dex.abilityAttr, passiveAttr: dex.passiveAttr,
         eggMoves: safe(() => Number(st.eggMoves) || 0, 0),
@@ -901,6 +905,28 @@ export function createAdapter(scene: unknown) {
     },
 
     /** Opções da recompensa e da loja. Só lê: selectFilter e a criação do PokemonMove do TM não mexem no jogo. */
+    /** Chance de um selvagem ser shiny agora, medida na conta do próprio jogo. null sem time carregado. */
+    readShinyRate(): number | null {
+      return safe(() => {
+        const mons = [...(S.getPlayerParty() as Any[]), ...(S.getEnemyParty?.() ?? [])], gd = S.gameData;
+        let proto = mons[0];
+        while (proto && !Object.hasOwn(proto, "trySetShiny")) proto = Object.getPrototypeOf(proto);
+        const base = Number(gd.trainerId) ^ Number(gd.secretId);
+        if (!proto || !Number.isInteger(base)) return null;
+        // A função do jogo só responde sim ou não: com ids escolhidos, a busca acha o limite, já com amuletos e eventos.
+        const under = (x: number) => !!proto.trySetShiny.call({ id: (((x ^ base) & 0xffff) << 16) >>> 0, isPlayer: () => false, isEnemy: () => true, hasTrainer: () => false, initShinySparkle() {} });
+        let lo = 0, hi = 65536;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (mid < 65536 && under(mid)) lo = mid + 1; else hi = mid; }
+        return lo / 65536;
+      }, null as number | null);
+    },
+    /** Pergunta "quer trocar?" antes da luta: uid de quem está em campo, ou null fora dela. */
+    readSwitchOffer(): number | null {
+      const ph = currentPhase();
+      if (!ph || safe(() => ph.phaseName, "") !== "CheckSwitchPhase") return null;
+      const p = safe(() => S.getPlayerField()[ph.fieldIndex], null as Any);
+      return p ? uidOf(p) : null;
+    },
     readRewardOptions(): RewardOption[] | null {
       const ph = currentPhase();
       if (!ph || safe(() => ph.phaseName, "") !== PHASE.rewards) return null;

@@ -15,6 +15,8 @@ export type Settings = {
   /** Som quando aparece inimigo bom pro time ou da lista de caça. */
   catchSound: boolean;
   hunt: number[];
+  /** Espécies da caça que só interessam shiny: starter e alvo (0 qualquer nível que falta, 1 a 3 um nível). */
+  huntShiny?: Record<number, 0 | 1 | 2 | 3>;
   /** Starters que a sugestão sempre inclui / nunca sugere. */
   starterPins: number[];
   starterBans: number[];

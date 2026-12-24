@@ -1,5 +1,5 @@
 import { locale, tx } from "../i18n";
-import type { ScoredReward } from "../rewards";
+import { worthReroll, type ScoredReward } from "../rewards";
 import type { Assets } from "./assets";
 import { TIER_BALLS, TIER_LABELS, emptyState, esc, pips } from "./text";
 
@@ -22,13 +22,15 @@ function short(r: string): string {
 
 export const RECOMMEND_SCORE = 45;
 
-export type RerollInfo = { cost: number; money: number };
+export type RerollInfo = { cost: number; money: number; /** Onda, só na Daily. */ daily?: number };
 
 function rerollAdvice(best: number, r: RerollInfo | null | undefined): string {
   if (!r || !(r.cost > 0)) return "";
   const cost = `₽${r.cost.toLocaleString(locale())}`;
   const line = (cls: string, text: string, tip: string) => `<div class="reroll${cls}" title="${esc(`${tip}\n${tx`Custa ${cost}, você tem ₽${r.money.toLocaleString(locale())}`}`)}"><strong>${text}</strong><span class="lv">${cost}</span></div>`;
   if (r.cost > r.money) return line("", tx("Reroll: sem dinheiro"), tx("Você não tem o bastante para rerolar."));
+  if (r.daily !== undefined) return worthReroll(best, r.cost, r.money, { wave: r.daily }) ? line(" yes", tx("Vale rerolar"), tx("A Daily não tem loja: o dinheiro só serve para isso, e dá para sair algo melhor."))
+    : line(" no", tx("Não rerolar"), tx("Já tem uma boa opção."));
   if (best >= 60) return line(" no", tx("Não rerolar"), tx("Já tem uma boa opção."));
   if (best < 45 && r.cost <= r.money * 0.3) return line(" yes", tx("Vale rerolar"), tx("Nenhuma opção ajuda muito e o custo é baixo."));
   return line("", tx("Reroll: tanto faz"), tx("As opções são medianas; decida pelo seu dinheiro."));

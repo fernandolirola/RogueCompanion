@@ -260,6 +260,18 @@ function bestSwap(cand: Member, { keep, ms, base, late }: FullTeam): Upgrade | n
   };
 }
 
+/**
+ * Daily: sem loja e com cura só a cada 10 ondas, quem é capturado entra com o HP que tem e vale como vida extra.
+ * Com vaga serve qualquer um; time cheio só troca quem caiu ou está quase caindo por alguém de nível e força parecidos.
+ */
+export function dailyBody(foe: MonSnap, party: MonSnap[], lines: StarterInfo[] | null, wave: number): { out: MonSnap | null } | null {
+  if (wave % 10 === 0 || foe.level < Math.max(...party.map((m) => m.level)) - 8) return null;
+  if (party.length < 6) return { out: null };
+  const out = party.filter((m) => !m.pokerus && m.hpFraction < 0.25 && foe.level >= m.level - 3 && linePower(foe, lines) >= linePower(m, lines) - 0.5)
+    .sort((a, b) => linePower(a, lines) - linePower(b, lines) || a.hpFraction - b.hpFraction)[0];
+  return out ? { out } : null;
+}
+
 /** Inimigo visto em batalha contra um time cheio. Ataque do candidato = STAB da forma final (os golpes mudam ao evoluir). */
 export function upgradeFor(foe: MonSnap, party: MonSnap[], lines: StarterInfo[], late: LateRival | null = null): Upgrade | null {
   if (party.length < 6) return null;

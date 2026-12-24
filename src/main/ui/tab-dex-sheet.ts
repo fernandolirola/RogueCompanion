@@ -1,4 +1,4 @@
-import { num, tx } from "../i18n";
+import { locale, num, tx } from "../i18n";
 import { DEX_FEMALE_BIT, DEX_FORM_FIRST_BIT, DEX_MALE_BIT, DEX_SHINY_BIT, DEX_VARIANT1_BIT, DEX_VARIANT2_BIT, DEX_VARIANT3_BIT, PASSIVE_UNLOCKED_BIT, biomeName, passiveCandyCost } from "../constants";
 import type { BiomeChance, Route } from "../biomes";
 import { TOD_NAMES } from "../biomes";
@@ -7,6 +7,7 @@ import { completionPct, has, missingNatures, popcount } from "../completion";
 import type { CardArt } from "../bridge-client";
 import { EGG, baseCost } from "../candy";
 import { RARE_MOVE, candyShiny, candyShinyLeft, candyVariantLeft, eggTier } from "../eggs";
+import { hitShare, missingTiers, tierDone, wildOdds, type ShinyTarget } from "../shiny-hunt";
 import type { EvoStage, SpeciesDetail } from "../types";
 import type { Assets } from "./assets";
 import { RARITY_LABELS, STAT_LABELS, artVars, esc } from "./text";
@@ -118,9 +119,36 @@ function sightingHtml(c: BiomeChance): string {
     + stat(c.pPass, tx("passagem"), tx("Chance de ver ao menos uma vez passando pelo bioma")) + `</div>`;
 }
 
+/** Escolha da caça e, para shiny, o que cada caminho rende. */
+function huntHtml(d: SpeciesDetail, target: ShinyTarget | null, rate: number | null, chances: BiomeChance[] | null): string {
+  const opt = (id: string, on: boolean, label: string, tip: string, done = false) => `<button type="button" data-hunt-goal="${id}" aria-pressed="${on}" title="${esc(tip)}"${done ? ' class="done"' : ""}>${label}</button>`;
+  const missing = missingTiers(d.caughtAttr, d.variants), n = (x: number) => x.toLocaleString(locale());
+  let h = `<section class="hunt-box"><div class="seg hunt-seg" role="group" aria-label="${tx("O que você caça")}">${opt("any", target === null, tx("Qualquer um"), tx("Avisa sempre que ele aparecer"))}`
+    + `${opt("0", target !== null, tx("✦ Só shiny"), tx("Avisa só quando ele aparecer shiny"))}</div>`;
+  if (target === null) return h + `</section>`;
+  if (d.variants[1] || d.variants[2]) {
+    h += `<div class="seg hunt-seg tiers" role="group" aria-label="${tx("Nível do shiny")}">${opt("0", target === 0, tx("Faltam"), tx("Qualquer nível de shiny que você ainda não tem"))}`
+      + ([1, 2, 3] as const).filter((t) => d.variants[t - 1]).map((t) => opt(String(t), target === t, `<i class="s${t}">✦</i>${t}${tierDone(d.caughtAttr, t) ? " ✓" : ""}`, tierDone(d.caughtAttr, t) ? tx`Você já tem o shiny ${t}` : tx`Só o shiny ${t}`, tierDone(d.caughtAttr, t))).join("") + `</div>`;
+  }
+  if (target ? !missing.includes(target) : !missing.length) return h + `<p class="hunt-ok">${target ? tx`✓ Você já tem o shiny ${target}.` : tx("✓ Você já tem todos os shinies dele.")}</p></section>`;
+  const wild = rate === null ? null : wildOdds(rate, hitShare(target, d.caughtAttr, d.variants), chances), e = d.candyEggs;
+  const row = (icon: string, name: string, main: string, sub: string, tip: string, best = false) => `<div class="hunt-way${best ? " best" : ""}" title="${esc(tip)}"><span class="hw-i" aria-hidden="true">${icon}</span><div><b>${name}</b><small>${sub}</small></div><strong>${main}</strong></div>`;
+  const inWild = !!chances?.some((c) => c.pWild > 0);
+  if (e) {
+    const price = EGG[baseCost(d.cost, d.valueReduction) - 1], left = candyShinyLeft(e.shiny);
+    h += row("🥚", tx("Ovo de doce"), tx`1 em ${n(Math.max(1, Math.round(1 / candyShiny(e.shiny))))}`, `${tx`Shiny garantido em até ${left} ovos (${n(left * price)} doces)`}. ${tx`Você tem ${n(d.candyCount)}`}`,
+      tx("Chance de shiny por ovo desta espécie, comprado com os doces dela") + (e.missing ? `\n${tx`Um nível que falta é garantido em até ${candyVariantLeft(e.variant)} shinies de doce`}` : ""), true);
+  }
+  if (wild && inWild) h += row("🌿", tx("Na natureza"), tx`1 em ${n(wild.perMeet)}`, `${tx`Em ${biomeName(wild.biome!)}: 1 a cada ${n(wild.perBattle!)} batalhas`}${d.seenCount ? `. ${tx`Você já viu ${n(d.seenCount)}`}` : ""}`,
+    tx("Por encontro com ele, já com os Shiny Charms da run e o evento do momento. Conta só o shiny que serve para a sua escolha."));
+  else if (chances && !inWild) h += `<p class="meta">${tx("Não aparece em batalhas comuns: ovos são o caminho.")}</p>`;
+  else if (rate === null) h += `<p class="meta">${tx("As chances na natureza aparecem quando você entrar numa run.")}</p>`;
+  return h + `</section>`;
+}
+
 export function renderSheet(
   d: SpeciesDetail, items: ChecklistItem[], chances: BiomeChance[] | null, routes: SheetRoutes[], assets?: Assets, hunting = false,
-  arts: Map<number, CardArt | null> | null = null,
+  arts: Map<number, CardArt | null> | null = null, target: ShinyTarget | null = null, rate: number | null = null,
 ): string {
   const art = arts?.get(-d.rootId);
   const icon = assets ? assets.icon(d.iconKey, d.iconFrame) : "";
@@ -148,6 +176,7 @@ export function renderSheet(
 
   const whereSec = `<section><h2 title="${tx("Chances sem contar a sorte (Luck)")}\n${tx("Em ondas altas pode vir já evoluído")}">${tx("Onde encontrar")}</h2>${where}</section>`;
   const todoSec = `<section><h2>${tx("O que falta")}</h2>${progressHtml(d)}</section>`;
+  if (hunting) h += huntHtml(d, target, rate, chances);
   h += evolutionHtml(d.line, assets);
   h += caught ? todoSec + whereSec + routeHtml : whereSec + routeHtml + todoSec;
   return h + `</div>`;

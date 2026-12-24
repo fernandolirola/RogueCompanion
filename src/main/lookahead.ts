@@ -1,6 +1,6 @@
 // Simulação à frente: joga a luta várias vezes a partir de agora com cada ação possível e aponta a que termina melhor.
 // Usa só o que o painel já sabe: o banco do inimigo não entra na conta.
-import { CHAINED, abilitiesOf, chainAfter, critChance, damageFor } from "./damage";
+import { CHAINED, abilitiesOf, chainAfter, critChance, damageFor, effectiveStat } from "./damage";
 import { currentHpOf, foeMoves, foeOptions, maxHpOf, shieldHit, speedOf, statusLands, works, type DmgFn, type EffFn } from "./recommend";
 /**
  * Pesos da simulação à frente. lookMargin e lookSwitch: ganho mínimo para trocar a jogada e para trocar de Pokémon; lookTeam: HP do time no fim;
@@ -399,9 +399,52 @@ export function entries(b: BattleSnap, dmg: DmgFn, eff: EffFn, games = L.lookGam
   return list.map(({ r }) => ({ uid: r.uid, v: r.v / n, ko: r.ko / n, team: r.team / n })).sort((x, y) => y.v - x.v);
 }
 
+/** Ganho mínimo para trocar de graça antes da luta, na nota de finish: uns 10% do HP de um Pokémon. */
+const FREE_GAIN = 0.03;
+/** Antes de luta selvagem o jogo pergunta se quer trocar, sem gastar turno: joga a luta com quem está em campo e com cada reserva. swap: vale trocar. */
+export function openingSwap(b: BattleSnap, uid: number, dmg: DmgFn, eff: EffFn, games = L.lookGames, ms = Infinity): { list: Entry[]; swap: boolean } {
+  const me = b.player.find((m) => m.uid === uid);
+  if (!me || me.trapped || !b.bench.some((m) => m.hpFraction > 0)) return { list: [], swap: false };
+  const list = entries({ ...b, player: b.player.filter((m) => m !== me), bench: [me, ...b.bench] }, dmg, eff, games, [], ms), now = list.find((e) => e.uid === uid);
+  const swap = !!now && list[0].v > now.v + FREE_GAIN;
+  return { list: swap ? list : [...list].sort((x, y) => Number(y.uid === uid) - Number(x.uid === uid)), swap };
+}
+
+/** O que se perde ao fugir (experiência e recompensa), na nota de finish: pouco mais de meio Pokémon. */
+const FLEE_COST = 0.3, FLEE_MARGIN = 0.1;
+export type Flee = { chance: number; ko: number; team: number; nowTeam: number };
+/** Chance de fugir em % (AttemptRunPhase.calculateEscapeChance): velocidade dos dois lados, sem estágios, e 10 pontos por tentativa. */
+export function fleeChance(me: MonSnap[], foe: MonSnap[], tries: number): number {
+  const spd = (m: MonSnap) => m.stats?.[5] ?? effectiveStat({ ...m, statStages: [0, 0, 0, 0, 0, 0, 0], items: [] }, 5), sum = (l: MonSnap[]) => l.reduce((a, m) => a + spd(m), 0);
+  const boss = foe.some((m) => m.boss), top = boss ? 25 : 95;
+  return Math.max(5, Math.min(top, Math.round(((top - 5) / (boss ? 6 : 4)) * (sum(me) / Math.max(1, sum(foe))) + 5 + (boss ? 2 : 10) * tries)));
+}
+/** Luta selvagem que vai mal: joga ficando e fugindo até conseguir. Devolve a fuga só quando ela salva mais do que custa. */
+export function fleeLook(b: BattleSnap, own: Map<number, Action>, dmg: DmgFn, eff: EffFn, games = L.lookGames, ms = Infinity): Flee | null {
+  if (b.fleeTries === undefined || b.trainerLeft || !b.player.length || !b.enemy.length || b.player.some((m) => m.trapped)) return null;
+  const s0 = stateOf(b, dmg, eff), hp0 = s0.me.reduce((a, m) => a + m.hp / m.maxHp, 0), lead = b.player[0].uid, end = performance.now() + ms;
+  const seed = b.enemy.reduce((a, m) => a + m.uid + Math.round(m.hpFraction * 1000), b.wave * 131), sum = { stay: 0, run: 0, ko: 0, team: 0, now: 0 };
+  let n = 0;
+  for (; n < games && !(n >= 8 && performance.now() > end); n++) for (const run of [false, true]) {
+    const R = rng(seed + n * 77), s = imagine(cloneState(s0), rng(seed + n * 77 + 9001));
+    let acts = new Map<number, Action>(run ? [] : [...own].map(([u, a]) => [u, a.move ? { ...a, move: s.me.find((m) => m.uid === u)!.moves.find((v) => v.id === a.move!.id) ?? a.move } : a])), out = false;
+    for (let d = 0; d < L.lookTurns; d++) {
+      if (run && R() * 100 < fleeChance(active(s, "me"), active(s, "foe"), b.fleeTries + d)) { out = true; break; }
+      if (!step(s, acts, R)) break;
+      if (!run) { const v = snap(s), dm = dmgOf(s, v); acts = new Map(v.player.map((m) => [m.uid, (L.smart ? smart : strongest)(m, v, dm)])); }
+    }
+    const f = finish(s, lead, hp0);
+    // Tentou até o fim e não saiu: conta como luta perdida, senão o HP do banco parece salvo.
+    // Quem foge fica com o time que sobrou, como se a luta tivesse acabado, menos o que ela renderia.
+    if (run) { sum.run += out ? f.v - 0.5 * f.ko - L.foeLeft * (1 - foeLeftOf(s)) + 0.5 + L.foeLeft - FLEE_COST : 0; sum.team += out ? f.team : 0; } else { sum.stay += f.v; sum.ko += f.ko; sum.now += f.team; }
+  }
+  return sum.run / n > sum.stay / n + FLEE_MARGIN ? { chance: fleeChance(b.player, b.enemy, b.fleeTries), ko: sum.ko / n, team: sum.team / n, nowTeam: sum.now / n } : null;
+}
+
 export type Look = { action: Action; uid: number; games: number; ko: number; nowKo: number; team: number; nowTeam: number; faint: number; nowFaint: number };
 type Run = { v: number; ko: number; team: number; faint: number };
 
+const foeLeftOf = (s: State) => s.foe.reduce((a, m) => a + m.hp / m.maxHp, 0) / s.foe.length;
 function finish(s: State, uid: number, hp0: number): Run {
   const ko = s.foe.some(up) ? 0 : 1, left = s.foe.reduce((a, m) => a + m.hp / m.maxHp, 0) / s.foe.length, me = s.me.find((m) => m.uid === uid)!;
   const team = s.me.reduce((a, m) => a + (up(m) ? L.alive + (1 - L.alive) * (m.hp / m.maxHp) : 0), 0);
@@ -447,9 +490,11 @@ export function lookahead(b: BattleSnap, own: Map<number, Action>, options: Map<
     }
     if (k >= 5 && now() > end) break;
   }
-  const worth = (x: Line) => avg(x) - (x.a.to !== undefined && !x.own ? L.lookSwitch : 0);
+  // Sem jogada nenhuma (nada acerta o inimigo): qualquer opção de verdade serve.
+  const idle = (x: Line) => x.own && !x.a.move && x.a.to === undefined;
+  const worth = (x: Line) => (idle(x) ? -Infinity : avg(x)) - (x.a.to !== undefined && !x.own ? L.lookSwitch : 0);
   const base = live[0], best = live.reduce((x, y) => (worth(y) > worth(x) ? y : x));
-  if (best === base || worth(best) < avg(base) + L.lookMargin || base.r.ko / base.n >= L.lookSure) return null;
+  if (best === base || (!idle(base) && worth(best) < avg(base) + L.lookMargin) || base.r.ko / base.n >= L.lookSure) return null;
   // Para quem cair, compara o mesmo Pokémon nas duas contas.
   return { action: best.a, uid: best.uid, games: best.n, ko: best.r.ko / best.n, nowKo: base.r.ko / base.n, team: best.r.team / best.n, nowTeam: base.r.team / base.n, faint: best.r.faint / best.n, nowFaint: base.r.faint / base.n };
 }

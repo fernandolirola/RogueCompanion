@@ -5,13 +5,13 @@ import { PHASE, sum } from "./constants";
 import { damageFor } from "./damage";
 import { compareWithDex, ownedLine, type DexCompare } from "./dex-compare";
 import { canUseHidden, hiddenState, redact, redactMon, type Settings, type Tab } from "./redact";
-import { entries } from "./lookahead";
+import { entries, fleeLook, openingSwap } from "./lookahead";
 import type { EggState } from "./eggs";
 import { DAILY_MODE_ID } from "./constants";
 import type { Forecast } from "./forecast";
 import { fromHere, planDaily, type DailyPlan } from "./daily";
 import { dailySection } from "./ui/tab-daily";
-import { canBeCaught, catchKeep, recommend, refine, risks, threats, withCover } from "./recommend";
+import { actionOf, canBeCaught, catchKeep, dropCostlyCatch, openingCatch, recommend, refine, risks, threats, withCover } from "./recommend";
 import { guessUsedReward, heldWarning, scoreRewards } from "./rewards";
 import { createTracker } from "./run-tracker";
 import type { RunRecord, BattleSnap, BiomeInfo, BiomeTable, DexEntry, EggInfo, EvoInfo, MonSnap, RewardContext, RewardOption, SpeciesDetail, StarterInfo } from "./types";
@@ -21,13 +21,14 @@ import { lateRival, upcomingFights, type FightPlan, type LateRival } from "./fig
 import { createIdealSets } from "./ideal-sets";
 import { encounterChances, reachChanceWithoutMap, routeWithMap, routeWithoutMap, transitionsWithoutMap, type BiomeChance } from "./biomes";
 import { analyzeTeam } from "./type-chart";
-import { biomeCatches, suggestCatches, teamFit, upgradeFor, type CatchPick } from "./catch-suggest";
+import { biomeCatches, dailyBody, suggestCatches, teamFit, upgradeFor, type CatchPick } from "./catch-suggest";
 import { adviseBuilds, type BuildAdvice, starterChoice } from "./build-advice";
 import { brokenText, createSelfCheck } from "./self-check";
 import { teraPicks } from "./tera";
 import { candyPlan, catchCandy, starterPower, type CandyPick } from "./candy";
 import { rankGts } from "./gts";
 import { checklist } from "./completion";
+import { shinyHit } from "./shiny-hunt";
 import { renderSheet, type SheetRoutes } from "./ui/tab-dex-sheet";
 import { loadCardArt, loadRuns, loadSettings, saveRun, saveSettings, type CardArt } from "./bridge-client";
 import { createAssets, type Assets } from "./ui/assets";
@@ -270,7 +271,8 @@ function createLoop(deps: LoopDeps) {
       if (dataSig !== dexDataSig) { dexDataSig = dataSig; dexVer++; }
     }
     const hunt = deps.getSettings().hunt ?? [];
-    for (const r of dexRows) { r.hunted = hunt.includes(r.speciesId); r.pokerus = pokerus.includes(r.speciesId); }
+    const huntShiny = deps.getSettings().huntShiny ?? {};
+    for (const r of dexRows) { r.hunted = hunt.includes(r.speciesId); r.huntShiny = r.hunted && huntShiny[r.speciesId] !== undefined; r.pokerus = pokerus.includes(r.speciesId); }
     if (dexState.open !== null) {
       const id = dexState.open;
       if (!detailCache || detailCache.id !== id || detailCache.ver !== dexVer) {
@@ -292,15 +294,16 @@ function createLoop(deps: LoopDeps) {
         }
         const items = checklist(detail);
         const hunting = hunt.includes(id);
-        const sig = JSON.stringify(["sheet", id, dexVer, !!biomeTable, hunting, artOn && artVer]);
-        draw("dex", sig, () => renderSheet(detail, items, cached!.chances, cached!.routes, assets, hunting, artMap));
+        const target = hunting ? huntShiny[id] ?? null : null, rate = target !== null ? adapter.readShinyRate() ?? null : null;
+        const sig = JSON.stringify(["sheet", id, dexVer, !!biomeTable, hunting, target, rate, artOn && artVer]);
+        draw("dex", sig, () => renderSheet(detail, items, cached!.chances, cached!.routes, assets, hunting, artMap, target, rate));
         wantArts();
         return;
       }
       dexState.open = null;
     }
     const candy = candyMemo([dexVer], () => candyPlan(dexRows, adapter.readSpeciesLines()));
-    const sig = JSON.stringify([dexState, dexVer, hunt, eggs, eggState, Math.floor(now / 864e5), eggsOpen, pokerus, artOn && artVer]);
+    const sig = JSON.stringify([dexState, dexVer, hunt, huntShiny, eggs, eggState, Math.floor(now / 864e5), eggsOpen, pokerus, artOn && artVer]);
     draw("dex", sig, () => renderDex(dexRows, dexState.filter, dexState.query, dexState.page, dexState.sort, assets, eggs, eggsOpen, artMap, candy, eggState));
     wantArts();
   };
@@ -315,10 +318,19 @@ function createLoop(deps: LoopDeps) {
       scroller().scrollTop = listScroll;
       return;
     }
+    const goal = t.closest<HTMLElement>("[data-hunt-goal]");
+    if (goal && dexState.open !== null) {
+      const id = dexState.open, { [id]: _, ...rest } = deps.getSettings().huntShiny ?? {}, g = goal.dataset.huntGoal!;
+      panel.updateSettings({ huntShiny: g === "any" ? rest : { ...rest, [id]: Number(g) as 0 | 1 | 2 | 3 } });
+      renderDexNow();
+      dexBody.querySelector<HTMLElement>(`[data-hunt-goal="${g}"]`)?.focus();
+      return;
+    }
     if (t.closest("[data-act='hunt-toggle']") && dexState.open !== null) {
       const id = dexState.open;
       const hunt = deps.getSettings().hunt ?? [];
-      panel.updateSettings({ hunt: hunt.includes(id) ? hunt.filter((x) => x !== id) : [...hunt, id] });
+      const { [id]: _, ...rest } = deps.getSettings().huntShiny ?? {};
+      panel.updateSettings({ hunt: hunt.includes(id) ? hunt.filter((x) => x !== id) : [...hunt, id], huntShiny: rest });
       // A configuração chega pelo onSettings no mesmo tick; redesenha já.
       renderDexNow();
       return;
@@ -663,7 +675,8 @@ function createLoop(deps: LoopDeps) {
           const catchCtx = adapter.readCatchContext();
           const capture = lastThrow && lastThrow.wave === battle.wave ? lastThrow : null;
           const choosing = phase === "SwitchPhase" && battle.bench.length > 0;
-          const sig = JSON.stringify([battle, state, catchCtx, hunt, next, learn, capture, choosing]);
+          const offer = adapter.readSwitchOffer() ?? null;
+          const sig = JSON.stringify([battle, state, catchCtx, hunt, s.huntShiny, next, learn, capture, choosing, offer]);
           if (lastSig.battle !== sig) {
             const dex = new Map<number, DexCompare>();
             const dexIvs = new Map<number, number[]>();
@@ -700,9 +713,25 @@ function createLoop(deps: LoopDeps) {
                 fits.set(f.uid, tx`Bom pro time | ${what}`);
               }
             }
+            if (canCatch && lastModeId === 3) {
+              const party = adapter.readParty(true);
+              for (const f of battle.enemy) {
+                if (fits.has(f.uid)) continue;
+                const body = dailyBody(f, party, lines, battle.wave);
+                if (body) fits.set(f.uid, body.out ? tx`No lugar de ${body.out.name} | ${tx`${body.out.name} está com ${Math.round(body.out.hpFraction * 100)}% de HP, e na Daily quase não há cura`}` : tx`Mais um no time | ${tx("Na Daily quase não há cura: cada Pokémon a mais aguenta mais lutas")}`);
+              }
+            }
+            // Caça só a shiny: o inimigo comum da espécie não conta.
+            const hunted = new Set(battle.enemy.filter((f) => {
+              if (!hunt.includes(f.rootSpeciesId)) return false;
+              const target = s.huntShiny?.[f.rootSpeciesId];
+              if (target === undefined) return true;
+              const d = f.shiny ? adapter.readDex(f.rootSpeciesId, f.rootSpeciesId) : null;
+              return f.shiny && (!d || !f.dexAttr || shinyHit(target, d.caughtAttr, BigInt(f.dexAttr)));
+            }).map((f) => f.uid));
             // Bipe mais grave, uma vez por inimigo, para captura boa pro time ou da lista de caça.
             for (const f of battle.enemy) {
-              const good = fits.has(f.uid) || (hunt.includes(f.rootSpeciesId) && (f.catchable !== false || !!f.catchLater || !!f.shieldUp));
+              const good = fits.has(f.uid) || (hunted.has(f.uid) && (f.catchable !== false || !!f.catchLater || !!f.shieldUp));
               if (good && !beeped.has(-f.uid)) { beeped.add(-f.uid); if (s.catchSound !== false && !shinyUids.includes(f.uid)) beep(660, 990); }
             }
             // Valor em "Poké Balls": shiny, caça e starter forte justificam bola rara.
@@ -710,13 +739,13 @@ function createLoop(deps: LoopDeps) {
             for (const f of battle.enemy) {
               const d = dex.get(f.uid);
               const pw = starterPower(f.rootSpeciesId, lines);
-              value[f.uid] = 6 + (d?.newSpecies ? 6 : 0) + (d?.newShiny ? 45 : f.shiny ? 10 : 0) + (hunt.includes(f.rootSpeciesId) ? 25 : 0)
+              value[f.uid] = 6 + (d?.newSpecies ? 6 : 0) + (d?.newShiny ? 45 : f.shiny ? 10 : 0) + (hunted.has(f.uid) ? 25 : 0)
                 + (fits.has(f.uid) ? 8 : 0) + (candy.has(f.uid) ? 4 : 0) + Math.max(0, (pw - 60) / 2) + (f.boss ? 6 : 0) + 2 * (d?.reasons.length ?? 0);
             }
             const thrown: Record<number, number> = {};
             for (const f of battle.enemy) thrown[f.uid] = misses.get(`${battle.wave}:${f.uid}`) ?? 0;
             const ballCtx = catchCtx ? { ...catchCtx, value, thrown } : undefined;
-            const catchUids = new Set(battle.enemy.filter((f) => canBeCaught(f) && (fits.has(f.uid) || hunt.includes(f.rootSpeciesId) || (dex.get(f.uid)?.reasons.length ?? 0) > 0)).map((f) => f.uid));
+            const wanted = new Set(battle.enemy.filter((f) => canBeCaught(f) && (fits.has(f.uid) || hunted.has(f.uid) || (dex.get(f.uid)?.reasons.length ?? 0) > 0)).map((f) => f.uid));
             // Quem acabou de entrar por troca não sai de novo no turno seguinte.
             const uids = battle.player.map((m) => m.uid), old = lastField?.wave === battle.wave ? lastField.uids : uids;
             const swapped = battle.player.some((m) => m.firstTurn && !old.includes(m.uid)) && old.some((u) => battle.bench.some((m) => m.uid === u && m.hpFraction > 0));
@@ -724,17 +753,23 @@ function createLoop(deps: LoopDeps) {
             if (seenFoes.wave !== battle.wave) seenFoes = { wave: battle.wave, mons: new Map() };
             for (const f of battle.enemy) seenFoes.mons.set(f.uid, { ...f, statStages: [0, 0, 0, 0, 0, 0, 0], dots: [], firstTurn: true });
             const bench = battle.trainerLeft ? adapter.aliveFoes([...seenFoes.mons.keys()]).filter((u) => !battle.enemy.some((f) => f.uid === u)).map((u) => seenFoes.mons.get(u)!) : [];
+            const { uids: catchUids, off: catchOff } = dropCostlyCatch(battle, wanted, ballCtx, dmg, eff);
             const first = recommend(battle, dmg, eff, catchUids, ballCtx);
             const swapOnly = battle.enemy.some((f) => catchUids.has(f.uid));
             const refined = refine(battle, first, dmg, eff, { canSwitch: !swapped, ms: LOOK_MS, bench, swapOnly });
             const picks = swapOnly ? refined : withCover(battle, refined, dmg);
-            const send = choosing ? entries(battle, dmg, eff, undefined, bench, 2 * LOOK_MS) : [];
+            const opening = offer != null ? openingSwap(battle, offer, dmg, eff, undefined, 2 * LOOK_MS) : null;
+            const catcher = offer != null ? openingCatch(battle, offer, wanted, ballCtx, dmg, eff) : null;
+            if (opening && catcher != null) { opening.swap = true; opening.list.sort((x, y) => Number(y.uid === catcher) - Number(x.uid === catcher)); }
+            const send = opening ? opening.list : choosing ? entries(battle, dmg, eff, undefined, bench, 2 * LOOK_MS) : [];
+            const plan = new Map(picks.flatMap((p) => { const a = actionOf(p, battle.player.find((m) => m.uid === p.attackerUid)!); return a ? [[p.attackerUid, a] as const] : []; }));
+            const flee = !choosing && offer == null && !swapOnly && plan.size === battle.player.length ? fleeLook(battle, plan, dmg, eff, undefined, LOOK_MS) : null;
             recorder.picks(picks, battle);
             const out = renderBattle({
-              battle, picks, send, risks: risks(battle, dmg, eff), threats: threats(battle, dmg),
+              battle, picks, send, opening: opening ? opening.swap : undefined, flee, risks: risks(battle, dmg, eff), threats: threats(battle, dmg),
               dex, dexIvs, hidden: state, assets, effectiveness: eff, prev: memory,
-              catchCtx: ballCtx, hunt, nextBiome: next, teamFit: fits, capture,
-              keep: catchKeep(battle, catchUids, ballCtx),
+              catchCtx: ballCtx, hunted, nextBiome: next, teamFit: fits, capture,
+              keep: catchKeep(battle, catchUids, ballCtx), catchOff,
             });
             memory = out.memory;
             battleMini = out.mini;
@@ -783,7 +818,7 @@ function createLoop(deps: LoopDeps) {
         }
         const held = scored ? [] : adapter.readHeldItems();
         const cost = scored ? adapter.readRerollCost() ?? null : null;
-        const reroll = cost != null ? { cost, money: ctx.money } : null;
+        const reroll = cost != null ? { cost, money: ctx.money, ...(ctx.modeId === 3 ? { daily: ctx.wave ?? 1 } : {}) } : null;
         const top = scored?.filter((x) => x.source === "reward").sort((a, b) => b.score - a.score)[0];
         mini(top ? miniNote(top.name, tx("Recompensa"), top.score >= RECOMMEND_SCORE ? "" : "dimmed") : miniMessage(tx("Lendo as recompensas…")));
         draw("rewards", JSON.stringify([scored, held, reroll]), () => renderRewards(scored, held, assets, reroll));

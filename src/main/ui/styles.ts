@@ -114,6 +114,9 @@ h2{font-family:var(--pix);font-size:19px;font-weight:400;line-height:1;letter-sp
 .sh-bar{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
 .hunt-btn[aria-pressed="true"]{color:var(--good);border-color:var(--good)}
 .hunt-star{color:var(--good);margin-right:4px}
+.hunt-box{display:grid;gap:6px;margin:0 0 12px}.hunt-seg button{flex:1;width:auto;height:30px;font-size:13px}.hunt-seg.tiers button{height:26px;display:flex;align-items:center;justify-content:center;gap:3px}.hunt-seg button+button{border-left:1px solid var(--rule)}
+.hunt-seg button:focus-visible{outline:2px solid var(--gold);outline-offset:-2px}.hunt-seg button.done{color:var(--good)}.hunt-seg i{font-style:normal}.hunt-seg .s1{color:var(--gold)}.hunt-seg .s2{color:var(--blue)}.hunt-seg .s3{color:var(--bad)}
+.hunt-way{display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--rule);border-radius:8px}.hunt-way.best{border-color:var(--good)}.hunt-way>div{flex:1;min-width:0}.hunt-way small{display:block;font-size:12px;color:var(--dust)}.hunt-way strong{white-space:nowrap}.hw-i{font-size:18px}.hunt-ok{color:var(--good);margin:0;font-size:13px}
 .pkrs{font-family:var(--pix);font-size:13px;line-height:1.2;letter-spacing:.06em;color:#fff;background:#b0389a;border-radius:3px;padding:0 4px;margin-left:6px;vertical-align:middle}
 .mtier{display:inline-block;min-width:14px;margin-left:6px;font-family:var(--pix);font-size:15px;line-height:1.1;text-align:center;border-radius:3px;padding:0 3px;color:#111;vertical-align:middle}
 .mtier.tS{background:#f2aa3c}.mtier.tA{background:#8fcf6a}.mtier.tB{background:#6aa8cf}.mtier.tC{background:#9a9aa8}.mtier.tD{background:transparent;color:var(--dust);border:1px solid var(--rule)}

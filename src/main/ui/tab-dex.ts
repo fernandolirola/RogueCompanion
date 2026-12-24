@@ -7,7 +7,7 @@ import { MAX_EGGS, PITY, dayLegend, freshLeft, missingByTier, nextMissing, pityL
 import type { Assets } from "./assets";
 import { STAT_LABELS, artVars, esc, plural } from "./text";
 
-export type DexRow = { speciesId: number; name: string; cost: number | null; iconKey?: string; iconFrame?: string; types?: number[]; hunted?: boolean; pokerus?: boolean; evos?: string[] } & DexEntry;
+export type DexRow = { speciesId: number; name: string; cost: number | null; iconKey?: string; iconFrame?: string; types?: number[]; hunted?: boolean; huntShiny?: boolean; pokerus?: boolean; evos?: string[] } & DexEntry;
 export type DexFilter = "all" | "pokerus" | "hunt" | "uncaught" | "noShiny" | "passiveLocked" | "nearPassive" | "canBuy";
 export type DexSort = "dex" | "ivs" | "candy";
 
@@ -99,7 +99,7 @@ function card(r: DexRow, assets?: Assets, arts?: Map<number, CardArt | null> | n
       + `<span class="dx-candy">${candy ? `<img src="${candy}" alt="">` : ""}${r.candyCount}${!done && cost !== null ? `<small>/${cost}</small>` : ""}</span></div>`
       + `<div class="dx-prog${ready ? " ready" : ""}"><i style="width:${pct}%"></i></div>`;
   }
-  const marks = [r.hunted ? '<span class="hunt-star">★</span>' : "", r.pokerus ? '<span class="pkrs">PKRS</span>' : "",
+  const marks = [r.hunted ? `<span class="hunt-star"${r.huntShiny ? ` title="${tx("Caçando só shiny")}"` : ""}>★${r.huntShiny ? "✦" : ""}</span>` : "", r.pokerus ? '<span class="pkrs">PKRS</span>' : "",
     got && shiny(r) ? '<span class="dx-sh">✦</span>' : "", got && passiveUnlocked(r) ? '<span class="dx-pa">P</span>' : ""].join("");
 
   const ic = icon ? `<img class="ic" src="${icon}" alt="">` : '<span class="ic"></span>';

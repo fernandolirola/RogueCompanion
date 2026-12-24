@@ -892,6 +892,7 @@ function fightScore(mon: MonSnap, r: Opt | null, inc: Incoming, entry: number, e
 
 /** Troca: compara ficar com cada Pokémon do banco pela mesma conta (vencer, apanhar menos, terminar antes). */
 function switchFor(me: MonSnap, best: Opt | null, inc: Incoming, b: BattleSnap, dmg: DmgFn, used: Set<number>, spare: Set<number> = new Set(), only?: number): SwitchPlay | undefined {
+  if (me.trapped) return undefined;
   // Nocaute garantido agora: não há o que ganhar trocando.
   if (only === undefined && best && best.ko1 >= 0.9 && best.win >= 0.9) return undefined;
   const stay = fightScore(me, best, inc, 0, 0);
@@ -1192,7 +1193,7 @@ function catchPlanner(b: BattleSnap, foe: MonSnap, dmg: DmgFn, eff: EffFn, ctx: 
   }
   if (!pick) return null;
   // Troca: o turno da troca conta, e quem entra leva o golpe de entrada.
-  for (const bm of b.bench) {
+  for (const bm of pick.actor.trapped ? [] : b.bench) {
     const entry = entryHit(bm, pick.actor, b, dmg);
     const after = currentHpOf(bm) - entry;
     if (after <= 0) continue;
@@ -1209,6 +1210,29 @@ function catchPlanner(b: BattleSnap, foe: MonSnap, dmg: DmgFn, eff: EffFn, ctx: 
   const f = plan.first;
   if (!f) return { actor, step: { ...common, step: "ball", moveName: null, leave: null, koChance: 0, tip: `${tx("Bola já")}\n${tipEnd}` } };
   return { actor, step: { ...common, step: f.kind, moveName: f.label, leave: f.leave, koChance: f.ko, tip: `${tx`${f.label} primeiro`}\n${tipEnd}` } };
+}
+
+/** Troca de graça antes da luta com alguém para capturar: quem captura melhor começando em campo. null: ninguém melhor que o atual, ou não há captura. */
+export function openingCatch(b: BattleSnap, uid: number, uids: Set<number>, ctx: CatchCtx | undefined, dmg: DmgFn, eff: EffFn): number | null {
+  const foe = b.enemy.length === 1 ? b.enemy[0] : undefined, me = b.player.find((m) => m.uid === uid);
+  if (!foe || !me || me.trapped || !ctx || b.player.length !== 1 || !uids.has(foe.uid) || foe.catchable === false || shielded(foe)) return null;
+  const at = (m: MonSnap) => { const v = { ...b, player: [m], bench: [me, ...b.bench].filter((x) => x !== m) }; return planCatchFor(m, foe, v, dmg, eff, ctx, incoming(m, v, dmg))?.score ?? -Infinity; };
+  const now = at(me), best = b.bench.filter((m) => m.hpFraction > 0).map((m) => ({ uid: m.uid, v: at(m) })).sort((x, y) => y.v - x.v)[0];
+  return best && best.v > now + 0.05 ? best.uid : null;
+}
+
+/** O que um Pokémon a menos pesa contra a captura: quase nada com o time cheio, a run inteira quando é o último. */
+const FALL_COST = [0, 4, 1.6, 1.15, 1, 0.9, 0.85];
+export type CatchOff = { name: string; p: number; risk: number };
+/** Tira da lista a captura que custa mais do que rende: chance de pegar vezes o valor do alvo contra a chance de perder quem captura. Shiny fica sempre. */
+export function dropCostlyCatch(b: BattleSnap, uids: Set<number>, ctx: CatchCtx | undefined, dmg: DmgFn, eff: EffFn): { uids: Set<number>; off: CatchOff | null } {
+  const foe = b.enemy.length === 1 ? b.enemy[0] : undefined;
+  if (!foe || !ctx || !uids.has(foe.uid) || foe.shiny || foe.catchable === false || shielded(foe)) return { uids, off: null };
+  const s = catchPlanner(b, foe, dmg, eff, ctx)?.step;
+  if (!s) return { uids, off: null };
+  const alive = [...b.player, ...b.bench].filter((m) => m.hpFraction > 0).length, p = s.planPct ?? 0, risk = s.risk ?? 0;
+  if (p * Math.min(3, ballValue(foe, ctx) / 16) >= risk * (FALL_COST[Math.min(6, alive)] ?? 1)) return { uids, off: null };
+  return { uids: new Set([...uids].filter((u) => u !== foe.uid)), off: { name: foe.name, p, risk } };
 }
 
 function verdictOf(o: Opt, inc: Incoming): Verdict {
@@ -1362,32 +1386,54 @@ export const canBeCaught = (f: MonSnap): boolean => f.catchable !== false || !!f
 /** O inimigo age antes e derruba: o golpe sugerido nem sai. */
 export const fallsBefore = (p: MovePick): boolean => "verdict" in p && !p.actsFirst && p.verdict.race === "lose" && p.verdict.theirs === 1;
 
+type RefineOpts = { canSwitch?: boolean; ms?: number; games?: number; bench?: MonSnap[]; /** Há alguém para capturar: só vale tirar de campo quem está perdendo. */ swapOnly?: boolean };
 /**
  * Confere a sugestão jogando a luta à frente e troca a jogada quando outra termina claramente melhor.
  * canSwitch: false logo depois de uma troca, para não ficar trocando sem parar. Captura fica com o planejador dela.
  */
-export function refine(b: BattleSnap, picks: MovePick[], dmg: DmgFn, eff: EffFn, opts: { canSwitch?: boolean; ms?: number; games?: number; bench?: MonSnap[]; /** Há alguém para capturar: só vale tirar de campo quem está perdendo. */ swapOnly?: boolean } = {}): MovePick[] {
+export function refine(b: BattleSnap, picks: MovePick[], dmg: DmgFn, eff: EffFn, opts: RefineOpts = {}): MovePick[] {
+  const out = refineOnce(b, picks, dmg, eff, opts), idle = (p: MovePick) => "none" in p && !actionOf(p, b.player.find((m) => m.uid === p.attackerUid)!);
+  if (!out.some(idle)) return out;
+  // Sobrou alguém sem jogada nenhuma: entra o melhor do banco que aguente a entrada.
+  const used = new Set(out.flatMap((p) => { const to = actionOf(p, b.player.find((m) => m.uid === p.attackerUid)!)?.to; return to === undefined ? [] : [to]; }));
+  return out.map((p) => {
+    const me = b.player.find((m) => m.uid === p.attackerUid)!, bench = b.bench.filter((m) => m.hpFraction > 0 && !used.has(m.uid));
+    if (!idle(p) || me.trapped || !bench.length) return p;
+    for (const x of entries({ ...b, player: b.player.filter((m) => m !== me), bench }, dmg, eff, opts.games, opts.bench, opts.ms)) {
+      const next = withAction(b, p, { to: x.uid }, dmg, eff);
+      if (next) { used.add(x.uid); return next; }
+    }
+    return p;
+  });
+}
+function refineOnce(b: BattleSnap, picks: MovePick[], dmg: DmgFn, eff: EffFn, opts: RefineOpts = {}): MovePick[] {
+  // Acabou de entrar: a troca de volta também não vale como jogada sugerida.
+  if (opts.canSwitch === false) picks = picks.map((p) => ("verdict" in p && p.switch && p.switch.kind !== "faster" ? { ...p, switch: undefined } : p));
   const own = new Map<number, Action>();
+  // Nenhum golpe serve contra quem está em campo: ficar parado não é jogada, então a troca vale mesmo logo depois de outra.
+  const stuck = new Set<number>();
   for (const p of picks) {
     const a = actionOf(p, b.player.find((m) => m.uid === p.attackerUid)!);
-    if (!a || ("spent" in p && p.spent)) return picks;
-    own.set(p.attackerUid, a);
+    if ((!a && !("none" in p)) || ("spent" in p && p.spent)) return picks;
+    if (!a) stuck.add(p.attackerUid);
+    own.set(p.attackerUid, a ?? {});
   }
   const sure = picks.length === 1 && "verdict" in picks[0] && picks[0].koChance >= 0.95 && picks[0].actsFirst && own.get(picks[0].attackerUid)!.move?.category !== 2;
   if (sure || picks.length !== b.player.length) return picks;
   if (opts.swapOnly && !picks.some((p) => "verdict" in p && p.verdict.race === "lose")) return picks;
   const taken = new Set([...own.values()].map((a) => a.to));
-  const options = new Map(b.player.map((me) => { const now = own.get(me.uid)!; return [me.uid, optionsFor(b, me, dmg, eff).filter((a) => (a.to === undefined ? !opts.swapOnly && a.move!.id !== now.move?.id || a.target !== now.target : opts.canSwitch !== false && !taken.has(a.to)))]; }));
+  const options = new Map(b.player.map((me) => { const now = own.get(me.uid)!; return [me.uid, optionsFor(b, me, dmg, eff).filter((a) => (a.to === undefined ? !opts.swapOnly && a.move!.id !== now.move?.id || a.target !== now.target : (opts.canSwitch !== false || stuck.has(me.uid)) && !me.trapped && !taken.has(a.to)))]; }));
   const r = lookahead(b, own, options, dmg, eff, opts);
   if (!r) {
     const p = picks[0], bench = b.bench.filter((m) => m.hpFraction > 0);
-    if (picks.length !== 1 || !bench.length || !fallsBefore(p) || own.get(p.attackerUid)!.to !== undefined || opts.canSwitch === false) return picks;
+    if (picks.length !== 1 || !bench.length || !fallsBefore(p) || own.get(p.attackerUid)!.to !== undefined || opts.canSwitch === false || b.player[0].trapped) return picks;
     const top = entries({ ...b, player: [], bench }, dmg, eff, opts.games, opts.bench, opts.ms)[0], send = bench.find((m) => m.uid === top?.uid)?.name;
     return send ? [{ ...p, stay: { games: opts.games ?? L.lookGames, send } } as MovePick] : picks;
   }
-  const i = picks.findIndex((p) => p.attackerUid === r.uid), old = own.get(r.uid)!, next = withAction(b, picks[i], r.action, dmg, eff);
+  const i = picks.findIndex((p) => p.attackerUid === r.uid), old = own.get(r.uid)!;
+  const next = withAction(b, picks[i], r.action, dmg, eff);
   if (!next || "catchStep" in next) return picks;
-  const instead = old.move?.name ?? b.bench.find((m) => m.uid === old.to)?.name ?? "?";
+  const instead = old.move?.name ?? b.bench.find((m) => m.uid === old.to)?.name ?? tx("ficar em campo");
   const aim = r.action.move && r.action.move.id === old.move?.id ? b.enemy.find((f) => f.uid === old.target)?.name : undefined;
   return picks.map((p, k) => (k === i ? { ...next, look: { games: r.games, instead, ...(aim ? { aim } : {}), ko: r.ko, nowKo: r.nowKo, team: r.team, nowTeam: r.nowTeam } } : p));
 }

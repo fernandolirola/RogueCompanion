@@ -48,6 +48,10 @@ export function parseBackup(raw: unknown): Partial<Settings> | null {
   else if (r && isNum(r.x) && isNum(r.y) && isNum(r.w) && isNum(r.h)) out.floatRect = { x: r.x, y: r.y, w: r.w, h: r.h };
   const ids = (x: unknown): x is number[] => Array.isArray(x) && x.every((n) => Number.isInteger(n) && n > 0);
   if (ids(v.hunt)) out.hunt = [...new Set(v.hunt)];
+  if (v.huntShiny && typeof v.huntShiny === "object") {
+    const ok = Object.entries(v.huntShiny as Record<string, unknown>).filter(([k, t]) => /^[1-9]\d*$/.test(k) && [0, 1, 2, 3].includes(t as number));
+    out.huntShiny = Object.fromEntries(ok) as Settings["huntShiny"];
+  }
   if (ids(v.starterPins)) out.starterPins = [...new Set(v.starterPins)];
   if (ids(v.starterBans)) out.starterBans = [...new Set(v.starterBans)];
   if (Array.isArray(v.folded) && v.folded.every((x) => typeof x === "string")) out.folded = v.folded as string[];

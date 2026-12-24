@@ -39,6 +39,16 @@ const powerOf = (ctx: Ctx, m: MonSnap) => ctx.power.get(m.uid) ?? 0;
 const carryOf = (mons: PartyMon[], ctx: Ctx) => bestOf(mons, (m) => powerOf(ctx, m))?.item ?? null;
 /** Melhorar quem luta pouco rende menos do que melhorar quem carrega. */
 const share = (ctx: Ctx, m: MonSnap) => Math.pow(powerOf(ctx, m), 2);
+/** Vale sortear de novo? Na Daily o dinheiro não serve para mais nada: a exigência sobe com quantos sorteios ainda cabem por recompensa. */
+export function worthReroll(best: number, cost: number, money: number, daily: { wave: number } | null): boolean {
+  if (!(cost > 0) || cost > money) return false;
+  if (!daily) return best < 45 && cost <= money * 0.3;
+  const left = Math.max(1, Math.min(8, 49 - daily.wave));
+  return best < 40 + 35 * Math.min(1, money / cost / left);
+}
+const isDaily = (ctx: RewardContext) => ctx.modeId === 3;
+/** Itens que só dão dinheiro: a Daily não tem loja para gastar. */
+const MONEY = /^(AMULET_COIN|GOLDEN_PUNCH|COIN_CASE|NUGGET|BIG_NUGGET|RELIC_GOLD)$/;
 const isEndless = (ctx: RewardContext) => ctx.modeId === 1 || ctx.modeId === 2;
 
 const BERRY_NAMES = ["Sitrus", "Lum", "Enigma", "Liechi", "Ganlon", "Petaya", "Apicot", "Salac", "Lansat", "Starf", "Leppa"];
@@ -127,7 +137,7 @@ function scoreHeal(o: RewardOption, ctx: Ctx, mons: PartyMon[]): [number, string
   const fainted = ctx.party.filter((m) => m.fainted);
   // Em outros idiomas o id pode faltar: um item que só desmaiados podem usar é um Revive.
   const reviveLike = !!o.usableBy?.length && users.every((m) => m.fainted);
-  if (/REVIVE/.test(id) || (reviveLike && id !== "SACRED_ASH")) return fainted.length ? [85, tx`Revive ${fainted[0].name}.`] : [5, tx("Ninguém desmaiado.")];
+  if (/REVIVE/.test(id) || (reviveLike && id !== "SACRED_ASH")) return fainted.length ? [isDaily(ctx) && /MAX/.test(id) ? 92 : 85, tx`Revive ${fainted[0].name}.`] : [5, tx("Ninguém desmaiado.")];
   if (id === "SACRED_ASH") return fainted.length ? [clamp(60 + 10 * fainted.length), tx`Revive ${fainted.map((m) => m.name).join(", ")}.`] : [5, tx("Ninguém desmaiado.")];
   if (/ETHER|ELIXIR/.test(id)) return users.length ? [30, tx`Recupera PP de ${users[0].name}.`] : [5, tx("Nenhum golpe sem PP.")];
   if (id === "FULL_HEAL") return users.length ? [65, tx`Cura o status de ${users[0].name}.`] : [5, tx("Ninguém com status.")];
@@ -138,7 +148,8 @@ function scoreHeal(o: RewardOption, ctx: Ctx, mons: PartyMon[]): [number, string
   const best = bestOf(users.filter((m) => !m.fainted && healed(m) > 0), (m) => healed(m) * 60 + (1 - m.hpFraction) * 40);
   if (!best) return [5, tx("Ninguém precisa de cura.")];
   const pct = Math.round(best.item.hpFraction * 100);
-  return [clamp(best.value), tx`Cura ${best.item.name}, que está com ${pct}% de HP.`];
+  // Na Daily a recompensa é a única cura entre as ondas de bioma novo: conta quanto HP volta. Uma Potion de 20 HP rende pouco depois do nível 25.
+  return [clamp(isDaily(ctx) ? 25 + 60 * healed(best.item) + 15 * (1 - best.item.hpFraction) : best.value), tx`Cura ${best.item.name}, que está com ${pct}% de HP.`];
 }
 
 function scoreBall(o: RewardOption, ctx: Ctx): [number, string] {
@@ -192,6 +203,8 @@ function scoreOne(o: RewardOption, ctx: Ctx): [number, string] {
   const alive = mons.filter((m) => !m.fainted);
   const id = o.id;
   const users = o.usableBy ? mons.filter((m) => o.usableBy!.includes(m.uid)) : [];
+  if (isDaily(ctx) && MONEY.test(id)) return [10, tx("A Daily não tem loja: dinheiro só serve para sortear as recompensas de novo.")];
+  if (isDaily(ctx) && /^VOUCHER/.test(id)) return [clamp((BASE[id] ?? 54) * 0.55), tx("Rende ovos para a conta, mas não ajuda nesta run.")];
   if (id === "MINT" || o.nature !== undefined) return scoreMint(o, alive);
   if (id === "BERRY" || o.berry !== undefined) return scoreBerry(o, alive);
   if (/^TM_/.test(id) || o.move) return scoreTm(o, alive, ctx);

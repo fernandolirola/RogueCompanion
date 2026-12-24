@@ -2,10 +2,10 @@ import { lazy, num, tx } from "../i18n";
 import { NATURE_NAMES, natureEffect } from "../constants";
 import { BALL_FRAMES, BALL_MULTIPLIERS, BALL_NAMES, catchChance, expectedResult, type CaptureLog } from "../catch";
 import type { DexCompare } from "../dex-compare";
-import type { AllyHit, CatchCtx, Cover, LookNote, MovePick, Plan, Risk, Stay, SwitchPlay, Threat } from "../recommend";
+import type { AllyHit, CatchCtx, CatchOff, Cover, LookNote, MovePick, Plan, Risk, Stay, SwitchPlay, Threat } from "../recommend";
 import { CATCH_TURNS, fallsBefore, pickBall, speedOf } from "../recommend";
 import { abilityWarning } from "../ability-warn";
-import type { Entry } from "../lookahead";
+import type { Entry, Flee } from "../lookahead";
 import type { BattleSnap, MonSnap } from "../types";
 import type { Assets } from "./assets";
 import { nextBiomeSection, type NextBiome } from "./sections";
@@ -29,13 +29,20 @@ export type BattleInput = {
   catchCtx?: CatchCtx;
   /** Última bola jogada nesta onda: rolagens contra o necessário. */
   capture?: CaptureLog | null;
-  hunt?: number[];
+  /** Inimigos da lista de caça (uids), já sem os comuns de quem se caça só shiny. */
+  hunted?: Set<number>;
   nextBiome?: NextBiome[] | null;
   /** Inimigos fortes que tapam buracos do time: uid -> motivo curto. */
   teamFit?: Map<number, string>;
   threats?: Threat[];
   /** Dupla: inimigos que não podem cair (o que fica para a bola). */
   keep?: Set<number>;
+  /** Fugir salva mais do time do que ficar. */
+  flee?: Flee | null;
+  /** Na pergunta de troca antes da luta: true se vale trocar, false se é melhor ficar. */
+  opening?: boolean;
+  /** Captura que o painel desistiu de sugerir, porque o risco de perder alguém é maior. */
+  catchOff?: CatchOff | null;
 };
 
 const DRAWBACK = lazy({ charge: ["⏳", "Carrega um turno antes"], delay: ["⏳", "Acerta dois turnos depois"], recharge: ["💤", "Precisa recarregar depois"], selfKo: ["💀", "Você desmaia ao usar"], selfDrop: ["▼", "Baixa seus atributos"], recoil: ["↩", "Você leva dano de volta"] } as const);
@@ -116,7 +123,7 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
   };
 
   const shinies = b.enemy.filter((f) => f.shiny);
-  const hunted = b.enemy.filter((f) => input.hunt?.includes(f.rootSpeciesId));
+  const hunted = b.enemy.filter((f) => input.hunted?.has(f.uid));
   let banners = shinies.length ? `<div class="alert shiny" role="alert">✦ Shiny: ${shinies.map((f) => esc(f.name)).join(", ")}</div>` : "";
   if (hunted.length) banners += `<div class="alert hunt" role="alert">${tx`Da sua lista de caça: ${hunted.map((f) => esc(f.name)).join(", ")}`}</div>`;
   let h = banners + captureSection(input.capture ?? null, assets) + nextBiomeSection(input.nextBiome);
@@ -143,7 +150,7 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
   const loose: string[] = [];
   const put = (target: number | null, html: string) => { if (target == null || !b.enemy.some((f) => f.uid === target)) loose.push(html); else answers.set(target, [...(answers.get(target) ?? []), html]); };
   // Plano só onde a luta importa: chefe, treinador ou inimigo que vale capturar.
-  const worthUids = new Set(b.enemy.filter((f) => input.hunt?.includes(f.rootSpeciesId) || input.teamFit?.has(f.uid) || (input.dex.get(f.uid)?.reasons.length ?? 0) > 0).map((f) => f.uid));
+  const worthUids = new Set(b.enemy.filter((f) => input.hunted?.has(f.uid) || input.teamFit?.has(f.uid) || (input.dex.get(f.uid)?.reasons.length ?? 0) > 0).map((f) => f.uid));
   const fightMatters = !!b.trainerLeft || b.enemy.some((f) => f.boss) || worthUids.size > 0;
   const span = (r: [number, number]) => (r[0] === r[1] ? `${r[1]}` : tx`${r[0]} a ${r[1]}`);
   const pctTxt = (r: [number, number]) => `${span(r)}%`;
@@ -189,9 +196,10 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
     const [top, ...rest] = list, to = byUid.get(top.uid);
     if (!to) return "";
     const odds = (e: Entry) => tx`${Math.round(e.ko * 100)}% de derrubar o inimigo`, tip = list.map((e) => `${byUid.get(e.uid)?.name}: ${odds(e)}`).join("\n");
-    mini(to, tx("Mande"), to.name, "sw", `${Math.round(top.ko * 100)}%`, tip);
-    return `<div class="ans pick swapc" title="${esc(tip)}" tabindex="0"><div class="pk">${icon(to, "ic bob")}<div class="who">${tx("Mande")}</div><div class="move">${esc(to.name)}</div><span class="mult swp" aria-hidden="true">⇄</span></div>`
-      + `<div class="say"><b class="lead">${odds(top)}</b><small>${tx`Sobra ${Math.round(top.team * 100)}% do HP do time`}</small></div>`
+    const who = input.opening === undefined ? tx("Mande") : input.opening ? tx("Troque antes da luta") : tx("Fique com");
+    mini(to, who, to.name, "sw", `${Math.round(top.ko * 100)}%`, tip);
+    return `<div class="ans pick swapc" title="${esc(tip)}" tabindex="0"><div class="pk">${icon(to, "ic bob")}<div class="who">${who}</div><div class="move">${esc(to.name)}</div>${input.opening === false ? "" : `<span class="mult swp" aria-hidden="true">⇄</span>`}</div>`
+      + `<div class="say"><b class="lead">${odds(top)}</b><small>${input.opening ? `${tx("De graça: não gasta turno")}. ` : ""}${tx`Sobra ${Math.round(top.team * 100)}% do HP do time`}</small></div>`
       + (rest[0] ? `<div class="alt">${tx("Ou")} <b>${esc(byUid.get(rest[0].uid)?.name ?? "?")}</b> ${Math.round(rest[0].ko * 100)}%</div>` : "") + `</div>`;
   };
 
@@ -199,7 +207,13 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
   const preview = new Map<number, [number, number]>();
   /** Inimigos que caem antes de agir neste turno: não há golpe deles para aguentar. */
   const fallsFirst = new Set<number>();
-  const card = input.send?.length ? sendCard(input.send) : "";
+  const fleeCard = (f: Flee): string => {
+    const me = b.player[0], tip = `${tx`Sobra ${Math.round(f.team * 100)}% do HP do time fugindo e ${Math.round(f.nowTeam * 100)}% lutando.`}\n${tx`Cada tentativa que falha soma ${b.enemy.some((x) => x.boss) ? 2 : 10} pontos à chance da próxima. Fugir não dá experiência nem recompensa.`}`;
+    mini(me, tx("Melhor"), tx("Fugir"), "sw", `${f.chance}%`, tip);
+    return `<div class="ans pick swapc" title="${esc(tip)}" tabindex="0"><div class="pk">${icon(me, "ic bob")}<div class="who">${tx("Melhor")}</div><div class="move">${tx("Fugir")}</div><span class="mult swp">${f.chance}%</span></div>`
+      + `<div class="say"><b class="lead">${tx`${f.chance}% de conseguir agora`}</b><small>${tx`Ficando, você vence ${Math.round(f.ko * 100)}% das vezes. Se falhar, tente de novo`}</small></div></div>`;
+  };
+  const card = input.send?.length ? sendCard(input.send) : input.flee ? fleeCard(input.flee) : "";
   if (card) put(null, card);
   for (const p of card ? [] : input.picks) {
     const me = byUid.get(p.attackerUid);
@@ -312,16 +326,17 @@ ${tx("Poder variável, estimado")}` : ""}`;
     const yours = input.dexIvs.get(f.uid) ?? [0, 0, 0, 0, 0, 0];
     const canCatch = f.catchable !== false || !!f.catchLater || !!f.shieldUp;
     const fit = input.teamFit?.get(f.uid);
-    const reasons = [...(input.hunt?.includes(f.rootSpeciesId) ? [tx("Na sua lista de caça")] : []), ...(fit ? [fit] : []), ...(cmp?.reasons ?? [])];
+    const reasons = [...(input.hunted?.has(f.uid) ? [tx("Na sua lista de caça")] : []), ...(fit ? [fit] : []), ...(cmp?.reasons ?? [])];
     const worth = reasons.length > 0;
     // Selo curto ao lado do nome: o motivo aparece logo abaixo, no bloco de captura.
     // Os dois valem captura, mas só um fica para a bola: o outro é o que se derruba.
     const kept = input.keep?.size ? [...input.keep].map((u) => byUid.get(u)).find(Boolean) : undefined;
     const dropped = !!kept && kept.uid !== f.uid && !input.keep!.has(f.uid);
-    const verdictText = dropped ? tx("Derrubar") : f.shieldUp ? tx("Quebre o escudo") : f.catchLater ? tx("Capturar depois") : tx("Vale capturar");
+    const off = input.catchOff && b.enemy.length === 1 ? input.catchOff : null;
+    const verdictText = off ? tx("Captura arriscada") : dropped ? tx("Derrubar") : f.shieldUp ? tx("Quebre o escudo") : f.catchLater ? tx("Capturar depois") : tx("Vale capturar");
     const why = reasons.map((r) => r.split(" | ").join(": ")).join(". ");
-    const verdictTip = dropped ? tx`Só um pode ser capturado: fica ${kept!.name}${why ? `\n${tx`Este também valia: ${why}`}` : ""}` : reasons.map((r) => r.split(" | ").join(r.includes("\n") ? "\n" : ": ")).join("\n");
-    const verdict = canCatch && worth ? `<span class="verdict ${dropped ? "drop" : "yes"}${!dropped && (f.catchLater || f.shieldUp) ? " later" : ""}" tabindex="0" title="${esc(verdictTip)}">${verdictText}</span>` : "";
+    const verdictTip = off ? tx`${chanceText(off.p)} de pegar, ${chanceText(off.risk)} de perder quem captura. Melhor vencer a luta.` : dropped ? tx`Só um pode ser capturado: fica ${kept!.name}${why ? `\n${tx`Este também valia: ${why}`}` : ""}` : reasons.map((r) => r.split(" | ").join(r.includes("\n") ? "\n" : ": ")).join("\n");
+    const verdict = canCatch && worth ? `<span class="verdict ${dropped || off ? "drop" : "yes"}${!dropped && (f.catchLater || f.shieldUp) ? " later" : ""}" tabindex="0" title="${esc(verdictTip)}">${verdictText}</span>` : "";
     const hpText = showHidden && Number.isFinite(f.hp) ? `${f.hp}/${f.maxHp}` : `${Math.round(f.hpFraction * 100)}%`;
     const info = [
       showHidden && f.nature !== null ? `<b>${NATURE_NAMES[f.nature] ?? "?"}</b>` : "",

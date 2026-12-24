@@ -98,7 +98,7 @@ export type MonSnap = {
   catchRate?: number;
   statusEffect?: number;
   /** Primeiro turno em campo nesta batalha: Fake Out e First Impression só funcionam nele. Sem valor quando o jogo não informa. */
-  firstTurn?: boolean;
+  /** Preso em campo: o jogo não deixa trocar (Shadow Tag, Magnet Pull, Mean Look, Fairy Lock...). */ trapped?: boolean; firstTurn?: boolean;
   /** Tem Pokérus. */
   pokerus?: boolean;
   /** Só na simulação: golpes que estão em sequência e quantos usos já contam. Sem valor vale o poder lido do jogo. */
@@ -121,6 +121,8 @@ export type BattleSnap = { wave: number; modeId: number | null; weather: number 
   /** ArenaTag ativos em cada lado (REFLECT, LIGHT_SCREEN, AURORA_VEIL, SAFEGUARD...). */
   sideTags?: { player: string[]; enemy: string[] };
   trainerLeft?: { alive: number; total: number } | null;
+  /** Fugas já tentadas nesta luta. Sem valor quando o jogo não deixa fugir (treinador, luta final, encontros). */
+  fleeTries?: number;
   /** Treinador à vista na batalha (TrainerType do jogo). */
   trainerType?: number | null;
   /** Turnos restantes de clima, terreno e efeitos de campo (o painel de arena do jogo mostra). side: 0 os dois, 1 você, 2 inimigo. */
@@ -221,6 +223,8 @@ export type SpeciesDetail = {
   forms: string[]; malePercent: number | null; hasAbility2: boolean; hasHidden: boolean;
   variants: [boolean, boolean, boolean];
   caughtAttr: bigint; natureAttr: bigint; ivs: number[];
+  /** Vezes que a linha já apareceu para você. */
+  seenCount?: number;
   abilityAttr: number; passiveAttr: number; eggMoves: number; valueReduction: number; candyCount: number; cost: number | null;
   /** Nomes dos 4 golpes de ovo e das habilidades (1, 2 e oculta), para a ficha. */
   eggNames?: string[]; abilityNames?: string[];
