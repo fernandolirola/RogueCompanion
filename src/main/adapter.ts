@@ -608,6 +608,12 @@ export function createAdapter(scene: unknown) {
       };
     },
 
+    /** Pokémon do treinador que ainda não estão em campo. */
+    readReserve(): MonSnap[] {
+      const out = new Set(fieldMons().map(uidOf));
+      return safe(() => S.getEnemyParty() as Any[], [] as Any[]).filter((p: Any) => alive(p) && !out.has(uidOf(p))).map((p: Any) => monSnap(p));
+    },
+
     /** withFainted: desmaiados ainda são do time (dá para reviver); a análise de time conta com eles. */
     readParty(withFainted = false): MonSnap[] {
       return safe(() => S.getPlayerParty() as Any[], [] as Any[]).filter((p: Any) => !!p && (withFainted || alive(p))).map((p: Any) => ({ ...monSnap(p), ...withNeeds(p), items: partyItems(p) }));

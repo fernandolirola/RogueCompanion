@@ -163,7 +163,7 @@ const pct = (dmg: number, target: MonSnap) => Math.min(100, Math.round((dmg / ma
 const stageMult = (s: number) => (s >= 0 ? (3 + Math.min(s, 6)) / 3 : 3 / (3 + Math.min(-s, 6)));
 
 /** Precisão real: golpe, habilidade do atacante, estágio de precisão contra evasão do alvo (statStages 5 e 6). */
-function hitChance(me: MonSnap, target: MonSnap, m: MoveSnap): number {
+export function hitChance(me: MonSnap, target: MonSnap, m: MoveSnap): number {
   if (m.accuracy < 0) return 1;
   if (me.abilityName === "No Guard" || target.abilityName === "No Guard") return 1;
   const st = (me.statStages[5] ?? 0) - (target.statStages[6] ?? 0);
