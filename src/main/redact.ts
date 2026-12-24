@@ -1,5 +1,5 @@
 import { DAILY_MODE_ID } from "./constants";
-import type { BattleSnap, MonSnap } from "./types";
+import type { BattleSnap, Goal, MonSnap } from "./types";
 
 /** battle é "Agora" (luta ou recompensa), run é "Time". */
 export type Tab = "battle" | "run" | "daily" | "dex";
@@ -20,6 +20,8 @@ export type Settings = {
   hunt: number[];
   /** Espécies da caça que só interessam shiny: starter e alvo (0 qualquer nível que falta, 1 a 3 um nível). */
   huntShiny?: Record<number, 0 | 1 | 2 | 3>;
+  /** Metas de doces, uma por starter. */
+  goals?: Goal[];
   /** Starters que a sugestão sempre inclui / nunca sugere. */
   starterPins: number[];
   starterBans: number[];

@@ -1,3 +1,5 @@
+import { addEarned, goalKinds, goalState, reconcile, type Stock } from "./earned";
+import { earnedSection, goalPicker, goalsHint, goalsSection, type Face, type GoalRow } from "./ui/goals";
 import { getLang, setLang, tx } from "./i18n";
 import { captureScene, isBattleScene } from "./capture";
 import { createAdapter, type Adapter } from "./adapter";
@@ -13,8 +15,8 @@ import { fromHere, planDaily, type DailyPlan } from "./daily";
 import { dailySection } from "./ui/tab-daily";
 import { actionOf, canBeCaught, catchKeep, dropCostlyCatch, openingCatch, recommend, refine, risks, threats, withCover } from "./recommend";
 import { guessUsedReward, heldWarning, scoreRewards } from "./rewards";
-import { createTracker } from "./run-tracker";
-import type { RunRecord, BattleSnap, BiomeInfo, BiomeTable, DexEntry, EggInfo, EvoInfo, MonSnap, RewardContext, RewardOption, SpeciesDetail, StarterInfo } from "./types";
+import { OUTSIDE_RUN, createTracker } from "./run-tracker";
+import type { RunRecord, Goal, BattleSnap, BiomeInfo, BiomeTable, DexEntry, EggInfo, EvoInfo, MonSnap, RewardContext, RewardOption, SpeciesDetail, StarterInfo } from "./types";
 import { adviseLearn, type LearnAdvice } from "./learn";
 import { ENGINE, createRecorder, emptyAccuracy, sumAccuracy } from "./accuracy";
 import { lateRival, upcomingFights, type FightPlan, type LateRival } from "./fights";
@@ -87,6 +89,8 @@ function createLoop(deps: LoopDeps) {
   const { adapter, newTick } = withTickCache(deps.adapter);
   const tracker = createTracker();
   const past = deps.pastRuns;
+  // Última leitura do registro e a run que recebe a diferença. A vitória credita medalhas depois do fim, então a run encerrada continua até a tela de título.
+  let stock: Stock | null = null, stockRun = "", closing: RunRecord | null = null;
   tracker.resumeFrom(past);
   let savedWaves = "";
   // Assinatura da Dex: o texto é grande, então as outras chaves usam só o número da versão (0 = ainda não lida).
@@ -294,8 +298,10 @@ function createLoop(deps: LoopDeps) {
         const items = checklist(detail);
         const hunting = hunt.includes(id);
         const target = hunting ? huntShiny[id] ?? null : null, rate = target !== null ? adapter.readShinyRate() ?? null : null;
-        const sig = JSON.stringify(["sheet", id, dexVer, !!biomeTable, hunting, target, rate, artOn && artVer]);
-        draw("dex", sig, () => renderSheet(detail, items, cached!.chances, cached!.routes, assets, hunting, artMap, target, rate));
+        const goal = (deps.getSettings().goals ?? []).find((g) => g.id === id) ?? null, row = adapter.readStock()?.get(id) ?? null;
+        const picker = row && detail.caughtAttr !== 0n ? goalPicker(goal, goalKinds(row.passive, row.red), goal ? goalState(goal, row, detail.cost) : null) : "";
+        const sig = JSON.stringify(["sheet", id, dexVer, !!biomeTable, hunting, target, rate, artOn && artVer, picker]);
+        draw("dex", sig, () => renderSheet(detail, items, cached!.chances, cached!.routes, assets, hunting, artMap, target, rate, picker));
         wantArts();
         return;
       }
@@ -306,6 +312,32 @@ function createLoop(deps: LoopDeps) {
     draw("dex", sig, () => renderDex(dexRows, dexState.filter, dexState.query, dexState.page, dexState.sort, assets, eggs, dexState.view, artMap, candy, eggState));
     wantArts();
   };
+
+  const setGoal = (id: number, g: Goal | null) => panel.updateSettings({ goals: [...(deps.getSettings().goals ?? []).filter((x) => x.id !== id), ...(g ? [g] : [])] });
+  const face = (id: number): Face => { const r = dexRows.find((x) => x.speciesId === id); return { name: r?.name ?? `#${id}`, icon: r?.iconKey ? assets.icon(r.iconKey, r.iconFrame ?? "") : "" }; };
+  const goalRows = (run: RunRecord | null, party: MonSnap[]): GoalRow[] => {
+    const goals = deps.getSettings().goals ?? [], reg = goals.length ? adapter.readStock() ?? null : null;
+    if (!reg) return [];
+    tryBiomes();
+    const here = new Set(Object.values(biomeHere()?.pool ?? {}).flatMap((t) => Object.values(t).flat()).map(Number));
+    return goals.flatMap((goal) => {
+      const s = reg.get(goal.id), r = dexRows.find((x) => x.speciesId === goal.id);
+      if (!s || !r) return [];
+      const best = biomeTable ? encounterChances(biomeTable, [{ id: goal.id, name: r.name }]).find((c) => c.pWild > 0)?.biome ?? null : null;
+      return [{ goal, ...face(goal.id), ...goalState(goal, s, r.cost), run: run?.earned?.[goal.id]?.candy ?? 0, inTeam: party.some((m) => m.rootSpeciesId === goal.id), classic: !run || run.modeId === 0, cost: r.cost, red: s.red, here: !!run && here.has(goal.id), best }];
+    });
+  };
+  const runBody = panel.body("run");
+  runBody.addEventListener("click", (e) => {
+    const t = e.target as HTMLElement, open = t.closest<HTMLElement>("[data-goal-open]"), drop = t.closest<HTMLElement>("[data-goal-drop]");
+    if (drop) { setGoal(Number(drop.dataset.goalDrop), null); return; }
+    if (!open) return;
+    dexState.view = "mons"; dexState.open = Number(open.dataset.goalOpen);
+    tryBiomes();
+    panel.setTab("dex");
+    renderDexNow();
+    scroller().scrollTop = 0;
+  });
 
   const dexBody = panel.body("dex");
   const scroller = (): HTMLElement => dexBody.closest<HTMLElement>(".rc") ?? dexBody;
@@ -323,6 +355,14 @@ function createLoop(deps: LoopDeps) {
       panel.updateSettings({ huntShiny: g === "any" ? rest : { ...rest, [id]: Number(g) as 0 | 1 | 2 | 3 } });
       renderDexNow();
       dexBody.querySelector<HTMLElement>(`[data-hunt-goal="${g}"]`)?.focus();
+      return;
+    }
+    const pickGoal = t.closest<HTMLElement>("[data-goal]");
+    if (pickGoal && dexState.open !== null) {
+      const id = dexState.open, k = pickGoal.dataset.goal!, red = adapter.readStock()?.get(id)?.red ?? 0;
+      setGoal(id, k === "none" ? null : { id, kind: k as Goal["kind"], ...(red ? { red } : {}) });
+      renderDexNow();
+      dexBody.querySelector<HTMLElement>(`[data-goal="${k}"]`)?.focus();
       return;
     }
     if (t.closest("[data-act='hunt-toggle']") && dexState.open !== null) {
@@ -585,7 +625,7 @@ function createLoop(deps: LoopDeps) {
       prevPhase = phase;
 
       const ended = tracker.observe(phase, battle, reward, adapter.readFaint() ?? null);
-      if (ended) { past.push(ended); deps.saveRun(ended); savedWaves = ""; }
+      if (ended) { past.push(ended); deps.saveRun(ended); savedWaves = ""; closing = ended; }
       for (const r of tracker.takeParked()) { past.push(r); deps.saveRun(r); }
       const lastThrow = adapter.watchCapture() ?? null;
       if (lastThrow && lastThrow.result === "failed" && !missSeen.has(lastThrow)) {
@@ -604,8 +644,19 @@ function createLoop(deps: LoopDeps) {
           if (recorder.observe(phase, battle, adapter.readTurnLog() ?? null, allow, acc)) cur.acc = acc;
         } catch (e) { console.warn("[RogueCompanion] conferência", e); }
       }
+      let gained = false;
+      const outside = phase !== null && OUTSIDE_RUN.has(phase), owner = outside ? null : cur ?? closing;
+      if (outside) closing = null;
+      const read = owner ? adapter.readStock() ?? null : null;
+      if (owner && read) {
+        if (stock && stockRun === owner.id) gained = addEarned(owner, stock, read);
+        else reconcile(owner, read);
+        stockRun = owner.id;
+        if (gained && !cur) deps.saveRun(owner);
+      }
+      if (read || outside) stock = read;
       const waveKey = cur ? `${cur.id}:${cur.waves.length}` : "";
-      if (cur && (threw || waveKey !== savedWaves)) { savedWaves = waveKey; deps.saveRun(cur); }
+      if (cur && (threw || gained || waveKey !== savedWaves)) { savedWaves = waveKey; deps.saveRun(cur); }
 
       panel.setBadge("run", cur ? String(cur.reachedWave) : null);
       panel.setBadge("battle", inRewards && panel.currentTab() !== "battle" ? "●" : battle?.enemy.some((f) => f.shiny) ? "✦" : null);
@@ -814,10 +865,13 @@ function createLoop(deps: LoopDeps) {
         const fights = cur ? fightsNow(cur, party) : [];
         const warned = items.flatMap((r) => r.items.filter((it) => it.warn).map((it) => ({ mon: r.mon, item: it.name, warn: it.warn! })));
         const warns = new Map(items.map((r) => [r.mon.uid, r.items.filter((it) => it.warn).map((it) => `${it.name}: ${it.warn}`)]));
-        draw("run", JSON.stringify([cur, past.length, team, evos, catches, teras, items, sets, fights]), () => renderRun(cur, past, assets, {
+        if (!dexRows.length) dexRows = adapter.listDex();
+        const goals = goalRows(cur, party), last = cur ?? past[past.length - 1];
+        draw("run", JSON.stringify([cur, past.length, team, evos, catches, teras, items, sets, fights, goals, last?.earned]), () => renderRun(cur, past, assets, {
           now: todoSection(runTodos(assets, sets.list, warned, catches), sets.pending > 0) + fightsSection(fights, assets)
-            + teamSection(team, assets, { party, evos, catches, teras }),
-          more: membersSection(assets, { party, kos: cur?.kos, faints: cur?.faints, warns }) + setsSection(sets, assets) + heldSection(items, assets) + accuracySection(sumAccuracy([...past.map((r) => r.acc), cur?.acc]), [...past, ...(cur ? [cur] : [])].flatMap((r) => r.throws ?? [])),
+            + teamSection(team, assets, { party, evos, catches, teras }) + goalsSection(goals),
+          earned: earnedSection(last?.earned, cur ? tx("O que esta run rendeu") : tx("O que a run rendeu"), face),
+          more: (goals.length ? "" : goalsHint()) + membersSection(assets, { party, kos: cur?.kos, faints: cur?.faints, warns }) + setsSection(sets, assets) + heldSection(items, assets) + accuracySection(sumAccuracy([...past.map((r) => r.acc), cur?.acc]), [...past, ...(cur ? [cur] : [])].flatMap((r) => r.throws ?? [])),
         }));
       } else if (tab === "daily") {
         const party = adapter.readParty(), reveal = s.dailyReveal;

@@ -5,7 +5,7 @@ import type { BattleSnap, FaintEvent, RunRecord, WaveRecord } from "./types";
 import { MODE_NAMES } from "./ui/text";
 
 /** Fases fora de uma run: o campo ainda pode ter o inimigo da última batalha, então não abrem run nova. */
-const OUTSIDE_RUN = new Set(["TitlePhase", "LoginPhase", "SelectGenderPhase", "SelectStarterPhase", "UnavailablePhase", "EndCardPhase", "PostGameOverPhase"]);
+export const OUTSIDE_RUN = new Set(["TitlePhase", "LoginPhase", "SelectGenderPhase", "SelectStarterPhase", "UnavailablePhase", "EndCardPhase", "PostGameOverPhase"]);
 
 export function createTracker() {
   let run: RunRecord | null = null;

@@ -5,7 +5,7 @@ import { PASSIVE_UNLOCKED_BIT, passiveCandyCost } from "./constants";
 import type { DexEntry, MonSnap, StarterInfo } from "./types";
 
 const strength = (data as unknown as { t: Record<string, number> }).t;
-const REDUCTION: readonly (readonly [number, number])[] = [[25, 60], [25, 60], [20, 50], [15, 40], [12, 35], [10, 30], [8, 20], [5, 15], [5, 15], [5, 15]];
+export const REDUCTION: readonly (readonly [number, number])[] = [[25, 60], [25, 60], [20, 50], [15, 40], [12, 35], [10, 30], [8, 20], [5, 15], [5, 15], [5, 15]];
 
 export type CandyRow = { speciesId: number; name: string; iconKey?: string; iconFrame?: string; candyCount: number; passiveAttr: number; valueReduction?: number; cost: number | null };
 export type CandyPick = { id: number; name: string; iconKey: string; iconFrame: string; kind: "passive" | "cost"; have: number; need: number; power: number };
@@ -14,7 +14,8 @@ export type CandyPick = { id: number; name: string; iconKey: string; iconFrame: 
 export const EGG: readonly number[] = [20, 20, 15, 12, 10, 8, 7, 6, 6, 5];
 /** Amizade de doce: teto por custo (balance/starters.ts); cada batalha dá 3, ×3 no clássico. */
 const FRIEND_CAP: readonly number[] = [25, 50, 75, 100, 150, 200, 300, 450, 450, 600];
-const FRIEND_PER_BATTLE = 9;
+export const FRIEND_PER_BATTLE = 9;
+export const friendCap = (base: number): number => FRIEND_CAP[base - 1];
 /** Nota PokeRogue a partir da qual o starter vale farmar (o quarto mais forte). */
 const STRONG = 75;
 

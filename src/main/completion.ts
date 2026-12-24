@@ -1,5 +1,6 @@
 import { tx } from "./i18n";
 import { DEX_FEMALE_BIT, DEX_FORM_FIRST_BIT, DEX_MALE_BIT, DEX_SHINY_BIT, DEX_VARIANT1_BIT, DEX_VARIANT2_BIT, DEX_VARIANT3_BIT, NATURE_NAMES, passiveCandyCost, PASSIVE_UNLOCKED_BIT, natureBit } from "./constants";
+import { baseCost } from "./candy";
 import type { SpeciesDetail } from "./types";
 import { STAT_LABELS } from "./ui/text";
 
@@ -30,7 +31,7 @@ export function checklist(d: SpeciesDetail): ChecklistItem[] {
   if (d.hasHidden) out.push({ group: tx("Naturezas e habilidades"), label: tx("Habilidade oculta"), done: (d.abilityAttr & 4) !== 0 });
 
   const passive = (d.passiveAttr & PASSIVE_UNLOCKED_BIT) !== 0;
-  const passiveCost = d.cost ? passiveCandyCost(d.cost) : null;
+  const passiveCost = d.cost ? passiveCandyCost(baseCost(d.cost, d.valueReduction)) : null;
   out.push({ group: tx("Passiva"), label: tx("Passiva liberada"), done: passive, detail: passive ? undefined : tx`${d.candyCount} de ${passiveCost ?? "?"} doces` });
 
   const lowIvs = d.ivs.map((v, i) => ({ v, i })).filter((x) => x.v < 31);

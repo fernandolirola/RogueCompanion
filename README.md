@@ -65,12 +65,14 @@ The Team tab, shown at the top of this page, has:
 - how ready your team is for the rival, the Elite Four, the Champion and other big fights;
 - which Pokémon should hold the team's items for the Champion and the final rival;
 - the types your team is weak to and the ones it cannot hit well;
+- candy goals: pick one on a Pokémon's page in the Dex, such as unlocking its passive, and follow your progress here;
+- what each run earned: candies, new species, shinies, hidden abilities, egg moves and first Classic wins;
 - a history of your runs, which you can export as CSV.
 
 ### Dex
 
 <p>
-<img src="docs/images/dex.png" valign="top" width="240" alt="Dex tab listing starters with IVs, candies and what each one is missing">
+<img src="docs/images/dex.png" valign="top" width="240" alt="Dex tab listing starters with their IVs and candies for the passive">
 <img src="docs/images/search.png" valign="top" width="240" alt="Searching for blast in the Dex shows Squirtle, with Blastoise named under it">
 <img src="docs/images/sheet.png" valign="top" width="240" alt="Poliwag's page with its evolution tree, what is left to unlock and where to find it">
 </p>

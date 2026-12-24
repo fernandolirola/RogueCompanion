@@ -201,7 +201,15 @@ export type RunRecord = {
   throws?: { chance: number; caught: boolean; ball?: number }[];
   seen?: SeenFoes;
   acc?: Accuracy;
+  earned?: Earned;
 };
+
+/** O que a run rendeu para um starter. shiny e eggs são bits; at: doces na última conta, para desfazer o que um recarregamento apagou. */
+export type EarnedMon = { candy?: number; fresh?: boolean; shiny?: number; eggs?: number; hidden?: boolean; win?: boolean; at?: number };
+export type Earned = Record<number, EarnedMon>;
+
+/** Meta de doces de um starter. red: reduções que ele já tinha quando a meta foi escolhida. */
+export type Goal = { id: number; kind: "passive" | "cost" | "egg"; red?: number };
 
 /** Item segurado: id do tipo de modificador, pilhas, ícone e o tipo de golpe dos boosters. */
 export type HeldItem = { id: string; name: string; count: number; icon: string; moveType?: number };

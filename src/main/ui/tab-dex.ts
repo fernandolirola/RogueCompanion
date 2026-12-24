@@ -1,6 +1,7 @@
 import { lazy, tx } from "../i18n";
 import { DEX_SHINY_BIT, passiveCandyCost, sum, PASSIVE_UNLOCKED_BIT } from "../constants";
 import type { CandyPick } from "../candy";
+import { baseCost } from "../candy";
 import type { CardArt } from "../bridge-client";
 import type { DexEntry, EggInfo } from "../types";
 import { MAX_EGGS, PITY, dayLegend, freshLeft, missingByTier, nextMissing, pityLeft, type EggState } from "../eggs";
@@ -35,7 +36,7 @@ const PAGE = 60;
 const caught = (r: DexRow) => r.caughtAttr !== 0n;
 const shiny = (r: DexRow) => (r.caughtAttr & DEX_SHINY_BIT) !== 0n;
 const passiveUnlocked = (r: DexRow) => (r.passiveAttr & PASSIVE_UNLOCKED_BIT) !== 0;
-export const passiveCost = (r: DexRow): number | null => (r.cost === null ? null : passiveCandyCost(r.cost));
+export const passiveCost = (r: DexRow): number | null => (r.cost === null ? null : passiveCandyCost(baseCost(r.cost, r.valueReduction ?? 0)));
 const ivTotal = (r: DexRow) => sum(r.ivs);
 const passiveProgress = (r: DexRow) => {
   if (passiveUnlocked(r) || !caught(r)) return -1;
@@ -75,15 +76,22 @@ function abilities(attr: number): string {
   return out.length ? out.join(", ") : tx("nenhuma");
 }
 
-/** O que mais importa neste Pokémon, por extenso: caça, passiva pronta ou o que falta. */
+/** O que falta no starter; vai na dica, porque repetido em cada linha virava ruído. */
+function missing(r: DexRow): string {
+  const eggs = 4 - [1, 2, 4, 8].filter((b) => (r.eggMoves ?? 15) & b).length;
+  return [shiny(r) ? "" : tx("shiny"), r.hasHidden && !(r.abilityAttr & 4) ? tx("habilidade oculta") : "", passiveUnlocked(r) ? "" : tx("passiva"),
+    eggs ? tx`${eggs} ${plural(eggs, tx("golpe de ovo"), tx("golpes de ovo"))}` : ""].filter(Boolean).join(", ");
+}
+
+/** Uma linha curta por Pokémon: caça, não capturado ou a passiva. */
 function status(r: DexRow): [string, string] {
   if (r.hunted) return ["good", r.huntShiny ? tx("★ Caçando só shiny") : tx("★ Na sua lista de caça")];
   if (!caught(r)) return ["", tx("Não capturado")];
-  const cost = passiveCost(r), eggs = 4 - [1, 2, 4, 8].filter((b) => (r.eggMoves ?? 15) & b).length;
-  if (!passiveUnlocked(r) && cost !== null && r.candyCount >= cost) return ["gold", tx("Passiva pronta para liberar")];
-  const miss = [shiny(r) ? "" : tx("shiny"), r.hasHidden && !(r.abilityAttr & 4) ? tx("habilidade oculta") : "", passiveUnlocked(r) ? "" : tx("passiva"),
-    eggs ? tx`${eggs} ${plural(eggs, tx("golpe de ovo"), tx("golpes de ovo"))}` : ""].filter(Boolean);
-  return miss.length ? ["", tx`Falta: ${miss.join(", ")}`] : ["good", tx("Você já tem o principal")];
+  if (!passiveUnlocked(r)) {
+    const cost = passiveCost(r);
+    return cost !== null && r.candyCount >= cost ? ["gold", tx("Passiva pronta para liberar")] : ["", tx`Passiva: ${r.candyCount}/${cost ?? "?"} doces`];
+  }
+  return missing(r) ? ["", tx("Passiva liberada")] : ["good", tx("Você já tem o principal")];
 }
 
 /** Evolução que casa com a busca quando o nome do starter não casa. */
@@ -99,12 +107,12 @@ function card(r: DexRow, assets?: Assets, arts?: Map<number, CardArt | null> | n
   const nat = countNatures(r.natureAttr);
   const tip = got
     ? [`${r.name} #${no}`, `IVs ${r.ivs.map((v, i) => `${STAT_LABELS[i]} ${v}`).join(" ")}`, tx`${nat} ${plural(nat, tx("natureza"), tx("naturezas"))} · Hab. ${abilities(r.abilityAttr)}`,
-      passiveUnlocked(r) ? tx("Passiva liberada") : tx`Passiva: ${r.candyCount}/${cost ?? "?"} doces`].join("\n")
+      passiveUnlocked(r) ? tx("Passiva liberada") : tx`Passiva: ${r.candyCount}/${cost ?? "?"} doces`, missing(r) ? tx`Falta: ${missing(r)}` : ""].filter(Boolean).join("\n")
     : `${r.name} #${no}\n${tx("Não capturado")}`;
 
-  const [cls, text] = status(r), done = passiveUnlocked(r);
+  const [cls, text] = status(r);
   const via = evo ? `<p class="dx-evo">${tx`evolui para ${esc(evo)}`}</p>` : "";
-  const side = got ? `<span class="dx-side"><b>${iv} IV</b><small>${!done && cost !== null ? tx`${r.candyCount}/${cost} doces` : tx`${r.candyCount} doces`}</small></span>` : "";
+  const side = got ? `<span class="dx-side">${iv} IV</span>` : "";
   const marks = (got && shiny(r) ? `<i class="dx-sh">Shiny</i>` : "") + (r.pokerus ? `<i class="dx-pk">${tx("Pokérus")}</i>` : "");
   const pic = art ? `<span class="dx-pic ${art.kind}" style="--art:url('${art.src}');${artVars(r.types)}"></span>` : "";
   return `<li class="dx${got ? "" : " dx-un"}${art ? " art" : ""}" data-root="${r.speciesId}" role="button" tabindex="0" title="${esc(tip)}" aria-label="${tx`Abrir ficha de ${esc(r.name)}`}">${pic}`

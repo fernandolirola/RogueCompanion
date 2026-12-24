@@ -1,3 +1,4 @@
+import type { Stock } from "./earned";
 import { tx } from "./i18n";
 import { TIER_ODDS } from "./biomes";
 import type { EggState } from "./eggs";
@@ -678,6 +679,18 @@ export function createAdapter(scene: unknown) {
         });
       }
       return out;
+    },
+
+    /** Registro dos starters, só os números: é lido a cada volta para saber o que a run rendeu. */
+    readStock(): Stock | null {
+      return safe(() => {
+        const out: Stock = new Map(), sd = S.gameData.starterData, dd = S.gameData.dexData;
+        for (const id of Object.keys(sd)) {
+          const s = sd[id], d = dd[id];
+          if (d) out.set(Number(id), { candy: Number(s.candyCount) || 0, eggs: Number(s.eggMoves) || 0, abilities: Number(s.abilityAttr) || 0, caught: BigInt(d.caughtAttr ?? 0), wins: Number(s.classicWinCount) || 0, passive: Number(s.passiveAttr) || 0, red: Number(s.valueReduction) || 0 });
+        }
+        return out.size ? out : null;
+      }, null as Stock | null);
     },
 
     /**

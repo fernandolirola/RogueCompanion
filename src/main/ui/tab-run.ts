@@ -4,6 +4,7 @@ import { BALL_NAMES } from "../catch";
 import { toCsv } from "../run-tracker";
 import type { HeldItem, MonSnap, RunRecord } from "../types";
 import type { Assets } from "./assets";
+import { earnedLine } from "./goals";
 import { shutFold } from "./sections";
 import { MODE_NAMES, emptyState, download, esc, plural } from "./text";
 
@@ -77,7 +78,7 @@ function summary(r: RunRecord, title: string, past: RunRecord[]): string {
 }
 
 /** agora: o que pede ação e o estado do time. consulta: seções recolhidas do fim. */
-export type RunParts = { now?: string; more?: string };
+export type RunParts = { now?: string; more?: string; earned?: string };
 
 export function renderRun(current: RunRecord | null, past: RunRecord[], assets?: Assets, parts: RunParts = {}): string {
   const now = parts.now ?? "";
@@ -88,9 +89,9 @@ export function renderRun(current: RunRecord | null, past: RunRecord[], assets?:
   const list = past.length ? `${history(past, current)}<ul class="runl">`
     + [...past].reverse().map((r) => { const n = captures(r).length;
       return `<li title="${esc([fmtDate(r.startedAt), MODE_NAMES[r.modeId ?? -1] ?? "", `${n} ${plural(n, tx("captura"), tx("capturas"))}`, r.defeat ? tx`Derrota para ${r.defeat.enemy}${r.defeat.move ? `, ${r.defeat.move}` : ""}` : ""].filter(Boolean).join("\n"))}">`
-        + `<b>${r.reachedWave}</b><span>${esc(MODE_NAMES[r.modeId ?? -1] ?? "")}</span><small>${esc(fmtDate(r.startedAt).split(" ")[0].replace(",", ""))}</small>${r.defeat ? `<em>✕ ${esc(r.defeat.enemy)}</em>` : ""}</li>`; }).join("") + `</ul>` : "";
+        + `<b>${r.reachedWave}</b><span>${esc(MODE_NAMES[r.modeId ?? -1] ?? "")}</span><small>${esc(fmtDate(r.startedAt).split(" ")[0].replace(",", ""))}</small>${r.defeat ? `<em>✕ ${esc(r.defeat.enemy)}</em>` : ""}${r.earned && earnedLine(r.earned) ? `<p>${earnedLine(r.earned)}</p>` : ""}</li>`; }).join("") + `</ul>` : "";
   const btn = (act: string, label: string) => `<button type="button" class="btn" data-act="${act}">${label}</button>`;
-  return `<section class="r-top">${summary(shown, current ? mode : tx`Última run, ${mode}, ${esc(fmtDate(shown.startedAt))}`, current ? past : past.slice(0, -1))}</section>${now}`
+  return `<section class="r-top">${summary(shown, current ? mode : tx`Última run, ${mode}, ${esc(fmtDate(shown.startedAt))}`, current ? past : past.slice(0, -1))}</section>${current ? "" : parts.earned ?? ""}${now}${current ? parts.earned ?? "" : ""}`
     + `<div class="folds">${parts.more ?? ""}`
     + shutFold("runs", tx("Histórico e exportar"), "",
       `<h3>${current ? tx("Esta run, onda por onda") : tx("Última run, onda por onda")}</h3>${timeline(shown)}${strip(shown, assets)}<p class="meta">${tx("A cor mostra o HP do time no fim da onda. Bola: captura. Losango: item. Borda dourada: chefe.")}</p>${luck(shown)}`

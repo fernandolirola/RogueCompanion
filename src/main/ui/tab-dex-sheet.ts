@@ -58,7 +58,7 @@ function progressHtml(d: SpeciesDetail): string {
   h += tile(tx("Habilidades"), ab.filter((x) => x[0]).length, ab.length, names(ab));
 
   const passive = (d.passiveAttr & PASSIVE_UNLOCKED_BIT) !== 0;
-  const cost = d.cost ? passiveCandyCost(d.cost) : null;
+  const cost = d.cost ? passiveCandyCost(baseCost(d.cost, d.valueReduction)) : null;
   const candyPct = passive ? 100 : cost ? Math.min(100, (d.candyCount / cost) * 100) : 0;
   h += tile(tx("Passiva"), passive ? 1 : 0, 1, passive ? `<div class="pg-ok">${tx("✓ Liberada")}</div>` : `<div class="pg-candy"><b>${d.candyCount}</b><small>/${cost ?? "?"}</small></div><div class="pg-bar"><i style="width:${candyPct}%"></i></div>`,
     passive ? "" : tx`${d.candyCount} de ${cost ?? "?"} doces para a passiva`);
@@ -148,7 +148,7 @@ function huntHtml(d: SpeciesDetail, target: ShinyTarget | null, rate: number | n
 
 export function renderSheet(
   d: SpeciesDetail, items: ChecklistItem[], chances: BiomeChance[] | null, routes: SheetRoutes[], assets?: Assets, hunting = false,
-  arts: Map<number, CardArt | null> | null = null, target: ShinyTarget | null = null, rate: number | null = null,
+  arts: Map<number, CardArt | null> | null = null, target: ShinyTarget | null = null, rate: number | null = null, goal = "",
 ): string {
   const art = arts?.get(-d.rootId);
   const icon = assets ? assets.icon(d.iconKey, d.iconFrame) : "";
@@ -177,7 +177,7 @@ export function renderSheet(
   const whereSec = `<section><h2 title="${tx("Chances sem contar a sorte (Luck)")}\n${tx("Em ondas altas pode vir já evoluído")}">${tx("Onde encontrar")}</h2>${where}</section>`;
   const todoSec = `<section><h2>${tx("O que falta")}</h2>${progressHtml(d)}</section>`;
   if (hunting) h += huntHtml(d, target, rate, chances);
-  h += evolutionHtml(d.line, assets);
+  h += goal + evolutionHtml(d.line, assets);
   h += caught ? todoSec + whereSec + routeHtml : whereSec + routeHtml + todoSec;
   return h + `</div>`;
 }
