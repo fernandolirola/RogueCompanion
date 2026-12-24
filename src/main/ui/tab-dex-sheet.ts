@@ -24,17 +24,17 @@ function fmtPct(p: number): string {
 function routeRow(kind: string, tip: string, r: Route | null, extra = ""): string {
   if (!r) return `<div class="rt"><span class="rt-k" title="${esc(tip)}">${kind}</span><span class="meta">${tx("sem caminho")}</span></div>`;
   const chips = r.steps.map((st) => `<span class="rt-b${st.chance < 0.999 ? " maybe" : ""}"${st.chance < 0.999 ? ` title="${tx`Ligação aparece ${fmtPct(st.chance)} das vezes`}"` : ""}>${esc(biomeName(st.biome))}${st.chance < 0.999 ? `<small>${fmtPct(st.chance)}</small>` : ""}</span>`);
-  return `<div class="rt"><div class="rt-k" title="${esc(tip)}">${kind}<span class="rt-w" title="${tx`Chega na onda ${r.arriveWave}${extra}`}">${r.arriveWave}</span></div>`
-    + `<div class="rt-p">${chips.join('<i aria-hidden="true">›</i>')}</div></div>`;
+  return `<div class="rt"><div class="rt-k" title="${esc(tip)}">${kind}</div>`
+    + `<div class="rt-p">${chips.join('<i aria-hidden="true">›</i>')}<span class="rt-w" title="${tx`Chega na onda ${r.arriveWave}${extra}`}">${tx`onda ${r.arriveWave}`}</span></div></div>`;
 }
 
 
 /** Caminho até o bioma, dentro do cartão dele. */
 function routeFold(r: SheetRoutes | undefined, open: boolean): string {
   if (!r) return "";
-  return `<details class="bm-route"${open ? " open" : ""}><summary title="${tx("Rotas do modo Clássico saindo de Town. O número no fim é a onda em que você chega. Ligações tracejadas só aparecem às vezes.")}"><span>${tx("Como chegar")}</span><span class="rt-reach" title="${tx`Chance de passar por ${esc(biomeName(r.biome))} numa run sem Mapa`}">${fmtPct(r.reachWithoutMap)}</span></summary>`
-    + routeRow(tx("Mapa"), tx("Com Mapa: você escolhe o próximo bioma entre os que aparecerem"), r.withMap, r.withMap && r.withMap.chance < 0.999 ? tx`. Ligações aparecem ${fmtPct(r.withMap.chance)} das vezes` : "")
-    + routeRow(tx("Sorte"), tx("Sem Mapa: caminho mais provável"), r.withoutMap, r.withoutMap ? tx`. Este caminho sai ${fmtPct(r.withoutMap.chance)} das vezes` : "") + `</details>`;
+  return `<details class="bm-route"${open ? " open" : ""}><summary title="${tx("Rotas do modo Clássico saindo de Town. O número no fim é a onda em que você chega. Ligações tracejadas só aparecem às vezes.")}"><span>${tx("Como chegar")}</span><span class="rt-reach" title="${tx`Chance de passar por ${esc(biomeName(r.biome))} numa run sem Mapa`}">${tx`em ${fmtPct(r.reachWithoutMap)} das runs`}</span></summary>`
+    + routeRow(tx("Com Mapa"), tx("Com Mapa: você escolhe o próximo bioma entre os que aparecerem"), r.withMap, r.withMap && r.withMap.chance < 0.999 ? tx`. Ligações aparecem ${fmtPct(r.withMap.chance)} das vezes` : "")
+    + routeRow(tx("Sem Mapa"), tx("Sem Mapa: caminho mais provável"), r.withoutMap, r.withoutMap ? tx`. Este caminho sai ${fmtPct(r.withoutMap.chance)} das vezes` : "") + `</details>`;
 }
 
 /** Bloco do "O que falta": rótulo, contagem e o visual. */
@@ -58,7 +58,7 @@ function progressHtml(d: SpeciesDetail, candyEgg = true): string {
 
   const missing = missingNatures(d.natureAttr);
   const nat = 25 - missing.length;
-  h += tile(tx("Naturezas"), nat, 25, `<div class="pg-bar"><i style="width:${(nat / 25) * 100}%"></i></div>`, missing.length && missing.length < 25 ? tx`Faltam: ${missing.join(", ")}` : "");
+  h += tile(tx("Naturezas"), nat, 25, `<div class="pg-bar"><i style="width:${(nat / 25) * 100}%"></i></div>${!missing.length || missing.length === 25 ? "" : missing.length <= 4 ? `<small class="meta">${tx`Faltam: ${missing.join(", ")}`}</small>` : `<details class="pg-more"><summary>${tx`Ver as ${missing.length} que faltam`}</summary><small class="meta">${missing.join(", ")}</small></details>`}`);
 
   const ab: [boolean, string, string][] = [[(d.abilityAttr & 1) !== 0, d.abilityNames?.[0] ?? "", tx("Habilidade 1")]];
   if (d.hasAbility2) ab.push([(d.abilityAttr & 2) !== 0, d.abilityNames?.[1] ?? "", tx("Habilidade 2")]);

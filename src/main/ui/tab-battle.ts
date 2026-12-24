@@ -350,7 +350,7 @@ ${tx("Poder variável, estimado")}` : ""}`;
     const hpText = showHidden && Number.isFinite(f.hp) ? `${f.hp}/${f.maxHp}` : `${Math.round(f.hpFraction * 100)}%`;
     const info = [
       showHidden && f.nature !== null ? `<b>${NATURE_NAMES[f.nature] ?? "?"}</b>` : "",
-      f.abilityName && f.abilityName !== "?" ? esc(f.abilityName) : "",
+      !cmp && f.abilityName && f.abilityName !== "?" ? esc(f.abilityName) : "",
       f.teraType !== null ? `Tera ${TYPE_LABELS[f.teraType] ?? "?"}` : "",
     ].filter(Boolean).join(", ");
     const chips = statusBadge(f) + stages(f);
@@ -411,7 +411,7 @@ ${tx("Poder variável, estimado")}` : ""}`;
   }
   // Num contra um, o título já diz quem do banco aguenta melhor.
   const only = b.enemy.length === 1 && !fallsFirst.has(b.enemy[0].uid) ? input.threats?.find((x) => x.foeUid === b.enemy[0].uid)?.tank : null;
-  h += fold(-2, only ? tx("Quem aguenta melhor?") : tx("Dano que seu time pode levar"), sorted.length ? risksHtml + `</div>` : "", only ? tx`${esc(only.name)}, leva ${only.pct}%` : "");
+  h += fold(-2, only ? tx("Quem aguenta melhor?") : tx("Dano que seu time pode levar"), sorted.length > 1 || (sorted.length && (only || b.enemy.length > 1)) ? risksHtml + `</div>` : "", only ? tx`${esc(only.name)}, leva ${only.pct}%` : "");
   h += fold(-1, tx("Golpes super efetivos ou sem efeito"), movesHtml);
   return { html: h, memory, mini: minis.join("") };
 

@@ -21,7 +21,7 @@ const icon = (assets: Assets, m: { iconKey: string; iconFrame: string; name: str
 
 /** Pergunta da primeira vez. */
 const ask = () => `<section class="dl-ask"><p>${tx("A Daily é a mesma run para todo mundo no dia. Como você quer o guia?")}</p><div class="dl-pick">`
-  + `<button type="button" class="card" data-daily="0"><b>${tx("Só o que eu vejo")}</b><small>${tx("Calendário das lutas, limite de nível e o que falta no time.")}</small></button>`
+  + `<button type="button" class="card" data-daily="0"><b>${tx("Só o que eu vejo")}</b><small>${tx("Calendário das lutas e limite de nível.")}</small></button>`
   + `<button type="button" class="card" data-daily="1"><b>${tx("Revelar as ondas")}</b><small>${tx("Mostra as próximas lutas, as melhores capturas, a rota e o chefe final. A Daily tem ranking, e isso é uma vantagem.")}</small></button></div></section>`;
 
 /** Quanto falta e as três datas que importam. */
@@ -72,17 +72,18 @@ function revealed(v: DailyView, assets: Assets): string {
   for (const c of legs.flatMap((l) => l.catches).sort((a, b) => b.score - a.score)) if (catches.length < MAX_CATCHES && !catches.some((x) => x.mon.rootSpeciesId === c.mon.rootSpeciesId)) catches.push(c);
   catches.sort((a, b) => a.wave - b.wave);
   const best = new Set(catches.map((c) => `${c.wave}:${c.mon.rootSpeciesId}`));
-  const route = `<ol class="dl-route">${legs.map((l, i) => { const alt = legs[i - 1]?.options.filter((o) => !o.best) ?? []; return `<li title="${esc([l.path.to === l.path.from ? tx`Onda ${l.path.to}` : tx`Ondas ${l.path.from} a ${l.path.to}`, alt.length ? tx`Outras opções: ${alt.map((o) => biomeName(o.biome)).join(", ")}` : ""].filter(Boolean).join("\n"))}">${esc(biomeName(l.path.biome))}</li>`; }).join("")}</ol>`;
+  /** Outros biomas que dava para escolher no lugar deste. */
+  const other = (l: (typeof legs)[number]) => { const alt = legs[legs.indexOf(l) - 1]?.options.filter((o) => !o.best) ?? []; return alt.length ? `<p class="meta">${tx`Outras opções: ${esc(alt.map((o) => biomeName(o.biome)).join(", "))}`}</p>` : ""; };
   const cur = legs.find((l) => l.path.waves.some((w) => w.wave > v.wave)), rest = legs.filter((l) => l !== cur && l.path.waves.length && l.path.to !== DAILY_WAVES);
   const list = (ws: DailyWave[]) => `<ul class="dl-ws">${ws.map((w) => waveRow(w, best, danger, assets)).join("")}</ul>`;
   const ahead = cur ? cur.path.waves.filter((w) => w.wave > v.wave) : [], soon = ahead.slice(0, NEAR), then = ahead.slice(NEAR);
   const span = (a: number, b: number) => (a === b ? tx`Onda ${a}` : tx`Ondas ${a} a ${b}`);
   return (cur && soon.length ? `<h2>${tx("Próximas ondas")}<span>${esc(biomeName(cur.path.biome))}</span></h2>${list(soon)}` : "")
     + (then.length ? shutFold("dl-then", span(then[0].wave, then[then.length - 1].wave), "", list(then)) : "")
-    + bossCard(v.plan, assets)
-    + `<h2 title="${tx("Você começa a Daily com um Mapa, então escolhe o bioma a cada 10 ondas")}">${tx("Rota")}</h2>${route}`
     + (catches.length ? shutFold("dl-catch", tx("Melhores capturas da rota"), String(catches.length), `<ul class="dl-c">${catches.map((c) => catchRow(c, assets)).join("")}</ul>`) : "")
-    + rest.map((l) => shutFold(`dl-${l.path.from}`, span(l.path.from, l.path.to), esc(biomeName(l.path.biome)), list(l.path.waves))).join("");
+    + bossCard(v.plan, assets)
+    + (rest.length ? `<h2 title="${tx("Você começa a Daily com um Mapa, então escolhe o bioma a cada 10 ondas")}">${tx("Rota")}</h2>` : "")
+    + rest.map((l) => shutFold(`dl-${l.path.from}`, span(l.path.from, l.path.to), esc(biomeName(l.path.biome)), other(l) + list(l.path.waves))).join("");
 }
 
 export function dailySection(v: DailyView, assets: Assets): string {

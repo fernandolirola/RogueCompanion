@@ -131,44 +131,50 @@ export function starterSection(t: TeamSuggestion | null | undefined, assets: Ass
   const chip = (x: number) => typeTag(assets, x);
   const ic = (k: string, f: string) => { const src = k ? assets.icon(k, f) : ""; return src ? `<img class="ic" src="${src}" alt="">` : '<span class="ic"></span>'; };
   const pins = ui.pins ?? [];
-  const acts = (id: number, name: string, add = false) => `<div class="st-act">${add ? `<button type="button" data-st-add="${id}" data-name="${esc(name)}"${ui.adding ? " disabled" : ""} title="${tx`Adicionar ${esc(name)} ao time no jogo, com a natureza, a habilidade e os golpes sugeridos`}" aria-label="${tx`Adicionar ${esc(name)} ao time`}">＋</button>` : ""}<button type="button" data-st-pin="${id}" aria-pressed="${pins.includes(id)}" title="${pins.includes(id) ? tx`Soltar ${esc(name)}` : tx`Sempre incluir ${esc(name)}`}">${PIN}</button>`
-    + `<button type="button" data-st-ban="${id}" title="${tx`Nunca sugerir ${esc(name)}`}">✕</button></div>`;
-  const next = t && t.variants > 1 ? `<button type="button" class="st-next" data-st-next title="${tx`Outra sugestão (${t.variant + 1}/${t.variants})`}">↻${t.variant ? `<small>${t.variant + 1}</small>` : ""}</button>` : "";
-  const controls = `<div class="st-ctl"><div class="seg" role="group" aria-label="${tx("Máximo de Pokémon")}">${[1, 2, 3, 4, 5, 6].map((n) => `<button type="button" data-st-max="${n}" aria-pressed="${n === ui.max}" title="${tx`Até ${n} Pokémon`}">${n}</button>`).join("")}</div>${next}`
-    + `<select class="st-type" aria-label="${tx("Tier list por tipo")}"><option value="">${tx("Tipo…")}</option>${TYPE_LABELS.slice(0, 18).map((l, i) => `<option value="${i}"${ui.type === i ? " selected" : ""}>${l}</option>`).join("")}</select></div>`;
+  const points = (n: number) => (n === 1 ? tx("1 ponto") : tx`${n} pontos`);
+  const lab = (sign: string, word: string, words: boolean) => (words ? `<span aria-hidden="true">${sign}</span> ${word}` : sign);
+  /** Com words, o botão leva o nome da ação; nas listas curtas fica só o símbolo. */
+  const acts = (id: number, name: string, add = false, words = false) => `<div class="st-act${words ? " words" : ""}">${add ? `<button type="button" data-st-add="${id}" data-name="${esc(name)}"${ui.adding ? " disabled" : ""} title="${tx`Adicionar ${esc(name)} ao time no jogo, com a natureza, a habilidade e os golpes sugeridos`}" aria-label="${tx`Adicionar ${esc(name)} ao time`}">${lab("＋", tx("Adicionar"), words)}</button>` : ""}<button type="button" data-st-pin="${id}" aria-pressed="${pins.includes(id)}" title="${pins.includes(id) ? tx`Soltar ${esc(name)}` : tx`Sempre incluir ${esc(name)}`}">${lab(PIN, pins.includes(id) ? tx("Fixado") : tx("Fixar"), words)}</button>`
+    + `<button type="button" data-st-ban="${id}" title="${tx`Nunca sugerir ${esc(name)}`}">${lab("✕", tx("Excluir"), words)}</button></div>`;
+  const next = t && t.variants > 1 ? `<button type="button" class="st-next" data-st-next title="${tx`Outra sugestão (${t.variant + 1}/${t.variants})`}">↻ ${tx("Outra")}${t.variant ? `<small>${t.variant + 1}</small>` : ""}</button>` : "";
+  const controls = `<div class="st-ctl"><span class="st-max">${tx("Até")}</span><div class="seg" role="group" aria-label="${tx("Máximo de Pokémon")}">${[1, 2, 3, 4, 5, 6].map((n) => `<button type="button" data-st-max="${n}" aria-pressed="${n === ui.max}" title="${tx`Até ${n} Pokémon`}">${n}</button>`).join("")}</div>`
+    + `<select class="st-type" aria-label="${tx("Tier list por tipo")}"><option value="">${tx("Por tipo")}</option>${TYPE_LABELS.slice(0, 18).map((l, i) => `<option value="${i}"${ui.type === i ? " selected" : ""}>${l}</option>`).join("")}</select></div>`;
   const tog = (k: string, on: boolean | undefined, label: string, tip: string) => `<button type="button" class="chipbtn sm" data-st-tog="${k}" aria-pressed="${!!on}" title="${tip}">${label}</button>`;
-  const toggles = `<div class="st-togs">${tog("eternatus", ui.eternatus, "vs Eternatus", tx("Prioriza quem bate super efetivo ou resiste a Dragão e Veneno, o chefe final do Clássico"))}`
+  const toggles = `<div class="st-togs">${next}${tog("eternatus", ui.eternatus, "vs Eternatus", tx("Prioriza quem bate super efetivo ou resiste a Dragão e Veneno, o chefe final do Clássico"))}`
     + (ui.canHunt ? tog("hunt", ui.hunt, tx("★ Caça"), tx("Prioriza os Pokémon da sua lista de caça")) : "")
-    + (ui.canPkrs ? tog("pkrs", ui.pkrs, "PKRS", tx("Inclui o melhor starter com Pokérus hoje: ganha mais experiência na run")) : "")
+    + (ui.canPkrs ? tog("pkrs", ui.pkrs, tx("Pokérus"), tx("Inclui o melhor starter com Pokérus hoje: ganha mais experiência na run")) : "")
     + tog("cheap", ui.cheap, tx("Baratos"), tx("Lista dos melhores de 1 a 2 pontos fora do time"))
     + [["offense", tx("Ofensivo"), tx("Mais atacantes e rápidos")], ["bulk", tx("Robusto"), tx("Tanques e menos fraquezas em comum")], ["star", tx("Estrela"), tx("Um starter forte carrega, o resto completa")]]
       .map(([k, l, tip]) => `<button type="button" class="chipbtn sm" data-st-style="${k}" aria-pressed="${ui.style === k}" title="${tip}">${l}</button>`).join("") + `</div>`;
   const head = (pts: string) => `<h2 class="h-env">${tx`Sugestão de time${pts ? `<span class="st-pts">${pts}</span>` : ""}`}</h2>${controls}${toggles}`;
-  const roleChips = (p: StarterPick) => p.roles.map((r) => `<span class="st-role" title="${esc(ROLE_TIPS[r] ?? tx(r))}">${esc(tx(r).slice(0, 3))}</span>`).join("");
+  /** Papéis e os dois motivos principais, por extenso; o resto fica na dica. */
+  const about = (p: StarterPick) => [p.roles.map((r) => tx(r)).join(", "), ...p.reasons.slice(0, 2).map((r) => r.tag)].filter(Boolean).map(esc).join(" · ");
+  const aboutTip = (p: StarterPick) => [...p.roles.map((r) => `${tx(r)}: ${ROLE_TIPS[r] ?? ""}`), ...p.reasons.map((r) => `${r.tag}: ${r.tip}`)].join("\n");
   const tierList = tiers && ui.type !== null
-    ? `<h2 class="h-env st-th">Tier ${esc(TYPE_LABELS[ui.type] ?? "?")}${t?.banned.length ? `<span class="st-pts st-bn" title="${tx`Excluídos: ${esc(t.banned.map((b) => b.name).join(", "))}`}">✕ ${t.banned.length}</span>` : ""}</h2><div class="frame starters">${tiers.length ? tiers.map((r) => `<div class="st-row st-tl${r.fits ? "" : " nofit"}" title="${esc([r.final !== r.name ? `${r.name} → ${r.final}` : r.name, ...r.reasons.map((x) => x.tip), r.fits ? "" : tx("Não cabe nos pontos que sobram")].filter(Boolean).join(". "))}">`
-      + `<small class="mtier t${r.tier}">${r.tier}</small>${ic(r.iconKey, r.iconFrame)}<div class="st-main"><div class="st-name"><b>${esc(r.name)}</b>${r.final !== r.name ? `<small>→ ${esc(r.final)}</small>` : ""}</div></div>`
-      + `<div class="st-side st-inline"><span class="st-cost">${r.cost}</span><span class="st-score">${r.score}</span>${acts(r.id, r.name)}</div></div>`).join("") : `<div class="why">${tx("Nenhum seu desse tipo.")}</div>`}</div>` : "";
+    ? `<h2 class="h-env st-th">Tier ${esc(TYPE_LABELS[ui.type] ?? "?")}</h2><div class="frame starters">${tiers.length ? tiers.map((r) => `<div class="st-row st-tl${r.fits ? "" : " nofit"}" title="${esc([r.final !== r.name ? `${r.name} → ${r.final}` : r.name, ...r.reasons.map((x) => x.tip), r.fits ? "" : tx("Não cabe nos pontos que sobram")].filter(Boolean).join(". "))}">`
+      + `<small class="mtier t${r.tier}">${r.tier}</small>${ic(r.iconKey, r.iconFrame)}<div class="st-main"><div class="st-name"><b>${esc(r.name)}</b></div></div>`
+      + `<div class="st-side st-inline"><span class="st-num"><b>${points(r.cost)}</b><small>${tx`nota ${r.score}`}</small></span>${acts(r.id, r.name)}</div></div>`).join("") : `<div class="why">${tx("Nenhum seu desse tipo.")}</div>`}</div>` : "";
   if (!t || !t.picks.length) return `<section>${head("")}<div class="card"><div class="why">${tx`Nenhum starter cabe nos pontos${t?.filter ? ` (${esc(t.filter)})` : ""}.`}</div></div>${tierList}</section>`;
   const rows = t.picks.map((p) => `<div class="st-row${p.locked ? " lock" : ""}">${ic(p.iconKey, p.iconFrame)}<div class="st-main">`
-    + `<div class="st-name">${p.locked ? `<span class="st-ok" title="${tx("Já no seu time")}">✓</span>` : p.pinned ? `<span class="st-ok" title="${tx("Fixado")}">${PIN}</span>` : ""}<b>${esc(p.name)}</b>${p.final !== p.name ? `<small>→ ${esc(p.final)}</small>` : ""}${p.pokerus ? '<span class="pkrs">PKRS</span>' : ""}</div>`
-    + `<div class="st-types">${p.types.map(chip).join("")}</div>`
-    + (p.reasons.length || p.roles.length ? `<div class="st-tags">${roleChips(p)}${p.reasons.map((r) => `<span title="${esc(r.tip)}">${esc(r.tag)}</span>`).join("")}</div>` : "")
+    + `<div class="st-name">${p.locked ? `<span class="st-ok" title="${tx("Já no seu time")}">✓</span>` : p.pinned ? `<span class="st-ok" title="${tx("Fixado")}">${PIN}</span>` : ""}<b>${esc(p.name)}</b>${p.final !== p.name ? `<small>→ ${esc(p.final)}</small>` : ""}</div>`
+    + `<div class="st-types">${p.types.map(chip).join("")}${p.pokerus ? '<span class="pkrs">Pokérus</span>' : ""}</div>`
+    + `</div><div class="st-side st-num"><b>${points(p.cost)}</b><small title="${tx("Nota do starter")}">${tx`nota ${p.score}`}</small></div>`
+    + (p.reasons.length || p.roles.length ? `<div class="st-why" title="${esc(aboutTip(p))}">${about(p)}</div>` : "")
     + (p.alt ? `<div class="st-alt" title="${esc(p.alts.map((a) => tx`${a.p.name}${a.p.final !== a.p.name ? ` (${a.p.final})` : ""}: ${a.p.cost} pt, nota ${a.p.score}, time ${a.delta >= 0 ? "+" : ""}${a.delta}`).join("\n"))}">${tx`ou ${esc(p.alt.name)}`}</div>` : "")
-    + `</div><div class="st-side"><span class="st-cost" title="${tx("Custo em pontos")}">${p.cost}</span><span class="st-score" title="${tx("Nota do starter")}">${p.score}</span>${p.locked ? "" : acts(p.id, p.name, ui.canAdd)}</div></div>`).join("");
+    + `${p.locked ? "" : acts(p.id, p.name, ui.canAdd, true)}</div>`).join("");
   const shared = t.shared.length
-    ? `<div class="st-foot" title="${tx("Fraquezas em comum no time")}">⚠ ${t.shared.slice(0, 3).map((s) => `<span class="st-w">${chip(s.type)} ×${s.count}</span>`).join(" ")}</div>` : "";
+    ? `<div class="st-foot" title="${tx("Fraquezas em comum no time")}">${tx("Fraqueza em comum:")} ${t.shared.slice(0, 3).map((s) => `<span class="st-w">${chip(s.type)} ×${s.count}</span>`).join(" ")}</div>` : "";
   const missing = t.missing.length ? `<div class="st-foot st-miss" title="${tx("Nenhum membro cobre esse papel")}">${tx`Falta: ${t.missing.map((r) => esc(tx(r))).join(", ")}`}</div>` : "";
   const cheap = ui.cheap
     ? `<h2 class="h-env st-th">${tx("Baratos")}</h2><div class="frame starters">${t.cheap.length ? t.cheap.map((r) => `<div class="st-row st-tl" title="${esc([r.final !== r.name ? `${r.name} → ${r.final}` : r.name, ...r.reasons.map((x) => x.tip)].join(". "))}">`
-      + `${ic(r.iconKey, r.iconFrame)}<div class="st-main"><div class="st-name"><b>${esc(r.name)}</b>${r.final !== r.name ? `<small>→ ${esc(r.final)}</small>` : ""}</div></div>`
-      + `<div class="st-side st-inline"><span class="st-cost">${r.cost}</span><span class="st-score">${r.score}</span>${acts(r.id, r.name)}</div></div>`).join("") : `<div class="why">${tx("Nenhum de 1 a 2 pontos.")}</div>`}</div>` : "";
+      + `${ic(r.iconKey, r.iconFrame)}<div class="st-main"><div class="st-name"><b>${esc(r.name)}</b></div></div>`
+      + `<div class="st-side st-inline"><span class="st-num"><b>${points(r.cost)}</b><small>${tx`nota ${r.score}`}</small></span>${acts(r.id, r.name)}</div></div>`).join("") : `<div class="why">${tx("Nenhum de 1 a 2 pontos.")}</div>`}</div>` : "";
   const banned = t.banned.length
-    ? `<button type="button" class="st-foot st-unban" data-st-unban title="${tx`Excluídos: ${esc(t.banned.map((b) => b.name).join(", "))}. Clique para liberar todos`}">✕ ${t.banned.length}</button>` : "";
+    ? `<button type="button" class="st-foot st-unban" data-st-unban title="${tx`Excluídos: ${esc(t.banned.map((b) => b.name).join(", "))}. Clique para liberar todos`}">${t.banned.length === 1 ? tx("Liberar 1 excluído") : tx`Liberar ${t.banned.length} excluídos`}</button>` : "";
   const addAll = ui.canAdd && t.picks.some((p) => !p.locked)
     ? `<div class="bk"><button type="button" class="btn" data-st-add-all${ui.adding ? " disabled" : ""} title="${tx("Põe no time do jogo os sugeridos que faltam, com a natureza, a habilidade e os golpes sugeridos. A run só começa quando você apertar Start.")}">${ui.adding ? tx("Adicionando...") : tx("Adicionar time")}</button></div>` : "";
   const addMsg = ui.addMsg ? `<div class="st-foot" role="status">${esc(ui.addMsg)}</div>` : "";
-  return `<section>${head(`${t.spent}/${t.budget}${t.filter ? ` · ${esc(t.filter)}` : ""}`)}`
+  return `<section>${head(`${tx`${t.spent}/${t.budget} pontos`}${t.filter ? ` · ${esc(t.filter)}` : ""}`)}`
     + `<div class="frame starters" title="${tx("Nota: força no PokeRogue do estágio final com os golpes de ovo e a passiva que você liberou, tiers da DexBattler, IVs e Pokérus. ✓ = já no seu time; o resto completa.")}">${rows}`
     + `<div class="st-foot" title="${tx("Tipos que o time acerta super efetivo")}">${tx`Cobre ${t.covers.length}/18 tipos`}</div>${shared}${missing}${banned}</div>${addAll}${addMsg}${tierList}${cheap}</section>`;
 }

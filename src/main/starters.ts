@@ -1,5 +1,6 @@
 import { lazy, tx } from "./i18n";
 import { passiveCandyCost, sum, PASSIVE_UNLOCKED_BIT } from "./constants";
+import { baseCost } from "./candy";
 import { guideFor, strengthOf, type GuideRole } from "./guide";
 import { TYPE_CHART, typeEff } from "./type-chart";
 import type { DexEntry, StarterInfo, StarterScreen } from "./types";
@@ -70,7 +71,7 @@ function scoreStarter(st: StarterInfo, dex: DexEntry, pokerus: boolean, hunted =
   const r = rate(final);
   const reasons: { tag: string; tip: string }[] = [];
   let score = r.v;
-  if (r.grade !== undefined && r.grade >= 85) reasons.push({ tag: tx("Forte"), tip: tx`${final.name} entre os mais fortes do PokeRogue com o que você já liberou` });
+  if (r.grade !== undefined && r.grade >= 85) reasons.push({ tag: tx("Muito forte"), tip: tx`${final.name} entre os mais fortes do PokeRogue com o que você já liberou` });
   const guide = guideFor(st.id, unlocks);
   const roles = rolesOf(final.stats);
   if (guide) {
@@ -78,24 +79,24 @@ function scoreStarter(st: StarterInfo, dex: DexEntry, pokerus: boolean, hunted =
     const role = GUIDE_ROLE[guide.role];
     if (role && guide.ready) { score = Math.max(score, GUIDE_FLOOR[guide.tier]); roles.push(role); }
     const what = guide.why ? `: ${guide.why}` : "";
-    if (guide.ready) reasons.push({ tag: tx`Guia ${guide.tier}`, tip: `DexBattler ${guide.tier}${what}` });
-    else reasons.push({ tag: tx`Guia ${guide.tier}*`, tip: tx`DexBattler ${guide.tier}${what}. Falta liberar parte disso` });
+    if (guide.ready) reasons.push({ tag: tx`Tier ${guide.tier} no guia`, tip: `DexBattler ${guide.tier}${what}` });
+    else reasons.push({ tag: tx`Tier ${guide.tier} no guia quando liberar mais`, tip: tx`DexBattler ${guide.tier}${what}. Falta liberar parte disso` });
   }
   const ivs = sum(dex.ivs);
   score += (ivs / 186) * 8;
-  if (ivs >= 150) reasons.push({ tag: `IV ${ivs}`, tip: `IVs ${ivs}/186` });
-  if (unlocks.passive) { score += 3; reasons.push({ tag: tx("Passiva"), tip: tx("Passiva liberada") }); }
+  if (ivs >= 150) reasons.push({ tag: tx("IVs altos"), tip: `IVs ${ivs}/186` });
+  if (unlocks.passive) { score += 3; reasons.push({ tag: tx("Passiva liberada"), tip: tx("Passiva liberada") }); }
   if (dex.abilityAttr & 4) score += 3;
   score += Math.min(4, st.eggMoves) * 0.75;
-  if (st.eggMoves >= 2) reasons.push({ tag: tx`Ovo ×${st.eggMoves}`, tip: tx`${st.eggMoves} golpes de ovo liberados` });
+  if (st.eggMoves >= 2) reasons.push({ tag: tx`${st.eggMoves} golpes de ovo`, tip: tx`${st.eggMoves} golpes de ovo liberados` });
   if (pokerus) score += 3;
   // Perto da passiva: usar na run rende os doces que faltam.
-  const pCost = passiveCandyCost(st.cost);
+  const pCost = passiveCandyCost(baseCost(st.cost, dex.valueReduction ?? 0));
   if (!(dex.passiveAttr & PASSIVE_UNLOCKED_BIT) && dex.candyCount >= pCost * 0.7) {
     score += 2;
-    reasons.push({ tag: dex.candyCount >= pCost ? tx("Liberar P") : tx("Quase P"), tip: tx`${dex.candyCount}/${pCost} doces para a passiva` });
+    reasons.push({ tag: dex.candyCount >= pCost ? tx("Passiva pronta") : tx("Passiva quase pronta"), tip: tx`${dex.candyCount}/${pCost} doces para a passiva` });
   }
-  if (hunted) { score += 10; reasons.push({ tag: tx("Caça"), tip: tx("Na sua lista de caça: a run rende doces dele") }); }
+  if (hunted) { score += 10; reasons.unshift({ tag: tx("Na lista de caça"), tip: tx("Na sua lista de caça: a run rende doces dele") }); }
   return { id: st.id, name: st.name, iconKey: st.iconKey, iconFrame: st.iconFrame, cost: st.cost, score: Math.round(score),
     final: final.name, types: final.types, reasons, pokerus, roles };
 }

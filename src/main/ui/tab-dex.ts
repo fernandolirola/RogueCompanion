@@ -163,7 +163,8 @@ function eggOdds(st: EggState, rows: DexRow[], assets?: Assets): string {
   const today = dayLegend(now), has = !!byId.get(today) && caught(byId.get(today)!), next = has ? nextMissing(now, (id) => !!byId.get(id) && !caught(byId.get(id)!)) : null;
   const legend = `<h2>${tx("Lendário de hoje")}</h2><div class="eg-leg" title="${tx("Máquina Legendary UP!. Metade dos ovos lendários dela traz o destaque do dia, que troca à meia-noite UTC")}">${mon(today)}<span>${has ? tx("você já tem") : tx("você ainda não tem")}</span></div>`
     + (next ? `<div class="eg-leg">${mon(next.id)}<span>${next.days === 1 ? tx("Próximo que falta, amanhã") : tx`Próximo que falta, em ${next.days} dias`}</span></div>` : "");
-  const vouchers = `<h2>${tx("Seus vales")}</h2><ul class="eg-vs">${VOUCHERS.map((name, i) => `<li class="${st.vouchers[i] ? "on" : ""}"><span>${name}</span><b>${st.vouchers[i]}</b></li>`).join("")}</ul>`;
+  const vs = VOUCHERS.map((name, i) => (st.vouchers[i] ? `<li class="on"><span>${name}</span><b>${st.vouchers[i]}</b></li>` : "")).join("");
+  const vouchers = `<h2>${tx("Seus vales")}</h2>${vs ? `<ul class="eg-vs">${vs}</ul>` : `<p class="meta">${tx("Nenhum vale agora.")}</p>`}`;
   const machines = `<h2>${tx("O que cada máquina melhora")}</h2><ul class="eg-m"><li><b>Move UP!</b> ${tx("golpe de ovo raro: 1 em 12 nos comuns, contra 1 em 36")}</li><li><b>Legendary UP!</b> ${tx("lendário: 1 em 128, contra 1 em 256")}</li><li><b>Shiny UP!</b> ${tx("shiny: 1 em 64, contra 1 em 128")}</li></ul>`;
   return `<h2>${tx("Próximos ovos")}</h2><ul class="eg-t">${line}</ul>${legend}${vouchers}${machines}`;
 }
