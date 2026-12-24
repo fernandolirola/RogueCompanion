@@ -1,5 +1,5 @@
 import cardArtTable from "./data/cardart.json";
-import { DEFAULT_SETTINGS, type Settings } from "./redact";
+import { DEFAULT_SETTINGS, tabOf, type Settings } from "./redact";
 import type { RunRecord } from "./types";
 
 export const SOURCE = "roguecompanion";
@@ -30,7 +30,8 @@ function request(op: BridgeOp, value?: unknown, timeoutMs = 1000): Promise<Bridg
 export async function loadSettings(timeoutMs = 1000): Promise<Settings> {
   const r = await request("getSettings", undefined, timeoutMs);
   if (!r || r.error || !r.value || typeof r.value !== "object") return { ...DEFAULT_SETTINGS };
-  return { ...DEFAULT_SETTINGS, ...(r.value as Partial<Settings>) };
+  const saved = r.value as Partial<Settings>;
+  return { ...DEFAULT_SETTINGS, ...saved, tab: tabOf(saved.tab) ?? DEFAULT_SETTINGS.tab };
 }
 
 /** Carta mais rara de cada espécie (tools/make_cardart.py): [url da imagem, 1 se a arte cobre a carta inteira]. */

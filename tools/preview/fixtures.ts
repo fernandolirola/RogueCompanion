@@ -79,7 +79,7 @@ export function scenes(): Record<string, string> {
     { name: "Rare Candy", score: 52, reason: tx("Sobe 1 nível."), source: "reward", cost: 0, tier: 1 },
     { name: "Poké Ball", score: 30, reason: tx`Você tem ${10} ${tx("bolas")}.`, source: "reward", cost: 0, tier: 0 },
     { name: "Hyper Potion", score: 64, reason: tx`Cura ${"Charizard"}, que está com ${35}% de HP.`, source: "shop", cost: 1200 },
-  ], [], assets, { cost: 500, money: 4200 });
+  ], assets, { cost: 500, money: 4200 });
   const wave = (n: number, hp: number, cap: string[] = []) => ({ wave: n, enemies: ["X"], captured: cap, reward: null, teamHpPct: [hp] });
   const cur: RunRecord = { id: "a", startedAt: "2026-12-08T18:00:00Z", modeId: 0, endedAt: null, reachedWave: 34, defeat: null,
     waves: Array.from({ length: 34 }, (_, i) => wave(i + 1, [90, 70, 40, 15][i % 4], i === 9 ? ["Excadrill"] : i === 21 ? ["Dialga"] : [])),
@@ -160,7 +160,8 @@ export function scenes(): Record<string, string> {
       cal: { ko: [[30, 21.4, 19]], win: [[18, 13.2, 14]], foe: [[35, 19.8, 22]] },
       by: { "m:Knock Off": [5, 1.6], "d:Multiscale": [4, -2.6], "j:EVIOLITE": [3, -0.6], "w:2": [6, 0.1] } },
       Array.from({ length: 26 }, (_, i) => ({ chance: 0.62, caught: i < 9, ball: i % 3 }))),
-    dex: renderDex(rows, "all", "", 0, "dex", assets, [{ hatchWaves: 3, speciesId: 147, tier: 2 }], true, null, [], { pity: [0, 6, 41, 187], fresh: [2, 9, 4, 1], vouchers: [7, 2, 0, 1], held: 1 }), sheet,
+    dex: renderDex(rows, "all", "", 0, "dex", assets, [{ hatchWaves: 3, speciesId: 147, tier: 2 }], "mons", null, [], { pity: [0, 6, 41, 187], fresh: [2, 9, 4, 1], vouchers: [7, 2, 0, 1], held: 1 }),
+    eggs: renderDex(rows, "all", "", 0, "dex", assets, [{ hatchWaves: 3, speciesId: 147, tier: 2 }], "eggs", null, [], { pity: [0, 6, 41, 187], fresh: [2, 9, 4, 1], vouchers: [7, 2, 0, 1], held: 1 }), sheet,
     rewards, run: renderRun(cur, past, assets, parts), sets, last: renderRun(null, past, assets),
     single: renderBattle(base(single, singlePicks, { threats, risks, dex: new Map([[cop.uid, cmp([tx("Shiny novo")])]]) })).html,
     duo: renderBattle(base(duo, duoPicks, { threats: duoThreats, catchCtx, teamFit: new Map([[ex.uid, `${tx`No lugar de ${up.out.name}`} | ${swapLines(up).slice(1).join("\n")}`]]), dex: new Map([[cop2.uid, cmp([tx("Espécie nova")])]]), keep: new Set([ex.uid]) })).html,

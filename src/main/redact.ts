@@ -1,7 +1,10 @@
 import { DAILY_MODE_ID } from "./constants";
 import type { BattleSnap, MonSnap } from "./types";
 
-export type Tab = "battle" | "run" | "dex" | "rewards";
+/** battle é "Agora" (luta ou recompensa), run é "Time". */
+export type Tab = "battle" | "run" | "daily" | "dex";
+/** A aba Recompensas virou parte de "Agora": configurações antigas continuam valendo. */
+export const tabOf = (v: unknown): Tab | null => (v === "rewards" ? "battle" : v === "battle" || v === "run" || v === "daily" || v === "dex" ? v : null);
 
 export type Settings = {
   lang: "en" | "pt";

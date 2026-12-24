@@ -10,7 +10,7 @@ It reads your current battle and suggests a move for each of your Pokémon, when
 
 [Features](#features) · [Install](#install) · [Shortcuts](#keyboard-shortcuts) · [Privacy](#privacy-and-fair-play) · [Development](#development)
 
-<img src="docs/images/duo.png" valign="top" width="300" alt="Battle tab in a double battle, with a suggested move for Dialga and another for Charizard"> <img src="docs/images/run.png" valign="top" width="300" alt="Run tab with the wave count, a to-do list, upcoming fights and team weaknesses">
+<img src="docs/images/duo.png" valign="top" width="300" alt="Now tab in a double battle, with a suggested move for Dialga and another for Charizard"> <img src="docs/images/run.png" valign="top" width="300" alt="Team tab with the wave count, a to-do list, the next big fight and the gaps in the team">
 
 </div>
 
@@ -21,7 +21,7 @@ It reads your current battle and suggests a move for each of your Pokémon, when
 
 ### Battle
 
-<img src="docs/images/plan.png" width="280" align="right" alt="Battle tab warning that Earthquake also hits the partner and suggesting Bulk Up before attacking">
+<img src="docs/images/plan.png" width="280" align="right" alt="Now tab warning that Earthquake also hits the partner and suggesting Bulk Up before attacking">
 
 - Suggests a move and a target for each active Pokémon, in single and double battles.
 - Estimates the damage, who moves first and how many turns each side lasts.
@@ -57,9 +57,9 @@ The panel chooses both moves together, in the order the Pokémon will act. If th
 
 When a Pokémon can learn a new move, the panel says whether to take it and which move to replace. If an evolution needs a certain move, as Clobbopus needs Taunt, the panel tells you to learn it and does not suggest replacing it before the evolution.
 
-### Run
+### Team
 
-The Run tab, shown at the top of this page, has:
+The Team tab, shown at the top of this page, has:
 
 - a to-do list with moves to replace, items to remove and Pokémon to catch;
 - how ready your team is for the rival, the Elite Four, the Champion and other big fights;
@@ -70,20 +70,25 @@ The Run tab, shown at the top of this page, has:
 ### Dex
 
 <p>
-<img src="docs/images/dex.png" valign="top" width="240" alt="Dex tab with starter cards showing IVs and candies">
-<img src="docs/images/search.png" valign="top" width="240" alt="Searching for blast in the Dex shows Squirtle, with Blastoise named on its card">
+<img src="docs/images/dex.png" valign="top" width="240" alt="Dex tab listing starters with IVs, candies and what each one is missing">
+<img src="docs/images/search.png" valign="top" width="240" alt="Searching for blast in the Dex shows Squirtle, with Blastoise named under it">
 <img src="docs/images/sheet.png" valign="top" width="240" alt="Poliwag's page with its evolution tree, what is left to unlock and where to find it">
 </p>
 
 - Browse your starters with their IVs and candies, and filter them by what is missing.
+- Open **Eggs** to see your eggs, how soon a rare one is guaranteed, today's Legendary and your vouchers.
 - Search by the name of an evolution: "Blastoise" finds Squirtle.
 - Open a starter to see its evolution tree, what you have left to unlock and which biomes it appears in.
 
+### Daily Run
+
+During a Daily Run a **Daily** tab appears. It shows how far you are, the level cap and the set fights. You can also choose to reveal the day's waves, catches, route and final boss.
+
 ### Rewards
 
-<img src="docs/images/rewards.png" width="280" align="right" alt="Rewards tab recommending Leftovers and a Hyper Potion from the shop">
+<img src="docs/images/rewards.png" width="280" align="right" alt="Now tab recommending Leftovers and a Hyper Potion from the shop">
 
-After a battle, the panel rates each reward for your current team, says whether a reroll is worth the money and points out useful items in the shop.
+After a battle, the Now tab rates each reward for your current team, says whether a reroll is worth the money and points out useful items in the shop.
 
 <br clear="right">
 
@@ -126,7 +131,7 @@ A gold dot on the ⚙ button means there is a new version. Open the options and 
 
 | Keys | Action |
 |---|---|
-| <kbd>Alt</kbd>+<kbd>1</kbd> to <kbd>Alt</kbd>+<kbd>4</kbd> | Open the Battle, Run, Dex or Rewards tab |
+| <kbd>Alt</kbd>+<kbd>1</kbd> to <kbd>Alt</kbd>+<kbd>4</kbd> | Open the tabs in the order shown |
 | <kbd>Alt</kbd>+<kbd>C</kbd> | Turn compact mode on or off |
 | <kbd>Alt</kbd>+<kbd>R</kbd> | Show or hide the panel |
 

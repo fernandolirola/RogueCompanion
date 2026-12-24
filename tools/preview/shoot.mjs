@@ -12,7 +12,7 @@ const out = resolve(readme ? "dist-preview" : process.argv[2] ?? "dist-preview")
 const images = readme ? resolve("docs/images") : out;
 /** Cenas usadas no README. */
 const README = ["duo", "plan", "switch", "run", "sheet", "search", "dex", "rewards", "training", "mini"];
-const TAB = { run: "Run", last: "Run", team: "Run", fights: "Run", sets: "Run", accuracy: "Run", dex: "Dex", search: "Dex", sheet: "Dex", rewards: "Rewards" };
+const TAB = { run: "Team", last: "Team", team: "Team", fights: "Team", sets: "Team", accuracy: "Team", dex: "Dex", eggs: "Dex", search: "Dex", sheet: "Dex" };
 mkdirSync(out, { recursive: true });
 mkdirSync(images, { recursive: true });
 const bundle = resolve(out, "_fixtures.mjs");
@@ -20,7 +20,7 @@ await build({ entryPoints: ["tools/preview/fixtures.ts"], bundle: true, platform
 const { scenes, CSS } = await import(pathToFileURL(bundle).href);
 
 const SKIN = "https://pokerogue.net/images/ui/windows/window_1.png";
-const tabs = (on) => ["Battle", "Run", "Dex", "Rewards"].map((t) => `<button role="tab"${t === on ? ' aria-selected="true"' : ""}>${t}</button>`).join("");
+const tabs = (on) => ["Now", "Team", "Dex"].map((t) => `<button role="tab"${t === on ? ' aria-selected="true"' : ""}>${t}</button>`).join("");
 const page = (body, tab) => `<!doctype html><html><head><meta charset="utf-8">
 <style>@font-face{font-family:"emerald";src:url(https://pokerogue.net/fonts/pokemon-emerald-pro.ttf)}html,body{margin:0;background:#000}</style></head><body>
 <div id="h" style="--win-img:url(${SKIN});--win-e:#C73625;--win-i:#7A3033;--win-c:#362D3E"></div>
@@ -31,7 +31,7 @@ const ctx = await browser.newContext({ viewport: { width: 340, height: 1000 }, d
 for (const [name, html] of Object.entries(scenes())) {
   if (readme && !README.includes(name)) continue;
   const file = resolve(out, `${name}.html`);
-  writeFileSync(file, page(html, TAB[name] ?? "Battle"));
+  writeFileSync(file, page(html, TAB[name] ?? "Now"));
   const p = await ctx.newPage();
   if (name === "mini") await p.setViewportSize({ width: 1100, height: 120 });
   if (name === "minifloat") await p.setViewportSize({ width: 400, height: 160 });

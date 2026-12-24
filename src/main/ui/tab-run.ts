@@ -55,8 +55,7 @@ function record(r: RunRecord, past: RunRecord[]): string {
   const best = Math.max(0, ...past.filter((p) => p.modeId === r.modeId).map((p) => p.reachedWave));
   if (!best) return "";
   const diff = r.reachedWave - best;
-  const full = diff > 0 ? tx`Novo recorde: ${diff} ${plural(diff, tx("onda"), tx("ondas"))} além da onda ${best}` : diff === 0 ? tx`Empatado com o recorde, onda ${best}` : tx`Recorde neste modo: onda ${best}, faltam ${-diff}`;
-  return `<div class="meta rec${diff > 0 ? " up" : ""}" tabindex="0" title="${full}">${diff > 0 ? tx`Recorde +${diff}` : diff === 0 ? tx`= Recorde ${best}` : tx`Recorde ${best}`}</div>`;
+  return `<span class="${diff > 0 ? "up" : ""}">${diff > 0 ? tx`${diff} ${plural(diff, tx("onda"), tx("ondas"))} além do seu recorde` : diff === 0 ? tx("igual ao seu recorde") : tx`recorde: onda ${best}`}</span>`;
 }
 
 /** Sorte nas bolas: capturas esperadas pela chance mostrada contra as que saíram. */
@@ -65,17 +64,16 @@ export function luck(r: RunRecord): string {
   if (t.length < 3) return "";
   const exp = t.reduce((a, x) => a + x.chance, 0), got = t.filter((x) => x.caught).length;
   const diff = got - exp, cls = diff >= 1 ? "good" : diff <= -1 ? "bad" : "";
-  return `<div class="meta luck ${cls}" tabindex="0" title="${tx`${t.length} bolas`}\n${tx`Esperado ${num(exp.toFixed(1))} capturas, saíram ${got}`}">🎲 ${got}/${num(exp.toFixed(1))}</div>`;
+  return `<p class="luck ${cls}">${tx`Sorte nas bolas: ${got} capturas em ${t.length} bolas, o normal seria ${num(exp.toFixed(1))}`}</p>`;
 }
 
 const captures = (r: RunRecord) => r.waves.flatMap((w) => w.captured);
 
-/** Cabeçalho da run: onda, recorde e o HP do time ao longo das ondas. */
+/** Cabeçalho da run: onda, modo e recorde. */
 function summary(r: RunRecord, title: string, past: RunRecord[]): string {
-  const caps = captures(r), kos = Object.values(r.kos ?? {}).reduce((a, x) => a + x, 0);
-  return `<div class="r-head"><div class="big">${r.reachedWave}</div><div class="grow"><div class="name">${title}</div><div class="r-sub">${record(r, past)}`
-    + `<span>${caps.length} ${plural(caps.length, tx("captura"), tx("capturas"))}</span>${kos ? `<span>${kos} ${plural(kos, tx("nocaute"), tx("nocautes"))}</span>` : ""}${luck(r)}</div>`
-    + (r.defeat ? `<div class="meta bad">${tx`Derrota para ${esc(r.defeat.enemy)}${r.defeat.move ? `, ${esc(r.defeat.move)}` : ""}`}</div>` : "") + `</div></div>${timeline(r)}`;
+  const caps = captures(r).length;
+  return `<div class="r-head"><div class="big" title="${tx`Onda ${r.reachedWave}`}">${r.reachedWave}</div><div class="grow"><div class="name">${title}</div><div class="r-sub">${[record(r, past), `<span>${caps} ${plural(caps, tx("captura"), tx("capturas"))}</span>`].filter(Boolean).join("")}</div>`
+    + (r.defeat ? `<div class="meta bad">${tx`Derrota para ${esc(r.defeat.enemy)}${r.defeat.move ? `, ${esc(r.defeat.move)}` : ""}`}</div>` : "") + `</div></div>`;
 }
 
 /** agora: o que pede ação e o estado do time. consulta: seções recolhidas do fim. */
@@ -94,9 +92,11 @@ export function renderRun(current: RunRecord | null, past: RunRecord[], assets?:
   const btn = (act: string, label: string) => `<button type="button" class="btn" data-act="${act}">${label}</button>`;
   return `<section class="r-top">${summary(shown, current ? mode : tx`Última run, ${mode}, ${esc(fmtDate(shown.startedAt))}`, current ? past : past.slice(0, -1))}</section>${now}`
     + `<div class="folds">${parts.more ?? ""}`
-    + shutFold("waves", tx("Ondas e capturas"), String(shown.waves.length), strip(shown, assets) + (caps.length ? `<div class="caps">${caps.map((x) => `<span>${esc(x)}</span>`).join("")}</div>` : ""))
-    + shutFold("runs", tx("Runs anteriores"), String(past.length), list)
-    + shutFold("export", tx("Exportar"), "", `<div class="bk">${current ? btn("export-current", tx("Esta run")) : ""}${past.length ? btn("export-all", tx("Todas as runs")) : ""}</div>`) + `</div>`;
+    + shutFold("runs", tx("Histórico e exportar"), "",
+      `<h3>${current ? tx("Esta run, onda por onda") : tx("Última run, onda por onda")}</h3>${timeline(shown)}${strip(shown, assets)}<p class="meta">${tx("A cor mostra o HP do time no fim da onda. Bola: captura. Losango: item. Borda dourada: chefe.")}</p>${luck(shown)}`
+      + (caps.length ? `<h3>${tx("Capturas")}</h3><div class="caps">${caps.map((x) => `<span>${esc(x)}</span>`).join("")}</div>` : "")
+      + (list ? `<h3>${tx("Runs anteriores")}</h3>${list}` : "")
+      + `<h3>${tx("Exportar")}</h3><div class="bk">${current ? btn("export-current", tx("Esta run")) : ""}${past.length ? btn("export-all", tx("Todas as runs")) : ""}</div>`) + `</div>`;
 }
 
 const downloadCsv = (filename: string, runs: RunRecord[]) => download(filename, toCsv(runs), "text/csv;charset=utf-8");

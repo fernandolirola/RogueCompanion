@@ -36,8 +36,8 @@ import { mountPanel } from "./ui/panel";
 import { suggestTeam, typeTierList, type TeamStyle, type TeamSuggestion, type TierRow } from "./starters";
 import { adviseEncounter } from "./encounter";
 import { renderBattle, emptyMemory, type RenderMemory } from "./ui/tab-battle";
-import { accuracySection, buildSection, encounterSection, fightsSection, gtsSection, learnSection, setsSection, starterSection, nextBiomeSection, runTodos, swapLines, teamSection, todoSection, type NextBiome, type UpcomingEvo } from "./ui/sections";
-import { renderDex, type DexFilter, type DexRow, type DexSort } from "./ui/tab-dex";
+import { accuracySection, buildSection, encounterSection, fightsSection, gtsSection, learnSection, setsSection, starterSection, nextBiomeSection, runTodos, swapLines, membersSection, teamSection, todoSection, type NextBiome, type UpcomingEvo } from "./ui/sections";
+import { renderDex, type DexFilter, type DexRow, type DexSort, type DexView } from "./ui/tab-dex";
 import { RECOMMEND_SCORE, renderRewards } from "./ui/tab-rewards";
 import { bindRunActions, heldSection, renderRun } from "./ui/tab-run";
 import { READ_ERROR, emptyState, typeNames } from "./ui/text";
@@ -109,7 +109,7 @@ function createLoop(deps: LoopDeps) {
   let ctxBeforeRewards: RewardContext | null = null;
   let dexRows: DexRow[] = [];
   let dexAt = 0;
-  const dexState: { filter: DexFilter; query: string; page: number; sort: DexSort; open: number | null } = { filter: "all", query: "", page: 0, sort: "dex", open: null };
+  const dexState: { filter: DexFilter; query: string; page: number; sort: DexSort; view: DexView; open: number | null } = { filter: "all", query: "", page: 0, sort: "dex", view: "mons", open: null };
   let biomeTable: BiomeTable | null = null;
   let biomeTriedAt = 0;
   let listScroll = 0;
@@ -200,7 +200,6 @@ function createLoop(deps: LoopDeps) {
   let eggs: EggInfo[] = [];
   let eggState: EggState | null = null;
   let pokerus: number[] = [];
-  let eggsOpen = false;
   const teamOf = (party: MonSnap[]) => (party.length ? analyzeTeam(party, (def, t) => adapter.effectiveness(def.uid, t, -1)) : null);
   const teamNow = () => teamOf(adapter.readParty(true));
   const lateMemo = memoLast<LateRival | null>();
@@ -267,7 +266,7 @@ function createLoop(deps: LoopDeps) {
       eggs = adapter.readEggs();
       eggState = adapter.readEggState();
       pokerus = adapter.readPokerus();
-      const dataSig = dexRows.map((r) => `${r.speciesId}:${r.caughtAttr}:${r.natureAttr}:${r.abilityAttr}:${r.passiveAttr}:${r.candyCount}:${r.valueReduction ?? 0}:${r.ivs.join(".")}`).join("|");
+      const dataSig = dexRows.map((r) => `${r.speciesId}:${r.caughtAttr}:${r.natureAttr}:${r.abilityAttr}:${r.passiveAttr}:${r.candyCount}:${r.valueReduction ?? 0}:${r.eggMoves ?? 0}:${r.ivs.join(".")}`).join("|");
       if (dataSig !== dexDataSig) { dexDataSig = dataSig; dexVer++; }
     }
     const hunt = deps.getSettings().hunt ?? [];
@@ -303,8 +302,8 @@ function createLoop(deps: LoopDeps) {
       dexState.open = null;
     }
     const candy = candyMemo([dexVer], () => candyPlan(dexRows, adapter.readSpeciesLines()));
-    const sig = JSON.stringify([dexState, dexVer, hunt, huntShiny, eggs, eggState, Math.floor(now / 864e5), eggsOpen, pokerus, artOn && artVer]);
-    draw("dex", sig, () => renderDex(dexRows, dexState.filter, dexState.query, dexState.page, dexState.sort, assets, eggs, eggsOpen, artMap, candy, eggState));
+    const sig = JSON.stringify([dexState, dexVer, hunt, huntShiny, eggs, eggState, Math.floor(now / 864e5), pokerus, artOn && artVer]);
+    draw("dex", sig, () => renderDex(dexRows, dexState.filter, dexState.query, dexState.page, dexState.sort, assets, eggs, dexState.view, artMap, candy, eggState));
     wantArts();
   };
 
@@ -344,17 +343,20 @@ function createLoop(deps: LoopDeps) {
       scroller().scrollTop = 0;
       return;
     }
-    const el = t.closest<HTMLElement>("[data-page],[data-sort],[data-filter]");
+    const el = t.closest<HTMLElement>("[data-page],[data-view]");
     if (!el) return;
-    if (el.dataset.filter) { dexState.filter = el.dataset.filter as DexFilter; dexState.page = 0; }
+    if (el.dataset.view) { dexState.view = el.dataset.view as DexView; scroller().scrollTop = 0; }
     if (el.dataset.page) dexState.page = Number(el.dataset.page);
-    if (el.dataset.sort) { dexState.sort = el.dataset.sort as DexSort; dexState.page = 0; }
     renderDexNow();
   });
-  dexBody.addEventListener("toggle", (e) => {
-    const d = e.target as HTMLDetailsElement;
-    if (d.matches?.("details[data-eggs]")) eggsOpen = d.open;
-  }, true);
+  dexBody.addEventListener("change", (e) => {
+    const s = e.target as HTMLSelectElement, kind = s.dataset.dex;
+    if (!kind) return;
+    if (kind === "filter") dexState.filter = s.value as DexFilter; else dexState.sort = s.value as DexSort;
+    dexState.page = 0;
+    renderDexNow();
+    dexBody.querySelector<HTMLElement>(`[data-dex="${kind}"]`)?.focus();
+  });
   dexBody.addEventListener("keydown", (e) => {
     const card = (e.target as HTMLElement).closest<HTMLElement>("[data-root]");
     if (card && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); card.click(); }
@@ -369,7 +371,7 @@ function createLoop(deps: LoopDeps) {
     if (next) { next.focus(); next.setSelectionRange(next.value.length, next.value.length); }
   });
   bindRunActions(panel.body("run"), () => tracker.current(), () => past);
-  panel.body("run").addEventListener("click", (e) => {
+  panel.body("daily").addEventListener("click", (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>("[data-daily]");
     if (!b) return;
     panel.updateSettings({ dailyReveal: b.dataset.daily === "1" });
@@ -567,7 +569,7 @@ function createLoop(deps: LoopDeps) {
       if (inRewards && prevPhase !== PHASE.rewards) {
         heldBeforeRewards = adapter.readHeldItems();
         ctxBeforeRewards = adapter.readRewardContext();
-        if (!pickedDuringRewards) panel.setTab("rewards");
+        if (!pickedDuringRewards) panel.setTab("battle");
       }
       if (inRewards) rewardOptions = adapter.readRewardOptions() ?? rewardOptions;
       if (!inRewards && prevPhase === PHASE.rewards) {
@@ -606,8 +608,8 @@ function createLoop(deps: LoopDeps) {
       if (cur && (threw || waveKey !== savedWaves)) { savedWaves = waveKey; deps.saveRun(cur); }
 
       panel.setBadge("run", cur ? String(cur.reachedWave) : null);
-      panel.setBadge("rewards", inRewards ? "●" : null);
-      panel.setBadge("battle", battle?.enemy.some((f) => f.shiny) ? "✦" : null);
+      panel.setBadge("battle", inRewards && panel.currentTab() !== "battle" ? "●" : battle?.enemy.some((f) => f.shiny) ? "✦" : null);
+      panel.setDaily(!!cur && lastModeId === DAILY_MODE_ID && lastWave > 0);
 
       const shinyUids = battle ? battle.enemy.filter((f) => f.shiny).map((f) => f.uid) : [];
       for (const uid of shinyUids) if (!beeped.has(uid)) { beeped.add(uid); if (s.shinySound) beep(); }
@@ -624,7 +626,7 @@ function createLoop(deps: LoopDeps) {
       if ((biomeTime || onStarters) && !dexRows.length) dexRows = adapter.listDex();
 
       // No modo compacto só a jogada (ou a recompensa) importa, seja qual for a aba guardada.
-      const tab = s.compact ? (inRewards ? "rewards" : "battle") : panel.currentTab();
+      const tab = s.compact ? "battle" : panel.currentTab();
       const next = biomeTime && tab === "battle" ? nextBiomes(hunt) : null;
       let team: TeamSuggestion | null | undefined;
       let tiers: TierRow[] | null = null;
@@ -652,7 +654,24 @@ function createLoop(deps: LoopDeps) {
 
       const mini = (html: string) => { if (s.compact) panel.setMini(html); };
       const learnMini = learn && miniNote(learn.replace ?? tx("Não vale aprender"), learn.replace ? tx("Golpe novo no lugar de") : tx("Golpe novo"));
-      if (tab === "battle") {
+      if (tab === "battle" && inRewards) {
+        const base = adapter.readRewardContext();
+        const tm = teamOf(base.party);
+        const seen = tracker.current()?.seen;
+        const ctx = { ...base, seen, lines: linesNow(), teras: new Map(teraPicks(base.party, tm, lastModeId === 0 && lastWave >= 100).map((p) => [p.uid, p.type])) };
+        let scored: ReturnType<typeof scoreRewards> | null = null;
+        if (rewardOptions) {
+          const sets = ideal.request(base.party.filter((m) => !m.fainted), (uid) => adapter.readRelearn(uid), runCtx());
+          const key = JSON.stringify([rewardOptions, base, seen, [...ctx.teras], sets]);
+          const options = rewardOptions;
+          scored = rewardMemo([key], () => scoreRewards(options, { ...ctx, sets: sets.list, setsPending: sets.pending }));
+        }
+        const cost = scored ? adapter.readRerollCost() ?? null : null;
+        const reroll = cost != null ? { cost, money: ctx.money, ...(ctx.modeId === 3 ? { daily: ctx.wave ?? 1 } : {}) } : null;
+        const top = scored?.filter((x) => x.source === "reward").sort((a, b) => b.score - a.score)[0];
+        mini(top ? miniNote(top.name, tx("Recompensa"), top.score >= RECOMMEND_SCORE ? "" : "dimmed") : miniMessage(tx("Lendo as recompensas…")));
+        draw("battle", JSON.stringify(["rewards", scored, reroll, learn, next]), () => learnSection(learn) + renderRewards(scored, assets, reroll) + nextBiomeSection(next));
+      } else if (tab === "battle") {
         if (!battle) {
           const pins = s.starterPins ?? [];
           // GTS: o jogo mostra natureza e habilidade das ofertas; IVs só com informação escondida liberada.
@@ -793,35 +812,19 @@ function createLoop(deps: LoopDeps) {
         const items = party.map((m) => ({ mon: m, items: (held[m.uid] ?? []).map((it) => ({ ...it, warn: heldWarning(it, m, lines) })) }));
         const sets = ideal.request(party, (uid) => adapter.readRelearn(uid), runCtx());
         const fights = cur ? fightsNow(cur, party) : [];
-        const reveal = s.dailyReveal, inDaily = !!cur && lastModeId === DAILY_MODE_ID && lastWave > 0 && party.length > 0;
-        const daily = inDaily ? { wave: lastWave, reveal, ...(reveal ? dailyNow(party, team) : { ready: true, plan: null }) } : null;
         const warned = items.flatMap((r) => r.items.filter((it) => it.warn).map((it) => ({ mon: r.mon, item: it.name, warn: it.warn! })));
         const warns = new Map(items.map((r) => [r.mon.uid, r.items.filter((it) => it.warn).map((it) => `${it.name}: ${it.warn}`)]));
-        draw("run", JSON.stringify([cur, past.length, team, evos, catches, teras, items, sets, fights, daily]), () => renderRun(cur, past, assets, {
-          now: (daily ? dailySection(daily, assets) : "") + todoSection(runTodos(assets, sets.list, warned, catches), sets.pending > 0) + fightsSection(fights, assets)
-            + teamSection(team, assets, { party, kos: cur?.kos, faints: cur?.faints, warns, evos, catches, teras }),
-          more: setsSection(sets, assets) + heldSection(items, assets) + accuracySection(sumAccuracy([...past.map((r) => r.acc), cur?.acc]), [...past, ...(cur ? [cur] : [])].flatMap((r) => r.throws ?? [])),
+        draw("run", JSON.stringify([cur, past.length, team, evos, catches, teras, items, sets, fights]), () => renderRun(cur, past, assets, {
+          now: todoSection(runTodos(assets, sets.list, warned, catches), sets.pending > 0) + fightsSection(fights, assets)
+            + teamSection(team, assets, { party, evos, catches, teras }),
+          more: membersSection(assets, { party, kos: cur?.kos, faints: cur?.faints, warns }) + setsSection(sets, assets) + heldSection(items, assets) + accuracySection(sumAccuracy([...past.map((r) => r.acc), cur?.acc]), [...past, ...(cur ? [cur] : [])].flatMap((r) => r.throws ?? [])),
         }));
+      } else if (tab === "daily") {
+        const party = adapter.readParty(), reveal = s.dailyReveal;
+        const daily = { wave: lastWave, reveal, ...(reveal ? dailyNow(party, teamNow()) : { ready: true, plan: null }) };
+        draw("daily", JSON.stringify(daily), () => dailySection(daily, assets));
       } else if (tab === "dex") {
         renderDexNow();
-      } else if (tab === "rewards") {
-        const base = adapter.readRewardContext();
-        const tm = teamOf(base.party);
-        const seen = tracker.current()?.seen;
-        const ctx = { ...base, seen, lines: linesNow(), teras: new Map(teraPicks(base.party, tm, lastModeId === 0 && lastWave >= 100).map((p) => [p.uid, p.type])) };
-        let scored: ReturnType<typeof scoreRewards> | null = null;
-        if (rewardOptions) {
-          const sets = ideal.request(base.party.filter((m) => !m.fainted), (uid) => adapter.readRelearn(uid), runCtx());
-          const key = JSON.stringify([rewardOptions, base, seen, [...ctx.teras], sets]);
-          const options = rewardOptions;
-          scored = rewardMemo([key], () => scoreRewards(options, { ...ctx, sets: sets.list, setsPending: sets.pending }));
-        }
-        const held = scored ? [] : adapter.readHeldItems();
-        const cost = scored ? adapter.readRerollCost() ?? null : null;
-        const reroll = cost != null ? { cost, money: ctx.money, ...(ctx.modeId === 3 ? { daily: ctx.wave ?? 1 } : {}) } : null;
-        const top = scored?.filter((x) => x.source === "reward").sort((a, b) => b.score - a.score)[0];
-        mini(top ? miniNote(top.name, tx("Recompensa"), top.score >= RECOMMEND_SCORE ? "" : "dimmed") : miniMessage(tx("Lendo as recompensas…")));
-        draw("rewards", JSON.stringify([scored, held, reroll]), () => renderRewards(scored, held, assets, reroll));
       }
     } catch (e) {
       for (const k of Object.keys(lastSig)) delete lastSig[k as Tab];
@@ -833,7 +836,7 @@ function createLoop(deps: LoopDeps) {
   return {
     tick,
     userPickedTab(tab: Tab) {
-      if (prevPhase === PHASE.rewards && tab !== "rewards") pickedDuringRewards = true;
+      if (prevPhase === PHASE.rewards && tab !== "battle") pickedDuringRewards = true;
       delete lastSig[tab];
       tick();
     },

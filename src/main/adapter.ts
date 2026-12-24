@@ -659,10 +659,10 @@ export function createAdapter(scene: unknown) {
       };
     },
 
-    listDex(): Array<{ speciesId: number; name: string; cost: number | null; iconKey: string; iconFrame: string; types: number[] } & DexEntry> {
+    listDex(): Array<{ speciesId: number; name: string; cost: number | null; iconKey: string; iconFrame: string; types: number[]; hasHidden?: boolean; eggMoves?: number } & DexEntry> {
       // Lista por starter: só a lista allSpecies da tela de seleção tem nomes (572 de 1084 no dexData).
       const starters = allSpecies();
-      const out: Array<{ speciesId: number; name: string; cost: number | null; iconKey: string; iconFrame: string; types: number[] } & DexEntry> = [];
+      const out: Array<{ speciesId: number; name: string; cost: number | null; iconKey: string; iconFrame: string; types: number[]; hasHidden?: boolean; eggMoves?: number } & DexEntry> = [];
       for (const sp of starters) {
         const id = safe(() => sp.speciesId, 0);
         const entry = this.readDex(id, id);
@@ -672,6 +672,8 @@ export function createAdapter(scene: unknown) {
           cost: safe(() => S.gameData.getSpeciesStarterValue(id) as number, null),
           ...iconOf(sp),
           types: typesOf(sp),
+          hasHidden: safe(() => !!sp.abilityHidden, true),
+          eggMoves: safe(() => Number(S.gameData.starterData[id].eggMoves) || 0, 0),
           ...entry,
         });
       }

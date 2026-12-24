@@ -29,28 +29,37 @@ export type TeamExtras = {
   evos?: UpcomingEvo[]; catches?: CatchPick[]; teras?: TeraPick[];
 };
 
-/** Time numa tira só (ícone, nocautes, alerta) e, embaixo, uma linha por assunto. Detalhes nas dicas. */
-export function teamSection(t: TeamAnalysis | null | undefined, assets: { typeBadge(t: number): string; icon(key: string, frame: string): string }, x: TeamExtras = {}): string {
-  const party = x.party ?? [];
-  if (!t && !party.length) return "";
-  const chip = (n: number) => typeTag(assets, n);
-  const top = Math.max(0, ...party.map((m) => x.kos?.[m.name] ?? 0));
-  const tiles = party.length ? `<div class="tm">${party.map((m) => {
+type TeamAssets = { typeBadge(t: number): string; icon(key: string, frame: string): string };
+
+/** Quem está no time, com nocautes e alertas de item. */
+export function membersSection(assets: TeamAssets, x: TeamExtras): string {
+  const party = x.party ?? [], top = Math.max(0, ...party.map((m) => x.kos?.[m.name] ?? 0));
+  if (!party.length) return "";
+  return shutFold("members", tx("Membros e nocautes"), String(party.length), `<ul class="mb">${party.map((m) => {
     const ko = x.kos?.[m.name] ?? 0, down = x.faints?.[m.name] ?? 0, warn = x.warns?.get(m.uid) ?? [], ic = assets.icon(m.iconKey, m.iconFrame);
-    const tip = [tx`${m.name} Nv${m.level}`, tx`${ko} ${ko === 1 ? tx("nocaute") : tx("nocautes")}, desmaiou ${down} ${down === 1 ? tx("vez") : tx("vezes")}`, ...warn.map((w) => `⚠ ${w}`)].join("\n");
-    return `<div class="${warn.length ? "al" : ""}${ko > 0 && ko === top ? " top" : ""}" tabindex="0" title="${esc(tip)}">${ic ? `<img src="${ic}" alt="${esc(m.name)}">` : `<b>${esc(m.name.slice(0, 5))}</b>`}${warn.length ? "<em>⚠</em>" : ""}<span>${ko} KO</span></div>`;
-  }).join("")}</div>` : "";
+    return `<li>${ic ? `<img src="${ic}" alt="">` : ""}<span class="grow"><b>${esc(m.name)}</b> <small>${tx`Nv ${m.level}`}</small>${warn.map((w) => `<small class="warn">${esc(w)}</small>`).join("")}</span>`
+      + `<span class="mb-n"><b${ko > 0 && ko === top ? ' class="top"' : ""}>${ko} ${ko === 1 ? tx("nocaute") : tx("nocautes")}</b>${down ? `<small>${tx`desmaiou ${down} ${down === 1 ? tx("vez") : tx("vezes")}`}</small>` : ""}</span></li>`;
+  }).join("")}</ul>`);
+}
+
+/** Até aqui a lista de tipos cabe em duas linhas; no começo da run faltam quase todos. */
+const MAX_TYPES = 6;
+
+/** Buracos do time: fraquezas em comum, tipos sem golpe, o que capturar, Tera e evoluções. */
+export function teamSection(t: TeamAnalysis | null | undefined, assets: TeamAssets, x: TeamExtras = {}): string {
+  if (!t && !x.party?.length) return "";
+  const chip = (n: number) => typeTag(assets, n);
   const rows: string[] = [];
   if (t) {
-    for (const w of t.shared) rows.push(line(tx("Fraco a"), `${chip(w.type)}<span class="dim">${tx`${w.weak.length} do time`}</span>`, `${w.weak.join(", ")}\n${tx("Ninguém resiste")}`));
-    if (t.uncovered.length) rows.push(line(tx("Sem golpe"), t.uncovered.map(chip).join(""), tx("Tipos que nenhum golpe do time acerta super efetivo")));
-    if (t.uncovered.length && t.suggest.length) rows.push(line(tx("Cubra com"), t.suggest.slice(0, 3).map((s) => `<span title="${tx`Golpes de ${TYPE_LABELS[s.type] ?? "?"} acertam super efetivo ${s.covers.length} desses tipos`}">${chip(s.type)}</span>`).join("")));
+    for (const w of t.shared) rows.push(line(tx`${w.weak.length} fracos a`, chip(w.type), `${w.weak.join(", ")}\n${tx("Ninguém resiste")}`));
+    if (t.uncovered.length) rows.push(line(tx("Ninguém acerta"), t.uncovered.slice(0, MAX_TYPES).map(chip).join("") + (t.uncovered.length > MAX_TYPES ? `<span class="dim">${tx`e mais ${t.uncovered.length - MAX_TYPES}`}</span>` : ""), `${tx("Tipos que nenhum golpe do time acerta super efetivo")}\n${typeNames(t.uncovered)}`));
+    if (t.uncovered.length && t.suggest.length) rows.push(line(tx("Consiga golpes"), t.suggest.slice(0, 3).map((s) => `<span title="${tx`Golpes de ${TYPE_LABELS[s.type] ?? "?"} acertam super efetivo ${s.covers.length} desses tipos`}">${chip(s.type)}</span>`).join("")));
   }
-  if (x.catches?.length) rows.push(line(tx("Capture"), x.catches.map((k) => {
+  if (x.catches?.length) rows.push(line(tx("Boas capturas"), x.catches.map((k) => {
     const tip = [k.stage !== k.name ? tx`Evolui para ${k.stage}` : "", ...(k.swap ? swapLines(k.swap) : [k.role ? tx`O time precisa: ${k.role}` : "", k.covers.length ? tx`Cobre ${typeNames(k.covers)}` : "", k.resists.length ? tx`Resiste a ${typeNames(k.resists)}` : ""]),
       `${RARITY_LABELS[k.tier] ?? ""}${k.biome == null ? tx(", aparece aqui") : tx`, aparece em ${biomeName(k.biome)}`}`].filter(Boolean).join("\n");
     const icon = assets.icon(k.iconKey, k.iconFrame);
-    return `<span class="ct r${k.tier}${k.biome == null ? " here" : ""}" title="${esc(`${k.name}\n${tip}`)}">${icon ? `<img src="${icon}" alt="${esc(k.name)}">` : `<b>${esc(k.name)}</b>`}${k.biome == null ? "" : "<i>→</i>"}</span>`;
+    return `<span class="ct r${k.tier}${k.biome == null ? " here" : ""}" title="${esc(`${k.name}\n${tip}`)}">${icon ? `<img src="${icon}" alt="">` : ""}<b>${esc(k.name)}</b><small>${k.biome == null ? tx("aqui") : esc(biomeName(k.biome))}</small></span>`;
   }).join("")));
   if (x.teras?.length) rows.push(line("Tera", x.teras.map((p) => {
     const ok = p.current === p.type;
@@ -60,7 +69,7 @@ export function teamSection(t: TeamAnalysis | null | undefined, assets: { typeBa
     return `<span class="tp${ok ? " ok" : ""}" title="${esc(tip)}">${icon ? `<img src="${icon}" alt="${esc(p.name)}">` : ""}${chip(p.type)}</span>`;
   }).join("")));
   for (const e of x.evos ?? []) rows.push(line(tx("Evolui"), `<b>${esc(e.name)}</b><span class="dim">${tx`no Nv${e.level}, ${e.left === 1 ? tx("falta 1") : tx`faltam ${e.left}`}${e.conditional ? tx(", com condição") : ""}`}</span>`, e.into ? tx`Vira ${e.into}` : ""));
-  return `<section><h2>${tx("Seu time")}</h2>${tiles}${rows.join("")}</section>`;
+  return rows.length ? `<section class="gaps"><h2>${tx("Buracos do time")}</h2>${rows.join("")}</section>` : "";
 }
 
 export type Todo = { icon: string; name: string; act: string; why: string; tip: string };
@@ -69,17 +78,17 @@ export type Todo = { icon: string; name: string; act: string; why: string; tip: 
 export function runTodos(assets: { icon(key: string, frame: string): string }, sets: IdealSet[], warns: { mon: MonSnap; item: string; warn: string }[], catches: CatchPick[]): Todo[] {
   const swaps = sets.filter((s) => s.swaps.length).sort((a, b) => b.swaps[0].gain - a.swaps[0].gain).slice(0, 2).map((s): Todo => {
     const w = s.swaps[0];
-    return { icon: assets.icon(s.iconKey, s.iconFrame), name: s.name, act: w.in.name, why: `${tx("no lugar de")} <s>${esc(w.out.name)}</s>${w.evo ? tx`, para virar ${esc(w.evo)}` : ""}`, tip: `${s.name}\n${w.in.name}: ${w.why}\n${w.out.name}: ${w.whyOut}\n${tx("Custa um Memory Mushroom")}` };
+    return { icon: assets.icon(s.iconKey, s.iconFrame), name: s.name, act: tx`Ensine ${w.in.name} a ${s.name}`, why: `${tx("no lugar de")} ${esc(w.out.name)}${w.evo ? tx`, para virar ${esc(w.evo)}` : ""}`, tip: `${s.name}\n${w.in.name}: ${w.why}\n${w.out.name}: ${w.whyOut}\n${tx("Custa um Memory Mushroom")}` };
   });
-  const items = warns.slice(0, 2).map((w): Todo => ({ icon: assets.icon(w.mon.iconKey, w.mon.iconFrame), name: w.mon.name, act: tx`Tire ${w.item}`, why: esc(w.warn), tip: `${w.mon.name}: ${w.item}\n${w.warn}` }));
+  const items = warns.slice(0, 2).map((w): Todo => ({ icon: assets.icon(w.mon.iconKey, w.mon.iconFrame), name: w.mon.name, act: tx`Tire ${w.item} de ${w.mon.name}`, why: esc(w.warn), tip: `${w.mon.name}: ${w.item}\n${w.warn}` }));
   const here = catches.filter((k) => k.biome == null).slice(0, 1).map((k): Todo => ({ icon: assets.icon(k.iconKey, k.iconFrame), name: k.name, act: tx`Capture ${k.name}`,
     why: k.swap ? tx`no lugar de ${esc(k.swap.out.name)}` : k.role ? tx`o time precisa: ${esc(k.role)}` : tx("aparece neste bioma"), tip: [k.name, ...(k.swap ? swapLines(k.swap) : []), tx("Aparece neste bioma")].join("\n") }));
   return [...swaps, ...items, ...here];
 }
 
 export function todoSection(list: Todo[], pending = false): string {
-  if (!list.length) return pending ? `<section><h2>${tx("Faça agora")}</h2><div class="why">${tx("Calculando golpes…")}</div></section>` : "";
-  return `<section><h2>${tx("Faça agora")}</h2><div class="frame todo">${list.map((t) => `<div tabindex="0" title="${esc(t.tip)}">${t.icon ? `<img src="${t.icon}" alt="${esc(t.name)}">` : ""}<span><b>${esc(t.act)}</b><small>${t.icon ? "" : `${esc(t.name)}: `}${t.why}</small></span></div>`).join("")}</div></section>`;
+  if (!list.length) return pending ? `<section><h2>${tx("Para fazer")}</h2><div class="why">${tx("Calculando golpes…")}</div></section>` : "";
+  return `<section><h2>${tx("Para fazer")}<span>${list.length}</span></h2><div class="todo">${list.map((t) => `<div tabindex="0" title="${esc(t.tip)}">${t.icon ? `<img src="${t.icon}" alt="${esc(t.name)}">` : ""}<span><b>${esc(t.act)}</b><small>${t.why}</small></span></div>`).join("")}</div></section>`;
 }
 
 /** Seção de consulta: começa recolhida e lembra se você abriu. */
@@ -200,28 +209,27 @@ export function fightsSection(fights: FightPlan[], assets: Assets): string {
   if (!fights.length) return "";
   const chip = (x: number) => typeTag(assets, x);
   const list = (xs: string[], n = 6) => xs.slice(0, n).join(", ") + (xs.length > n ? ` ${tx`e mais ${xs.length - n}`}` : "");
-  const rows = fights.map((f, i) => {
+  const rows = fights.map((f) => {
     const name = f.known && f.who.length === 1 ? f.who[0] : f.title;
     const pct = Math.round(f.covered * 100);
     const tip = [f.until > f.wave ? tx`Ondas ${f.wave} a ${f.until}` : tx`Onda ${f.wave}`, f.who.length ? `${f.known ? "" : `${tx("Possíveis:")} `}${list(f.who, 10)}` : "",
       f.kind === "final" ? tx`O time somado tira cerca de ${pct}% do HP da segunda forma` : tx`O time tem quem vença ${pct}% dos ${f.known ? "" : `${tx("possíveis")} `}inimigos com HP sobrando`, f.trouble.length ? tx`Ninguém vence bem: ${list(f.trouble)}` : ""].filter(Boolean).join("\n");
     const state = pct >= 80 ? ["good", tx("Tranquila")] : pct >= 50 ? ["meh", tx("Equilibrada")] : ["bad", tx("Difícil")];
         const parts = [
-      f.danger.length ? line(tx("Cuidado"), f.danger.map((d) => `<span title="${esc(tx`Golpes de ${TYPE_LABELS[d.type] ?? "?"} batem forte em ${d.weak.join(", ")}`)}">${chip(d.type)}</span>`).join("")) : "",
-      f.need.length ? line(tx("Falta"), f.need.map((d) => `<span title="${esc(tx`Golpe de ${TYPE_LABELS[d.type] ?? "?"} acerta forte ${list(d.hits)}`)}">${chip(d.type)}</span>`).join("")) : "",
-      f.sure.length ? line(tx("Ameaça"), `<b>${esc(f.sure.join(", "))}</b>`) : "",
+      f.danger.length ? line(tx("Bate com"), f.danger.map((d) => `<span title="${esc(tx`Golpes de ${TYPE_LABELS[d.type] ?? "?"} batem forte em ${d.weak.join(", ")}`)}">${chip(d.type)}</span>`).join("")) : "",
+      f.need.length ? line(tx("Falta golpe"), f.need.map((d) => `<span title="${esc(tx`Golpe de ${TYPE_LABELS[d.type] ?? "?"} acerta forte ${list(d.hits)}`)}">${chip(d.type)}</span>`).join("")) : "",
+      f.sure.length ? line(tx("Cuidado com"), `<b>${esc(f.sure.join(", "))}</b>`) : "",
       ...(f.prep ? prepLines(f.prep) : []),
-      f.lead.length && !f.prep ? line(tx("Use"), `<span>${f.lead.map((x) => `<b title="${esc(f.kind === "final" ? tx`Tira cerca de ${Math.round(x.share * 100)}% do HP antes de cair` : tx`Vence ${Math.round(x.share * 100)}% dos inimigos com HP sobrando`)}">${esc(x.name)}</b>`).join(", ")}</span>`) : "",
+      f.lead.length && !f.prep ? line(tx("Comece com"), `<span>${f.lead.map((x) => `<b title="${esc(f.kind === "final" ? tx`Tira cerca de ${Math.round(x.share * 100)}% do HP antes de cair` : tx`Vence ${Math.round(x.share * 100)}% dos inimigos com HP sobrando`)}">${esc(x.name)}</b>`).join(", ")}</span>`) : "",
       f.tera ? line(tx("Guarde"), `<b title="${tx`Só dá para terastalizar uma vez entre as ondas ${f.wave - 9} e ${f.wave}`}">Tera</b>`) : "",
     ].join("");
     const when = f.left === 1 ? tx("próxima onda") : tx`em ${f.left} ondas`;
     const head = `<b class="fp-n">${esc(name)}</b><span class="fp-s ${state[0]}">${state[1]}</span><span class="fp-w">${when}</span>`;
-    // Só a mais próxima abre sozinha; as outras mostram o estado e abrem no clique.
-    return parts ? `<details class="fp-row" data-fold="fight-${f.kind}"${i ? " data-shut" : " open"}><summary class="fp-h" title="${esc(tip)}">${head}</summary>${parts}</details>`
-      : `<div class="fp-row"><div class="fp-h" title="${esc(tip)}">${head}</div></div>`;
-  }).join("");
+    return `<div class="fp-row"><div class="fp-h" title="${esc(tip)}">${head}</div>${parts}</div>`;
+  });
   const from = fights.some((f) => f.wave > 181 && f.wave <= 190) ? tx("Sem cura automática entre as ondas 181 e 190") : fights.some((f) => f.wave > 190) ? tx("Sem cura automática entre as ondas 191 e 200") : "";
-  return `<section><h2 title="${tx("Lutas fixas do Clássico. A lista estreita conforme você encontra o rival, a equipe vilã e a Elite Four.")}">${tx("Próximas lutas")}</h2><div class="card">${rows}${from ? `<div class="why">${from}</div>` : ""}</div></section>`;
+  return `<section><h2 title="${tx("Lutas fixas do Clássico. A lista estreita conforme você encontra o rival, a equipe vilã e a Elite Four.")}">${tx("Próxima luta grande")}</h2><div class="card">${rows[0]}${from ? `<div class="why">${from}</div>` : ""}</div>`
+    + (rows.length > 1 ? shutFold("fights", rows.length === 2 ? tx("Mais 1 luta") : tx`Mais ${rows.length - 1} lutas`, "", `<div class="card">${rows.slice(1).join("")}</div>`) : "") + `</section>`;
 }
 
 const WEATHER_NAMES: Record<string, string> = lazy({ 1: "Sol", 2: "Chuva", 3: "Areia", 4: "Granizo", 5: "Neve", 6: "Neblina", 7: "Chuva forte", 8: "Sol forte", 9: "Ventos fortes" });
@@ -232,7 +240,7 @@ function biasName(key: string): string {
 }
 
 /** Acerto das previsões em todas as runs guardadas, e onde a conta erra sempre para o mesmo lado. */
-const VERDICT = lazy({ ok: ["✓", "good", "As porcentagens batem com o que aconteceu"], high: ["▼", "bad", "Aconteceu menos do que o painel promete, e o acaso não explica"], low: ["▲", "bad", "Aconteceu mais do que o painel promete, e o acaso não explica"], few: ["…", "", "Poucos casos para dizer se a porcentagem está certa"] } as const);
+const VERDICT = lazy({ ok: ["certo", "good", "As porcentagens batem com o que aconteceu"], high: ["promete demais", "bad", "Aconteceu menos do que o painel promete, e o acaso não explica"], low: ["promete de menos", "bad", "Aconteceu mais do que o painel promete, e o acaso não explica"], few: ["poucos casos", "", "Poucos casos para dizer se a porcentagem está certa"] } as const);
 export function accuracySection(a: Accuracy, throws: Throw[] = []): string {
   const n = a.mine[0] + a.theirs[0], rep = checkAll(a, throws, BALL_NAMES);
   if (!n && !throws.length) return "";
@@ -360,7 +368,7 @@ export function nextBiomeSection(list: NextBiome[] | null | undefined): string {
     const tip = [n.catches.length ? tx`Bons pro time: ${n.catches.join(", ")}` : tx("Nenhuma captura que tape buraco do time"), tx`Treinadores em ~${Math.round(n.trainer * 100)}% das ondas comuns`].join(". ");
     return `<div class="card nb${n.huntNames.length ? " hunt" : ""}${n.best ? " best" : ""}" title="${esc(tip)}"><div class="name">${n.best ? "★ " : ""}${esc(biomeName(n.biome))}<span class="lv">${tx`${pct(n.chanceNoMap)} sem Mapa`}</span></div>`
     + (n.huntNames.length ? `<ul class="reasons"><li>${tx`Caça: ${n.huntNames.map(esc).join(", ")}`}</li></ul>` : "")
-    + (n.catches.length ? `<div class="meta nb-c">◎ ${esc(n.catches.slice(0, 2).join(", "))}</div>` : "")
+    + (n.catches.length ? `<div class="meta nb-c">${tx`Capture ${esc(n.catches.slice(0, 2).join(", "))}`}</div>` : "")
     + `<div class="meta">${tx`${n.uncaught} ${n.uncaught === 1 ? tx("espécie que falta") : tx("espécies que faltam")} na sua Dex`}</div></div>`;
   }).join("")}</div>`
     + `<p class="meta">${tx("Com Mapa você escolhe entre os que aparecerem.")}</p></details>`;

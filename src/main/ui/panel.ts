@@ -1,6 +1,6 @@
 import { getLang, setLang, tx } from "../i18n";
 import { checkUpdate, clearArtCache, reloadExtension } from "../bridge-client";
-import type { Settings, Tab } from "../redact";
+import { tabOf, type Settings, type Tab } from "../redact";
 import { CSS } from "./styles";
 import { HIDDEN_STATE_TEXT, esc, download } from "./text";
 import { miniMessage } from "./mini";
@@ -10,10 +10,10 @@ const CHEAT_TITLE = "Mostrar informação escondida?";
 const CHEAT_TEXT = "Isso mostra IVs, natureza e golpes do inimigo que o jogo esconde. É uma vantagem que o jogo normal não dá e equivale a trapaça. Continua bloqueado no Daily Run.";
 
 const TABS: Array<{ id: Tab; label: string }> = [
-  { id: "battle", label: "Batalha" },
-  { id: "run", label: "Run" },
+  { id: "battle", label: "Agora" },
+  { id: "run", label: "Equipe" },
+  { id: "daily", label: "Daily" },
   { id: "dex", label: "Dex" },
-  { id: "rewards", label: "Recompensas" },
 ];
 
 export type PanelOpts = {
@@ -35,7 +35,8 @@ export function parseBackup(raw: unknown): Partial<Settings> | null {
   if (!s || s.roguecompanion !== 1 || typeof s.settings !== "object" || !s.settings) return null;
   const v = s.settings, out: Partial<Settings> = {};
   if (v.mode === "side" || v.mode === "float") out.mode = v.mode;
-  if (TABS.some((t) => t.id === v.tab)) out.tab = v.tab as Tab;
+  const tab = tabOf(v.tab);
+  if (tab) out.tab = tab;
   if (v.lang === "en" || v.lang === "pt") out.lang = v.lang;
   if (typeof v.shinySound === "boolean") out.shinySound = v.shinySound;
   if (typeof v.catchSound === "boolean") out.catchSound = v.catchSound;
@@ -59,7 +60,7 @@ export function parseBackup(raw: unknown): Partial<Settings> | null {
 }
 
 /** Textos da casca iguais nos dois idiomas. */
-const SAME = new Set(["RogueCompanion", "Rogue", "Companion", "Run", "Dex"]);
+const SAME = new Set(["RogueCompanion", "Rogue", "Companion", "Daily", "Dex"]);
 
 /** Dicas que só existem no title viram alcançáveis pelo teclado: o selo ganha foco e a dica aparece num balão. */
 const TIP_SEL = "li[title],span[title],b[title],small[title],em[title],i[title],div.pick[title],div.risk[title],div.threat[title],div.plan[title]";
@@ -112,7 +113,7 @@ export function mountPanel(opts: PanelOpts) {
       <div class="ok"><span><kbd>Alt+R</kbd> <span>mostra o painel</span></span><span><kbd>Alt+1…4</kbd> <span>troca a aba</span></span><span><kbd>Alt+C</kbd> <span>modo compacto</span></span></div>
     </div>
     <p class="health-note" role="status" hidden></p>
-    <nav role="tablist">${TABS.map((t) => `<button type="button" role="tab" data-tab="${t.id}" id="rc-tab-${t.id}" aria-controls="rc-body-${t.id}">${t.label}<span class="badge" hidden></span></button>`).join("")}</nav>
+    <nav role="tablist">${TABS.map((t) => `<button type="button" role="tab" data-tab="${t.id}" id="rc-tab-${t.id}" aria-controls="rc-body-${t.id}"${t.id === "daily" ? " hidden" : ""}>${t.label}<span class="badge" hidden></span></button>`).join("")}</nav>
   </div>
   ${TABS.map((t) => `<div role="tabpanel" id="rc-body-${t.id}" aria-labelledby="rc-tab-${t.id}" hidden></div>`).join("")}
   <div class="mini-bar" hidden><div class="mini-list" role="status"></div><span class="health" tabindex="0" hidden>⚠</span><button type="button" class="gear" data-act="expand" title="Abrir o painel (Alt+C)" aria-label="Abrir o painel">▣</button></div>
@@ -167,7 +168,11 @@ export function mountPanel(opts: PanelOpts) {
     optsBox.hidden = !optsBox.hidden;
     gear.setAttribute("aria-expanded", String(!optsBox.hidden));
   });
-  let current: Tab = settings.tab;
+  // A aba da Daily só existe durante uma Daily Run.
+  let dailyOn = false;
+  const tabs = () => TABS.filter((t) => t.id !== "daily" || dailyOn);
+  const shownTab = (t: Tab): Tab => (t === "daily" && !dailyOn ? "run" : t);
+  let current: Tab = shownTab(settings.tab);
   const shown = new Map<string, unknown>();
 
   const update = (p: Partial<Settings>) => {
@@ -209,9 +214,10 @@ export function mountPanel(opts: PanelOpts) {
     if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
     // e.code: Alt+número muda de tecla em alguns layouts.
     const n = /^Digit([1-9])$/.exec(e.code);
-    if (n && TABS[Number(n[1]) - 1]) {
+    const nth = n && tabs()[Number(n[1]) - 1];
+    if (nth) {
       e.preventDefault();
-      const tab = TABS[Number(n[1]) - 1].id;
+      const tab = nth.id;
       if (hiddenPanel) { hiddenPanel = false; rc.hidden = false; relayout(); }
       if (settings.compact) setCompact(false);
       pickTab(tab);
@@ -261,7 +267,7 @@ export function mountPanel(opts: PanelOpts) {
       syncSwitches();
       applyMode();
       setTab(settings.tab);
-      opts.onTab?.(settings.tab);
+      opts.onTab?.(current);
       bkMsg.textContent = tx`Importado. Lista de caça: ${settings.hunt.length} Pokémon.`;
     } catch {
       bkMsg.textContent = tx("Não consegui ler o arquivo.");
@@ -314,7 +320,8 @@ export function mountPanel(opts: PanelOpts) {
   $<HTMLElement>("[data-act=compact]").addEventListener("click", () => setCompact(true));
   $<HTMLElement>("[data-act=expand]").addEventListener("click", () => setCompact(false));
 
-  const setTab = (tab: Tab) => {
+  const setTab = (want: Tab) => {
+    const tab = shownTab(want);
     current = tab;
     for (const t of TABS) {
       $<HTMLElement>(`[data-tab=${t.id}]`).setAttribute("aria-selected", String(t.id === tab));
@@ -421,6 +428,12 @@ export function mountPanel(opts: PanelOpts) {
     root,
     setTab,
     currentTab: () => current,
+    setDaily(on: boolean) {
+      if (!changed("daily", on)) return;
+      dailyOn = on;
+      $<HTMLElement>("[data-tab=daily]").hidden = !on;
+      if (!on && current === "daily") setTab("run");
+    },
     setBody(tab: Tab, html: string) {
       const el = $<HTMLElement>(`#rc-body-${tab}`);
       el.innerHTML = html;

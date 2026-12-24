@@ -69,7 +69,7 @@ function progressHtml(d: SpeciesDetail): string {
   const eggs = popcount(d.eggMoves & 15);
   const red = Math.min(2, d.valueReduction);
   h += tile(tx("Golpes de ovo"), eggs, 4, names([0, 1, 2, 3].map((k) => [(d.eggMoves & (1 << k)) !== 0, d.eggNames?.[k] ?? "", k === 3 ? tx("Golpe de ovo raro") : tx`Golpe de ovo ${k + 1}`])));
-  h += tile(tx("Custo"), red, 2, `<div class="pg-row">${[0, 1].map((k) => dot(k < red, "slot", tx`Redução de custo ${k + 1}`, "−1")).join("")}</div>`, d.cost !== null ? tx`Custo atual ${d.cost}` : "");
+  h += tile(tx("Custo"), red, 2, `<div class="pg-t">${d.cost !== null ? tx`Custa ${d.cost} pontos` : ""}</div><small class="meta">${red === 2 ? tx("Não dá para baixar mais") : red ? tx("Dá para baixar mais 1 vez") : tx("Dá para baixar 2 vezes")}</small>`);
 
   if (d.candyEggs) {
     const e = d.candyEggs, price = EGG[baseCost(d.cost, d.valueReduction) - 1], chance = candyShiny(e.shiny);

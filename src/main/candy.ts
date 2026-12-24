@@ -53,7 +53,7 @@ export function catchCandy(enemy: MonSnap, dex: DexEntry | null, lines: StarterI
   const [what, need] = passive ? [tx("a passiva"), passiveCandyCost(base)] : red < 2 ? [tx("reduzir o custo"), REDUCTION[base - 1][red]] : [tx("um ovo"), EGG[base - 1]];
   const battles = Math.ceil(FRIEND_CAP[base - 1] / FRIEND_PER_BATTLE);
   return {
-    text: `+${gain} 🍬 ${dex.candyCount}/${need}`,
+    text: tx`Mais ${gain} ${gain === 1 ? tx("doce") : tx("doces")}, ${dex.candyCount}/${need}`,
     tip: tx`${l.name} é um starter forte: capturar dá ${gain} ${gain === 1 ? tx("doce") : tx("doces")} (${dex.candyCount}/${need} para ${what}). No time, ganha 1 doce a cada ~${battles} batalhas pela amizade`,
   };
 }
