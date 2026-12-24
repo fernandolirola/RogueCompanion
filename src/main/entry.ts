@@ -13,12 +13,14 @@ import type { Forecast } from "./forecast";
 import { fromHere, planDaily, type DailyPlan } from "./daily";
 import { dailySection } from "./ui/tab-daily";
 import { actionOf, canBeCaught, catchKeep, dropCostlyCatch, openingCatch, recommend, refine, risks, threats, withCover } from "./recommend";
-import { guessUsedReward, heldWarning, scoreRewards } from "./rewards";
+import { guessUsedReward, heldWarning, scoreRewards, transfers } from "./rewards";
 import { OUTSIDE_RUN, createTracker } from "./run-tracker";
 import type { RunRecord, Goal, BattleSnap, BiomeInfo, BiomeTable, DexEntry, EggInfo, EvoInfo, MonSnap, RewardContext, RewardOption, SpeciesDetail, StarterInfo } from "./types";
 import { adviseLearn, type LearnAdvice } from "./learn";
 import { ENGINE, createRecorder, emptyAccuracy, sumAccuracy } from "./accuracy";
-import { lateRival, upcomingFights, type FightPlan, type LateRival } from "./fights";
+import { turn } from "./tactics";
+import { withFoeTera } from "./foe-tera";
+import { biomeDanger, lateRival, upcomingFights, type FightPlan, type LateRival } from "./fights";
 import { createIdealSets } from "./ideal-sets";
 import { encounterChances, reachChanceWithoutMap, routeWithMap, routeWithoutMap, transitionsWithoutMap, type BiomeChance } from "./biomes";
 import { analyzeTeam } from "./type-chart";
@@ -150,8 +152,8 @@ function createLoop(deps: LoopDeps) {
       const uncaught = [...ids].filter((id) => caught(id) === 0n).length;
       const bc = team && lines ? biomeCatches(party, team, lines, biomeTable!.get(biome)?.pool) : { score: 0, names: [] };
       const tc = biomeTable!.get(biome)?.trainerChance ?? 0;
-      return { biome, chanceNoMap, huntNames, uncaught, catches: bc.names, catchScore: bc.score, trainer: tc > 0 ? 1 / tc : 0 } as NextBiome;
-    }).sort((a, b) => b.huntNames.length - a.huntNames.length || b.catchScore - a.catchScore || b.chanceNoMap - a.chanceNoMap);
+      return { biome, chanceNoMap, huntNames, uncaught, catches: bc.names, catchScore: bc.score, trainer: tc > 0 ? 1 / tc : 0, ...(lines ? biomeDanger(party, lines, biomeTable!.get(biome)?.pool, lastWave) : { danger: 0, threats: [] }) } as NextBiome;
+    }).sort((a, b) => b.huntNames.length - a.huntNames.length || b.catchScore * (1 - b.danger) - a.catchScore * (1 - a.danger) || a.danger - b.danger || b.chanceNoMap - a.chanceNoMap);
     if (list[0] && (list[0].huntNames.length || list[0].catchScore > 0) && list.length > 1) list[0].best = true;
     return list;
   };
@@ -200,6 +202,7 @@ function createLoop(deps: LoopDeps) {
     return src && linesMemo([src, lastWave], () => src.map((l) => ({ ...l, ...adapter.readUnlocks(l.id) })));
   }
   const rewardMemo = memoLast<ReturnType<typeof scoreRewards>>();
+  const transferMemo = memoLast<ReturnType<typeof transfers>>();
   const learnNow = () => {
     const l = adapter.readLearnMove();
     if (!l) { learnCache = null; return null; }
@@ -553,7 +556,7 @@ function createLoop(deps: LoopDeps) {
   const starterUi = { max: 6, type: null as number | null, variant: 0, eternatus: false, hunt: false, cheap: false, pkrs: false, style: null as TeamStyle | null };
   const addUi = { adding: false, addMsg: "" };
   const gtsMemo = memoLast<ReturnType<typeof rankGts>>();
-  let clearedWave = 0;
+  let clearedWave = 0, clearedBiome: number | null = null;
   // Leituras que deviam funcionar e falharam várias vezes seguidas: o jogo pode ter mudado por dentro.
   let badReads = 0;
   const selfCheck = createSelfCheck();
@@ -679,10 +682,11 @@ function createLoop(deps: LoopDeps) {
       for (const uid of shinyUids) if (!beeped.has(uid)) { beeped.add(uid); if (s.shinySound) beep(); }
       const hunt = s.hunt ?? [];
       // Próximo bioma só depois de vencer a última onda do bioma; some quando a onda seguinte começa.
-      if (battle) lastWave = battle.wave;
-      const won = phase === PHASE.waveEnd || inRewards || (!!battle && battle.enemy.length > 0 && battle.enemy.every((f) => f.hpFraction <= 0));
-      if (won && lastWave > 0 && lastWave % 10 === 0) clearedWave = lastWave;
-      const biomeTime = phase === "SelectBiomePhase" || (clearedWave > 0 && clearedWave === lastWave);
+      // Uma run nova passa pela mesma onda, e o jogo troca o bioma antes de a onda seguinte carregar.
+      if (battle) { lastWave = battle.wave; clearedWave = 0; }
+      const won = phase === PHASE.waveEnd || inRewards || (!battle && !!cur && phase !== PHASE.gameOver && adapter.waveCleared(lastWave));
+      if (won && lastWave > 0 && lastWave % 10 === 0 && clearedWave !== lastWave) { clearedWave = lastWave; clearedBiome = adapter.readBiomeId(); }
+      const biomeTime = phase === "SelectBiomePhase" || (clearedWave > 0 && clearedWave === lastWave && clearedBiome === adapter.readBiomeId());
       const onStarters = phase === "SelectStarterPhase";
       if (onStarters && !wasOnStarters) panel.setTab("battle");
       wasOnStarters = onStarters;
@@ -730,11 +734,13 @@ function createLoop(deps: LoopDeps) {
           const options = rewardOptions;
           scored = rewardMemo([key], () => scoreRewards(options, { ...ctx, sets: sets.list, setsPending: sets.pending }));
         }
+        const moves = scored ? transferMemo([JSON.stringify([base.party, base.wave])], () => transfers(ctx)) : [];
         const cost = scored ? adapter.readRerollCost() : null;
-        const reroll = cost != null ? { cost, money: ctx.money, ...(ctx.modeId === 3 ? { daily: ctx.wave ?? 1 } : {}) } : null;
+        const locked = cost != null && ctx.bag?.LOCK_CAPSULE && rewardOptions?.some((o) => o.source === "reward" && (o.tier ?? 0) >= 2) ? adapter.readLockedRerollCost() : null;
+        const reroll = cost != null ? { cost, money: ctx.money, ...(locked ? { locked } : {}), ...(ctx.modeId === 3 ? { daily: ctx.wave ?? 1 } : {}) } : null;
         const top = scored?.filter((x) => x.source === "reward").sort((a, b) => b.score - a.score)[0];
         mini(top ? miniNote(top.name, tx("Recompensa"), top.score >= RECOMMEND_SCORE ? "" : "dimmed") : miniMessage(tx("Lendo as recompensas…")));
-        draw("battle", JSON.stringify(["rewards", scored, reroll, learn, next]), () => learnSection(learn) + renderRewards(scored, assets, reroll) + nextBiomeSection(next));
+        draw("battle", JSON.stringify(["rewards", scored, reroll, learn, next, moves]), () => learnSection(learn) + renderRewards(scored, assets, reroll, moves) + nextBiomeSection(next));
       } else if (tab === "battle") {
         if (!battle) {
           const pins = s.starterPins ?? [];
@@ -837,10 +843,13 @@ function createLoop(deps: LoopDeps) {
             for (const f of battle.enemy) seenFoes.mons.set(f.uid, { ...f, statStages: [0, 0, 0, 0, 0, 0, 0], dots: [], firstTurn: true });
             const bench = battle.trainerLeft ? adapter.aliveFoes([...seenFoes.mons.keys()]).filter((u) => !battle.enemy.some((f) => f.uid === u)).map((u) => seenFoes.mons.get(u)!) : [];
             const { uids: catchUids, off: catchOff } = dropCostlyCatch(battle, wanted, ballCtx, dmg, eff);
-            const first = recommend(battle, dmg, eff, catchUids, ballCtx);
+            // Quem ainda escolhe a jogada enfrenta o inimigo já terastalizado.
+            const ft = offer == null && !choosing ? withFoeTera(battle, dmg, eff) : { b: battle, dmg, eff };
+            const first = recommend(ft.b, ft.dmg, ft.eff, catchUids, ballCtx);
             const swapOnly = battle.enemy.some((f) => catchUids.has(f.uid));
-            const refined = refine(battle, first, dmg, eff, { canSwitch: !swapped, ms: LOOK_MS, bench, swapOnly });
-            const picks = swapOnly ? refined : withCover(battle, refined, dmg);
+            const propose = turn({ ...ft, reserve: bench }, { canSwitch: !swapped });
+            const refined = refine(ft.b, first, ft.dmg, ft.eff, { canSwitch: !swapped, ms: LOOK_MS, bench, swapOnly, propose });
+            const picks = swapOnly ? refined : withCover(ft.b, refined, ft.dmg);
             const opening = offer != null ? openingSwap(battle, offer, dmg, eff, undefined, 2 * LOOK_MS) : null;
             const catcher = offer != null ? openingCatch(battle, offer, wanted, ballCtx, dmg, eff) : null;
             if (opening && catcher != null) { opening.swap = true; opening.list.sort((x, y) => Number(y.uid === catcher) - Number(x.uid === catcher)); }
@@ -849,7 +858,7 @@ function createLoop(deps: LoopDeps) {
             const flee = !choosing && offer == null && !swapOnly && plan.size === battle.player.length ? fleeLook(battle, plan, dmg, eff, undefined, LOOK_MS) : null;
             recorder.picks(picks, battle);
             const out = renderBattle({
-              battle, picks, send, opening: opening ? opening.swap : undefined, flee, risks: risks(battle, dmg, eff), threats: threats(battle, dmg),
+              battle, picks, send, opening: opening ? opening.swap : undefined, flee, risks: risks(ft.b, ft.dmg, ft.eff), threats: threats(ft.b, ft.dmg),
               dex, dexIvs, hidden: state, assets, effectiveness: eff, prev: memory,
               catchCtx: ballCtx, hunted, nextBiome: next, teamFit: fits, capture,
               keep: catchKeep(battle, catchUids, ballCtx), catchOff,

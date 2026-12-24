@@ -1,7 +1,7 @@
 import { lazy, num, tx } from "./i18n";
 import { blocksFirstKo } from "./ability-warn";
 import { BALL_MULTIPLIERS, catchChance } from "./catch";
-import { L, entries, lookahead, type Action } from "./lookahead";
+import { GUARDS, L, LAYERS, ROARS, TRAPS, entries, lookahead, type Action } from "./lookahead";
 import { T } from "./tuning";
 import { CHAINED, chainGrowth, abilitiesOf, statsOf, CRIT, critChance, effectiveStat } from "./damage";
 import { SELF_FAINT } from "./move-facts";
@@ -1354,9 +1354,21 @@ export function optionsFor(b: BattleSnap, me: MonSnap, dmg: DmgFn, eff: EffFn): 
     if (m.category !== 2 || m.ppLeft === 0 || m.blocked || !works(m, me, b.enemy)) continue;
     if (m.heal ? me.hpFraction < 0.9 : b.enemy.some((f) => afterStatus(me, f, m, b, dmg, eff))) for (const f of m.inflict || m.dot || m.foeStages ? b.enemy : b.enemy.slice(0, 1)) out.push({ move: m, target: f.uid });
   }
+  if (L.field) for (const m of me.moves) if (m.category === 2 && m.ppLeft !== 0 && !m.blocked && !out.some((a) => a.move === m) && fieldUse(b, m)) out.push({ move: m, target: b.enemy[0]?.uid });
   if (turnsLost(me) <= 0 || b.bench.length) for (const x of b.bench) if (x.hpFraction > 0) out.push({ to: x.uid });
   return out;
 }
+
+/** Golpe de campo que pode mudar esta luta: armadilha com gente do treinador para entrar, Protect com dano por turno correndo, Haze e Roar contra atributo que subiu. */
+function fieldUse(b: BattleSnap, m: MoveSnap): boolean {
+  const left = b.trainerLeft ? b.trainerLeft.alive - b.enemy.length : 0, tag = TRAPS[m.id];
+  if (tag) return left >= 1 && (b.fieldTurns?.tags.find((x) => x.tag === tag && x.side === 2)?.layers ?? Number(!!b.sideTags?.enemy.includes(tag))) < LAYERS[tag];
+  if (GUARDS.includes(m.id)) return b.enemy.some((f) => f.dots?.length || f.statusEffect === 1 || f.statusEffect === 2 || f.statusEffect === 6);
+  const raised = b.enemy.some((f) => f.statStages.some((x) => x > 0));
+  return m.id === 114 ? raised : ROARS.includes(m.id) && left >= 1 && (raised || !!b.sideTags?.enemy.some((x) => LAYERS[x]));
+}
+const FIELD_TEXT: Record<string, string> = lazy({ trap: "Machuca cada Pokémon que o treinador mandar", guard: "Segura o golpe deste turno enquanto o inimigo perde HP", reset: "Tira os atributos que o inimigo subiu", shove: "Manda o inimigo de volta e perde o que ele subiu" });
+const fieldPlan = (m: MoveSnap): Plan | undefined => { const k = TRAPS[m.id] ? "trap" : GUARDS.includes(m.id) ? "guard" : m.id === 114 ? "reset" : ROARS.includes(m.id) ? "shove" : null; return k ? { moveName: m.name, kind: "boost", text: FIELD_TEXT[k], effect: FIELD_TEXT[k], tip: FIELD_TEXT[k], main: true } : undefined; };
 
 /** A ação que a sugestão manda fazer agora. */
 export function actionOf(p: MovePick, me: MonSnap): Action | null {
@@ -1372,7 +1384,7 @@ function withAction(b: BattleSnap, p: MovePick, a: Action, dmg: DmgFn, eff: EffF
   const o = a.move && a.move.category !== 2 ? opts.find((x) => x.move.id === a.move!.id && x.target.uid === a.target) : best;
   const c: Ctx = { me, inc, opts, best: o ?? null };
   if (a.to !== undefined) { c.sw = switchFor(me, best, inc, b, dmg, new Set(), new Set(), a.to); if (!c.sw) return null; }
-  else if (a.move!.category === 2) { c.plan = planFor(me, best, b, dmg, eff, inc, new Set(b.enemy.filter((f) => f.uid !== a.target).map((f) => f.uid)), new Set(), a.move!.id); if (!c.plan) return null; }
+  else if (a.move!.category === 2) { c.plan = planFor(me, best, b, dmg, eff, inc, new Set(b.enemy.filter((f) => f.uid !== a.target).map((f) => f.uid)), new Set(), a.move!.id) ?? fieldPlan(a.move!); if (!c.plan) return null; }
   else if (!o) return null;
   return c.best ? pickOf(c, c.best, eff) : { attackerUid: me.uid, none: true, plan: c.plan, switch: c.sw };
 }
@@ -1383,7 +1395,7 @@ export const canBeCaught = (f: MonSnap): boolean => f.catchable !== false || !!f
 /** O inimigo age antes e derruba: o golpe sugerido nem sai. */
 export const fallsBefore = (p: MovePick): boolean => "verdict" in p && !p.actsFirst && p.verdict.race === "lose" && p.verdict.theirs === 1;
 
-type RefineOpts = { canSwitch?: boolean; ms?: number; games?: number; bench?: MonSnap[]; /** Há alguém para capturar: só vale tirar de campo quem está perdendo. */ swapOnly?: boolean };
+type RefineOpts = { /** Jogadas de tactics.ts: entram na conferência mesmo quando optionsFor não as listaria. */ propose?: Map<number, Action>; canSwitch?: boolean; ms?: number; games?: number; bench?: MonSnap[]; /** Há alguém para capturar: só vale tirar de campo quem está perdendo. */ swapOnly?: boolean };
 /**
  * Confere a sugestão jogando a luta à frente e troca a jogada quando outra termina claramente melhor.
  * canSwitch: false logo depois de uma troca, para não ficar trocando sem parar. Captura fica com o planejador dela.
@@ -1419,7 +1431,7 @@ function refineOnce(b: BattleSnap, picks: MovePick[], dmg: DmgFn, eff: EffFn, op
   if (sure || picks.length !== b.player.length) return picks;
   if (opts.swapOnly && !picks.some((p) => "verdict" in p && p.verdict.race === "lose")) return picks;
   const taken = new Set([...own.values()].map((a) => a.to));
-  const options = new Map(b.player.map((me) => { const now = own.get(me.uid)!; return [me.uid, optionsFor(b, me, dmg, eff).filter((a) => (a.to === undefined ? !opts.swapOnly && a.move!.id !== now.move?.id || a.target !== now.target : (opts.canSwitch !== false || stuck.has(me.uid)) && !me.trapped && !taken.has(a.to)))]; }));
+  const options = new Map(b.player.map((me) => { const now = own.get(me.uid)!; const list = optionsFor(b, me, dmg, eff), idea = opts.propose?.get(me.uid); if (idea && !list.some((a) => a.to === idea.to && a.move?.id === idea.move?.id && (a.target === idea.target || idea.move?.category === 2))) list.push(idea); return [me.uid, list.filter((a) => (a.to === undefined ? !opts.swapOnly && a.move!.id !== now.move?.id || a.target !== now.target : (opts.canSwitch !== false || stuck.has(me.uid)) && !me.trapped && !taken.has(a.to)))]; }));
   const r = lookahead(b, own, options, dmg, eff, opts);
   if (!r) {
     const p = picks[0], bench = b.bench.filter((m) => m.hpFraction > 0);

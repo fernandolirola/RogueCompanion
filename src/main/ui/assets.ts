@@ -52,7 +52,8 @@ export function createAssets(textures: unknown, windowType: number) {
   return {
     icon(key: string, frameName: string): string { return key ? frame(key, frameName) : ""; },
     item(name: string): string { return frame("items", name); },
-    typeBadge(type: number): string { return TYPE_NAMES[type] ? frame("types", TYPE_NAMES[type]) : ""; },
+    typeBadge(type: number): string { // Com o jogo em outro idioma o atlas é outro: "types_pt-BR" no lugar de "types".
+      const key = Object.keys(T?.list ?? {}).find((k) => k.startsWith("types_")) ?? "types"; return TYPE_NAMES[type] ? frame(key, TYPE_NAMES[type]) : ""; },
     windowImage(): string { return whole(`window_${wt}`); },
     windowColors(): { edge: string; inner: string; center: string } {
       if (colors) return colors;

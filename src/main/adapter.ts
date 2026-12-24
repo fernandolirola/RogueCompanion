@@ -396,6 +396,18 @@ export function createAdapter(scene: unknown) {
     } finally { safe(() => delete p.getLastXMoves, false); }
   };
 
+  /** Com Multi Lens o jogo devolve só um dos acertos fora do turno: pede o primeiro (1 - 0,25 por lente) e devolve o golpe inteiro. */
+  const wholeHit = (p: Any, t: Any, mv: Any, fn: () => number | null): number | null => {
+    const n = safe(() => (S.modifiers as Any[]).concat(S.enemyModifiers ?? []).filter((m: Any) => m?.type?.id === "MULTI_LENS" && m.pokemonId === p.id).reduce((a: number, m: Any) => a + (Number(m.stackCount) || 1), 0), 0), td = safe(() => p.turnData, null as Any);
+    if (!n || !td || !safe(() => !!mv.canBeMultiStrikeEnhanced(p), false)) return fn();
+    const { hitCount, hitsLeft } = td;
+    try { td.hitCount = td.hitsLeft = n + 1; const d = fn(), hp = Number(t.hp);
+      // Nocaute direto devolve o HP do alvo sem o fator da lente; False Swipe e Hold Back param em 1 de HP.
+      if (d === null || d === hp) return d;
+      const all = Math.round(d / (1 - 0.25 * n)); return [206, 610].includes(Number(mv.id)) ? Math.min(all, hp - 1) : all;
+    } finally { td.hitCount = hitCount; td.hitsLeft = hitsLeft; }
+  };
+
   /** Poder dos golpes variáveis pela função do jogo. Poder sorteado (Magnitude) fica de fora: mudaria a cada leitura. */
   const livePower = (p: Any, mv: Any, foes: Any[], before = true): Record<number, number> | null => {
     const list = mv ? attrs(mv, "VariablePowerAttr") : [];
@@ -482,6 +494,11 @@ export function createAdapter(scene: unknown) {
   const moveName = (id: number): string => safe(() => { const C = (S.getPlayerParty() as Any[])[0].moveset.find(Boolean).constructor; return String(new C(id).getName()); }, "") || startMoveName(id);
 
   return {
+    /** A onda acabou: ainda é a batalha dela e nenhum inimigo ficou de pé. */
+    waveCleared(wave: number): boolean {
+      return safe(() => S.currentBattle.waveIndex === wave && !(S.getEnemyParty() as Any[]).some((p) => !p.isFainted()), false);
+    },
+
     readBattle(): BattleSnap | null {
       const wild = safe(() => S.currentBattle.battleType !== BATTLE_TRAINER && !S.currentBattle.trainer, false);
       // Mesma tabela que o jogo sorteia (arena.pokemonPool, só a hora do dia atual). Guarda a espécie base; a evoluída vem depois.
@@ -503,7 +520,10 @@ export function createAdapter(scene: unknown) {
         const b = S.currentBattle;
         if (b.battleType === BATTLE_TRAINER || b.trainer) return false;
         if (b.battleType === BATTLE_MYSTERY && !b.mysteryEncounter?.catchAllowed) return false;
-        return S.arena.biomeId !== BIOME_END && S.arena.biomeType !== BIOME_END;
+        if (S.arena.biomeId !== BIOME_END && S.arena.biomeType !== BIOME_END) return true;
+        // Eternatus da onda 200: só no Clássico comum e com todos os outros starters já capturados (no máximo um faltando).
+        const dex = S.gameData.dexData, missing = Object.keys(S.gameData.starterData).filter((id) => !dex[id]?.caughtAttr).length;
+        return S.gameMode.modeId === 0 && b.waveIndex === 200 && missing <= 1;
       }, true);
       const enemyRaw = safe(() => S.getEnemyField(true), [] as Any[]).filter((p: Any) => alive(p) && onField(p));
       if (!enemyRaw.length) return null;
@@ -558,7 +578,7 @@ export function createAdapter(scene: unknown) {
         fieldTurns: {
           weather: safe(() => Number(S.arena.weather?.turnsLeft) || 0, 0),
           terrain: safe(() => Number(S.arena.terrain?.turnsLeft) || 0, 0),
-          tags: tags.map((t: Any) => ({ tag: String(t.tagType), side: Number(t.side) || 0, turns: Number(t.turnCount) || 0 })),
+          tags: tags.map((t: Any) => ({ tag: String(t.tagType), side: Number(t.side) || 0, turns: Number(t.turnCount) || 0, ...(Number(t.layers) > 1 ? { layers: Number(t.layers) } : {}) })),
         },
         // Uma Tera por bioma (MAX_TERAS_PER_ARENA) e só com a Tera Orb.
         teraReady: safe(() => (S.modifiers as Any[]).some((m: Any) => m?.type?.id === "TERA_ORB") && Number(S.arena.playerTerasUsed ?? 0) < 1, false),
@@ -595,7 +615,7 @@ export function createAdapter(scene: unknown) {
             const blocked = forced ? mv.id !== queued : !safe(() => { const u = raw[i].isUsable(p, false, true); return !!(Array.isArray(u) ? u[0] : u); }, true);
             return { ...mv, ai, aim, aiTypes, ...(fails.length ? { fails } : {}), ...(blocked ? { blocked } : {}) };
           }));
-          return { ...base, moves, catchable: ok && enemyRaw.length === 1, catchLater: ok && enemyRaw.length > 1, shieldUp: allowed && shield, ...rarityFields(wild ? rarityOf(p) : null),
+          return { ...base, moves, ...(!wild && !base.terastallized && safe(() => !!S.currentBattle.trainer.shouldTera(p), false) ? { teraNext: true } : {}), catchable: ok && enemyRaw.length === 1, catchLater: ok && enemyRaw.length > 1, shieldUp: allowed && shield, ...rarityFields(wild ? rarityOf(p) : null),
             dexAttr: safe(() => String(p.getDexAttr()), undefined as string | undefined),
             formName: safe(() => String(p.species.forms[p.formIndex].formName || ""), "") || undefined };
         }),
@@ -901,7 +921,7 @@ export function createAdapter(scene: unknown) {
       if (!source || !target) return null;
       const pm = safe(() => source.moveset.find((m: Any) => m && m.moveId === moveId), null as Any);
       if (!pm) return null;
-      return keepSeed(() => asUsed(source, safe(() => pm.getMove(), null as Any), () => safe(() => target.getAttackDamage({ source, move: pm.getMove(), simulated: true }).damage, null)));
+      return keepSeed(() => asUsed(source, safe(() => pm.getMove(), null as Any), () => wholeHit(source, target, safe(() => pm.getMove(), null as Any), () => safe(() => target.getAttackDamage({ source, move: pm.getMove(), simulated: true }).damage, null))));
     },
 
     /** Liga o registro nos inimigos em campo e devolve a última bola jogada, com o resultado quando a fase de captura termina. */
@@ -963,8 +983,8 @@ export function createAdapter(scene: unknown) {
         const t = safe(() => o.type, {} as Any);
         const filter = safe(() => (typeof t.selectFilter === "function" ? t.selectFilter : null), null as Any);
         const r: RewardOption = {
-          // Itens da loja chegam sem id; o nome em inglês vira o id (Full Heal → FULL_HEAL).
-          id: String(safe(() => t.id, "")) || String(safe(() => t.name, "")).toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_|_$/g, ""),
+          // Itens da loja chegam sem id: ele sai da chave de tradução (ModifierType.FULL_HEAL), igual em qualquer idioma.
+          id: String(safe(() => t.id, "") || safe(() => /ModifierType\.([A-Z_]+)$/.exec(String(t.localeKey))?.[1] ?? "", "")) || String(safe(() => t.name, "")).toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_|_$/g, ""),
           name: safe(() => t.name, "?"),
           description: safe(() => t.getDescription(), ""),
           icon: safe(() => String(t.iconImage), ""),
@@ -1010,13 +1030,16 @@ export function createAdapter(scene: unknown) {
         fainted: safe(() => p.hp, 0) <= 0,
         status: safe(() => !!p.status && p.status.effect > 0, false),
       }));
-      const bag: Record<string, number> = {};
+      const bag: Record<string, number> = {}, temps: NonNullable<RewardContext["temps"]> = [];
       for (const m of safe(() => S.modifiers as Any[], [] as Any[])) {
         const id = safe(() => String(m.type.id), "");
         if (id && safe(() => m.pokemonId === undefined, true)) bag[id] = (bag[id] ?? 0) + safe(() => Number(m.stackCount) || 1, 1);
+        if (id === "TEMP_STAT_STAGE_BOOSTER" || id === "DIRE_HIT") { const left = safe(() => Number(m.getBattleCount()), NaN), stat = safe(() => Number(m.stat), NaN); if (left > 0) temps.push({ id, left, ...(Number.isFinite(stat) ? { stat } : {}) }); }
       }
-      return { money: safe(() => S.money, 0), balls: ballCounts(), party, bag, wave: safe(() => Number(S.currentBattle.waveIndex) || undefined, undefined), modeId: safe(() => Number(S.gameMode.modeId), null),
-        maxLevel: safe(() => Number(S.getMaxExpLevel()) || undefined, undefined) };
+      return { money: safe(() => S.money, 0), balls: ballCounts(), party, bag, temps, wave: safe(() => Number(S.currentBattle.waveIndex) || undefined, undefined), modeId: safe(() => Number(S.gameMode.modeId), null),
+        maxLevel: safe(() => Number(S.getMaxExpLevel()) || undefined, undefined),
+        // 8 e 9: Limited Support e Hardcore.
+        freeHeal: safe(() => !(S.gameMode.challenges as Any[]).some((c: Any) => Number(c.id) >= 8 && Number(c.value) > 0), false) };
     },
 
     readHeldBy(): Record<number, HeldItem[]> {
@@ -1140,6 +1163,12 @@ export function createAdapter(scene: unknown) {
       const ph = currentPhase();
       if (!ph || safe(() => ph.phaseName, "") !== PHASE.rewards) return null;
       return safe(() => Number(ph.getRerollCost(!!S.lockModifierTiers)), null);
+    },
+    /** Preço de sortear de novo mantendo as raridades; null se já está travado ou não dá. */
+    readLockedRerollCost(): number | null {
+      const ph = currentPhase();
+      if (!ph || safe(() => ph.phaseName, "") !== PHASE.rewards || safe(() => !!S.lockModifierTiers, true)) return null;
+      const n = safe(() => Number(ph.getRerollCost(true)), NaN); return n > 0 ? n : null;
     },
 
     /** Evoluções por nível, da tabela do jogo. Copia só números. */

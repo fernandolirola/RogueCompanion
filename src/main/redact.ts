@@ -78,6 +78,7 @@ export function redactMon(m: MonSnap): MonSnap {
     // Com 4 golpes vistos o conjunto está completo; antes disso pode haver golpe mais forte escondido.
     movesComplete: revealed.size >= 4,
     teraType: m.terastallized ? m.teraType : null,
+    teraNext: undefined,
   };
 }
 

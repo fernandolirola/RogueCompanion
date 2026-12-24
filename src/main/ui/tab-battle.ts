@@ -348,9 +348,9 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
     const info = [
       showHidden && f.nature !== null ? `<b>${NATURE_NAMES[f.nature] ?? "?"}</b>` : "",
       !cmp && f.abilityName && f.abilityName !== "?" ? esc(f.abilityName) : "",
-      f.teraType !== null ? `Tera ${TYPE_LABELS[f.teraType] ?? "?"}` : "",
+      f.teraType === null ? "" : `Tera ${TYPE_LABELS[f.teraType] ?? "?"}`,
     ].filter(Boolean).join(", ");
-    const chips = statusBadge(f) + stages(f);
+    const chips = (f.teraNext && f.teraType !== null ? `<span class="stg sdn">${tx`Vai terastalizar neste turno: ${TYPE_LABELS[f.teraType] ?? "?"}`}</span>` : "") + statusBadge(f) + stages(f);
     h += `<article class="card foe${isNew ? " enter" : ""}"><div class="foe-b"><div class="row">${icon(f)}<div class="grow">`
       + `<div class="foe-top"><span class="nm">${esc(f.name)}</span><span class="lvl">${tx`Nv ${f.level}`}</span>${dropped ? verdict : ""}</div>`
       + `<div class="types">${f.types.map(typeChip).join("")}${rarity(f.rarity, f.rarityPct)}</div></div></div>`

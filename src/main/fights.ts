@@ -5,7 +5,8 @@ import fightsJson from "./data/fights.json";
 import { abilitiesOf, averagedStats, estimateDamage, statsOf } from "./damage";
 import { ABSORB } from "./moveset";
 import { typeEff } from "./type-chart";
-import type { MonSnap, MoveSnap, SeenFoes } from "./types";
+import { TIER_ODDS } from "./biomes";
+import type { MonSnap, MoveSnap, SeenFoes, StarterInfo } from "./types";
 
 type Slot = [number[], number] | null;
 const DATA = fightsJson as unknown as {
@@ -160,6 +161,26 @@ function dealt(me: MonSnap, f: Foe, level: number, budget: number): number {
 export function matchup(me: MonSnap, f: Foe, level: number): number {
   const full = dealt(me, f, level, 1);
   return full < 1 ? full : 2 - 1 / full;
+}
+
+/** Perigo de um bioma para o time de hoje: parte dos selvagens e chefes das próximas 10 ondas que ninguém vence gastando até metade do HP. */
+export function biomeDanger(party: MonSnap[], lines: StarterInfo[], pool: Record<number, Record<number, number[]>> | undefined, wave: number): { danger: number; threats: string[] } {
+  const none = { danger: 0, threats: [] }, team = party.filter((m) => m.hpFraction > 0); if (!pool || !team.length) return none;
+  const kin = new Map<number, { name: string; types: number[]; stats: number[]; next: number }>();
+  for (const l of lines) { const all = [{ id: l.id, name: l.name, types: l.types, bst: l.bst, stats: l.stats }, ...l.evos].sort((a, b) => a.bst - b.bst); all.forEach((e, i) => { if (e.stats?.length === 6) kin.set(e.id, { name: e.name, types: e.types, stats: e.stats, next: all[i + 1]?.id ?? 0 }); }); }
+  const at = wave + 5, me = team.map((m) => grown(m, Math.max(1, wave), at)), bad = new Map<string, number>(); let sum = 0, lost = 0;
+  for (const [t, byTime] of Object.entries(pool)) {
+    const boss = Number(t) >= 5, ids = Object.values(byTime).flat().map(Number).filter((id) => kin.has(id)); if (!ids.length) continue;
+    // 9 ondas comuns e 1 de chefe, que pesa mais porque tem escudo e não dá para evitar.
+    const each = ((TIER_ODDS[Number(t)] ?? 0) * (boss ? 3 : 9)) / ids.length, level = Math.ceil(baseLevel(boss ? wave + 10 : at) * (boss ? 1.2 : 1));
+    for (const id of ids) {
+      // Mais adiante o jogo manda a forma evoluída.
+      let k = kin.get(id)!; for (let n = 0; n < 2 && level >= 20 + 16 * n && kin.has(k.next); n++) k = kin.get(k.next)!;
+      const foe: Foe = { name: k.name, types: k.types, stats: k.stats, shields: boss ? 1 : 0, p: 1, moves: stabs(k.types, k.stats) }, v = Math.min(1, Math.max(...me.map((m) => dealt(m, foe, level, 0.5))));
+      sum += each; lost += each * (1 - v); if (v < 0.8) bad.set(k.name, (bad.get(k.name) ?? 0) + each * (1 - v));
+    }
+  }
+  return sum ? { danger: lost / sum, threats: [...bad].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([n]) => n) } : none;
 }
 
 /** Itens que não ajudam quem luta: orbes que machucam, amizade, dinheiro e os que só servem a uma espécie ou ao clima. */

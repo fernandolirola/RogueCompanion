@@ -1,6 +1,6 @@
 // Golpe a golpe por regras: uma nota por jogada, a luta feita no papel e a troca só quando o turno dela se paga.
 // A unidade é o HP: o dano esperado, com bônus para nocaute e para o efeito que rende mais que atacar agora.
-import { abilitiesOf, critChance } from "./damage";
+import { PINCH, abilitiesOf, critChance } from "./damage";
 import { faster, foeMoves, hitChance, residualFraction, statusLands, turnsLost, works, type DmgFn, type EffFn } from "./recommend";
 import type { Action } from "./lookahead";
 import { typeEff } from "./type-chart";
@@ -8,18 +8,20 @@ import type { BattleSnap, MonSnap, MoveSnap } from "./types";
 
 /** reserve: Pokémon do treinador que ainda vão entrar e que dá para conhecer. carry: a linha principal do time, para os rivais. */
 export type Env = { b: BattleSnap; dmg: DmgFn; eff: EffFn; reserve?: MonSnap[]; carry?: number | null; /** Vezes que o treinador já recolheu alguém inteiro. */ withdrawals?: number };
-export type Why = "ko" | "attack" | "last" | "heal" | "boost" | "drain" | "status" | "lower" | "screen" | "hazard" | "reset" | "guard" | "healblock";
+export type Why = "ko" | "attack" | "last" | "heal" | "boost" | "drain" | "status" | "lower" | "screen" | "hazard" | "reset" | "guard" | "endure" | "healblock";
 export type Play = { move: MoveSnap; target: number; score: number; why: Why; /** Dano esperado em cada inimigo. */ hits?: Map<number, number> };
 export type Race = { loss: number; hit: number; turns: number; attacks: boolean };
 export type Turn = { promised?: Map<number, number>; done?: Set<string>; goal?: number | null; spare?: Set<number>; /** Proteção usada no turno passado. */ guarded?: boolean };
 
 const MID = 0.925, LOW = 0.85, SAFE = 1.2, WIDE = 0.75, NEVER = -1e4;
-const GUARDS = [182, 197], HAZARD: Record<number, string> = { 446: "STEALTH_ROCK", 191: "SPIKES" };
+const GUARDS = [182, 197], ENDURE = 203, HAZARD: Record<number, string> = { 446: "STEALTH_ROCK", 191: "SPIKES" };
 const HAZE = 114, CLEAR_SMOG = 499, HEAL_BLOCK = 377, OCTOLOCK = 753, HEALS = [105, 303, 355, 208, 135, 659, 235, 236, 234];
 /** Rapid Spin, Defog, Mortal Spin, Court Change e Tidy Up limpam o campo; Brick Break, Psychic Fangs e Raging Bull quebram telas. */
 const CLEANERS = [229, 432, 866, 756, 882], BREAKERS = [280, 706, 873];
-/** Desfazem ou punem uma preparação: Haze, Clear Smog, Freezy Frost, Roar, Whirlwind, Dragon Tail, Circle Throw, Topsy-Turvy, Psych Up, Spectral Thief, Encore, Taunt, Yawn, Perish Song. */
-const UNDO = [HAZE, CLEAR_SMOG, 739, 46, 18, 525, 509, 576, 244, 712, 227, 269, 281, 195];
+/** Desfazem ou punem uma preparação: Haze, Clear Smog, Freezy Frost, Roar, Whirlwind, Dragon Tail, Circle Throw, Topsy-Turvy, Psych Up, Spectral Thief, Encore, Taunt, Yawn, Perish Song, Disable, Torment, Strength Sap, Charm, Feather Dance, Scary Face, Gastro Acid, Transform. */
+const UNDO = [HAZE, CLEAR_SMOG, 739, 46, 18, 525, 509, 576, 244, 712, 227, 269, 281, 195, 50, 259, 668, 204, 297, 184, 380, 144];
+/** Quem entra depois com uma destas estraga ou copia os aumentos. */
+const SPOIL_IN = ["Intimidate", "Imposter", "Neutralizing Gas", "Opportunist"];
 /** Golpes que atravessam Protect: Feint, Hyperspace Hole e Fury, Phantom Force, Shadow Force, Mighty Cleave. */
 const PIERCE = [364, 593, 621, 566, 467, 910];
 const NO_DROP = ["Clear Body", "White Smoke", "Mirror Armor", "Defiant", "Competitive"], BREAKS = ["Mold Breaker", "Teravolt", "Turboblaze"];
@@ -38,6 +40,8 @@ const acts = (m: MonSnap) => { const n = turnsLost(m); return n >= 1 ? 0 : (1 - 
 const grounded = (m: MonSnap) => !m.types.includes(2) && !has(m, "Levitate");
 const at = (m: MonSnap, hp: number): MonSnap => ({ ...m, hp: Math.max(1, hp), hpFraction: Math.max(1, hp) / m.maxHp });
 const bounces = (me: MonSnap, foe: MonSnap) => (!has(me, ...BREAKS) && has(foe, "Magic Bounce", "Good as Gold")) || (has(me, "Prankster") && foe.types.includes(16));
+/** Eternamax: a barra é longa o bastante para o dano por turno render mais que contra outro chefe. */
+const giant = (m: MonSnap) => m.speciesId === 890 && (m.baseStats[0] ?? 0) >= 255;
 /** Quem cairia antes de agir ainda vale um pouco: o golpe dele pode errar ou bater menos. */
 const maybe = (v: number) => (50 * v) / (50 + v);
 
@@ -153,7 +157,7 @@ export function rankMoves(e0: Env, me: MonSnap, o: Turn = {}): Play[] {
         const x = lasting(e, me, foe, foes, m, { inc, left, d, acc, out: legal, trainer, done });
         if (x && x.score > s) { s = x.score; why = x.why; }
       }
-      s -= dropCost(e, me, foes, m, d, clears, trainer);
+      s -= dropCost(e, me, foes, m, d, clears, trainer) + provoked(e, me, foe, m, d);
       const own = recoilOf(m, Math.min(d, foe.hp), me);
       if (own > 0) { s -= own * 0.8; if (own >= (m.recoil!.of === "max" ? Math.max(0, left) : me.hp)) s *= 0.2; }
       // Mesmo resultado com golpe mais barato: guarda o PP do forte.
@@ -195,6 +199,15 @@ function dropCost(e: Env, me: MonSnap, foes: MonSnap[], m: MoveSnap, d: number, 
   return Math.max(0, more) + (trainer || foes.some((f) => f.boss) ? Math.max(0, d - mean(e, after, foes[0], m)) * 0.5 : 0);
 }
 
+/** O que o golpe acorda no alvo que fica de pé: Blaze e afins abaixo de 1/3 do HP, e Anger Point com um crítico certo. */
+function provoked(e: Env, me: MonSnap, foe: MonSnap, m: MoveSnap, d: number): number {
+  if (d <= 0 || d >= foe.hp || m.category === 2) return 0;
+  const type = foe.hp > foe.maxHp / 3 && foe.hp - d <= foe.maxHp / 3 ? abilitiesOf(foe).map((a) => PINCH[a]).find((x) => x !== undefined) : undefined, angry = has(foe, "Anger Point") && critChance(me, m) >= 1 && stage(foe, 0) < 6;
+  if (type === undefined && !angry) return 0;
+  const then = angry ? staged(foe, [{ stats: [1], stages: 12 }]) : foe, more = top(threats(foe, me).map((v) => reply(e, then, me, v) * (v.type === type ? 1.5 : 1))) - worstHit(e, foe, me);
+  return Math.max(0, angry ? more : Math.min(more, d * 0.3));
+}
+
 const lowers = (e: Env, me: MonSnap, foe: MonSnap) => !e.b.sideTags?.enemy.includes("MIST") && !has(foe, "Contrary", "Full Metal Body") && (has(me, ...BREAKS) || !has(foe, ...NO_DROP));
 type Now = { inc: number; left: number; d: number; acc: number; out: MoveSnap[]; trainer: boolean; done: Set<string> };
 /** Leech Seed, Salt Cure, sono, paralisia e quedas de atributo: valem a luta longa contra chefe ou muralha. */
@@ -227,7 +240,8 @@ function lasting(e: Env, me: MonSnap, foe: MonSnap, foes: MonSnap[], m: MoveSnap
     }
     if (gain > 0) { if (holdsOn) add(gain * acc, "lower"); else if (bench) add(maybe(gain * acc), "lower"); }
   }
-  return nets.sort((a, c) => c.score - a.score)[0] ?? null;
+  const pick = nets.sort((a, c) => c.score - a.score)[0];
+  return pick ? (pick.why === "drain" && giant(foe) ? { ...pick, score: pick.score * (m.dot === "seed" ? 1.25 : 1.15) } : pick) : null;
 }
 
 /** Golpes que não miram dano. A nota soma ao melhor ataque só quando o turno se paga. */
@@ -249,8 +263,13 @@ function tactics(e: Env, me: MonSnap, m: MoveSnap, x: Seen, o: Turn): Play[] {
     const before = me.hp - (quick ? 0 : inc);
     if (fastClear || before <= 0 || (kills && left > 0)) return [];
     const back = Math.min(m.heal * me.maxHp, me.maxHp - before), drain = residualFraction(me, e.b) * me.maxHp, waitHp = left - drain, canWait = waitHp > 0 && (quick || waitHp > inc), urgent = !canWait;
-    if (me.hpFraction >= 0.6 && canWait) return [];
     const end = before + back - (quick ? inc : 0) - drain, net = end - me.hp;
+    // Os golpes dele estão no fim do PP: curar até acabarem vence a luta que o ataque não vence.
+    if (one && quick && foe.movesComplete !== false && me.hpFraction < 0.95) {
+      const pool = threats(foe, me).filter((v) => reply(e, foe, me, v) > 0), pp = sum(pool.map((v) => v.ppLeft ?? 99));
+      if (pp > 0 && pp <= 3 && end > 0 && me.hp + Math.min(0, net) * pp > 0 && best(e, me, foe) * pp < foe.hp) return play(direct + 40, "heal");
+    }
+    if (me.hpFraction >= 0.6 && canWait) return [];
     if (net < Math.max(5, me.maxHp * 0.08) || end <= 0) return [];
     if (!quick && me.moves.some((v) => mean(e, me, foe, v) > 0) && !(end >= me.maxHp && (has(me, "Sturdy") || item(me, "FOCUS_SASH"))) && inc / SAFE >= end) return [];
     if (!urgent && !foes.some((f) => f.boss) && best(e, me, foe) >= foe.hp * 0.5 && !trainer && inc < me.hp * 0.8) return [];
@@ -275,10 +294,21 @@ function tactics(e: Env, me: MonSnap, m: MoveSnap, x: Seen, o: Turn): Play[] {
     const hurt = reserve.filter((f) => !has(f, "Magic Guard") && !item(f, "HEAVY_DUTY_BOOTS") && (m.id === 446 || grounded(f))), gain = (cycling ? 1.5 : 1) * sum(hurt.map((f) => (f.maxHp / 8) * (m.id === 446 ? typeEff(5, f.types) : 1)));
     return hurt.length < 2 || gain < Math.max(30, best(e, me, foe) * 1.25, inc * 1.5) ? [] : play(direct + Math.min(60, 20 + (gain / foe.maxHp) * 50), "hazard");
   }
+  if (m.id === ENDURE) {
+    // Aguentar com 1 de HP só rende quando a baga que dispara muda o turno seguinte.
+    if (!one || o.guarded || fastClear || left > 0 || me.hp <= 1 || residualFraction(me, e.b) > 0 || has(foe, "Unnerve", "As One")) return [];
+    // Sem um golpe que mata e quase nunca erra, a baga pode nem disparar e o turno se perde.
+    if (!threats(foe, me).some((v) => reply(e, foe, me, v) >= me.hp && (v.accuracy < 0 || v.accuracy >= 90))) return [];
+    const rip = has(me, "Ripen") ? 2 : 1, bag = (me.items ?? []).filter((i) => i.id === "BERRY" && i.count > 0 && i.berry !== undefined).map((i) => i.berry!);
+    const up = bag.filter((b) => b >= 3 && b <= 7 && stage(me, b - 3) < 6), fed = bag.includes(0) ? (me.maxHp / 4) * rip : 0; if (!up.length && !fed) return [];
+    const next = staged(at(me, 1 + fed), up.map((b) => ({ stats: [b - 2], stages: rip })));
+    const wins = next.moves.some((v) => finishes(e, next, foe, v) && first(e, next, foe, v)), stays = next.hp > worstHit(e, foe, next) * SAFE && best(e, next, foe) > 0;
+    return wins || stays ? play(direct + (wins ? 90 : 50), "endure") : [];
+  }
   if (GUARDS.includes(m.id)) {
     // Proteger só rende quando o dano por turno supera a cura dele, e nunca duas vezes seguidas.
     if (o.guarded || foes.some((f) => has(f, "Unseen Fist") || f.moves.some((v) => PIERCE.includes(v.id))) || (one && fastClear) || ((me.dots?.length || me.statusEffect) && me.hpFraction < 0.5) || inc <= 0) return [];
-    const wears = (f: MonSnap) => { if (has(f, "Magic Guard")) return false; const d = sum((f.dots ?? []).map((t) => (t === "seed" ? (has(f, "Liquid Ooze") ? 0 : 1 / 8) : t === "salt" ? (f.types.includes(10) || f.types.includes(8) ? 1 / 8 : 1 / 16) : 0))); return d > 0 && (d * f.maxHp >= f.hp || d > item(f, "LEFTOVERS") / 16 + (has(f, "Poison Heal") && f.statusEffect ? 1 / 8 : 0) + (e.b.terrain === 3 && grounded(f) ? 1 / 16 : 0)); };
+    const wears = (f: MonSnap) => { if (has(f, "Magic Guard")) return false; const own = f.dots ?? [], set = [...own, ...(!own.includes("seed") && (done.has(`73:${f.uid}`) || done.has(`738:${f.uid}`)) && !f.types.includes(11) ? ["seed"] : []), ...(!own.includes("salt") && done.has(`864:${f.uid}`) ? ["salt"] : [])], d = sum(set.map((t) => (t === "seed" ? (has(f, "Liquid Ooze") ? 0 : 1 / 8) : t === "salt" ? (f.types.includes(10) || f.types.includes(8) ? 1 / 8 : 1 / 16) : 0))); return d > 0 && (d * f.maxHp >= f.hp || d > item(f, "LEFTOVERS") / 16 + (has(f, "Poison Heal") && f.statusEffect ? 1 / 8 : 0) + (e.b.terrain === 3 && grounded(f) ? 1 / 16 : 0)); };
     return foes.some(wears) ? play(direct + 30, "guard") : [];
   }
   if (m.id === OCTOLOCK) {
@@ -296,7 +326,7 @@ function tactics(e: Env, me: MonSnap, m: MoveSnap, x: Seen, o: Turn): Play[] {
 
 /** Preparação: só com golpe barato a levar e quando a luta inteira fica mais curta. */
 function prepare(e: Env, me: MonSnap, m: MoveSnap, x: Seen, reserve: MonSnap[]): Play[] {
-  const { foes, direct } = x, trainer = !!e.b.trainerLeft, waiting = trainer ? Math.max(0, e.b.trainerLeft!.alive - foes.length) : 0;
+  const { foes, direct } = x, trainer = !!e.b.trainerLeft, waiting = trainer && !reserve.some((f) => has(f, ...SPOIL_IN)) ? Math.max(0, e.b.trainerLeft!.alive - foes.length) : 0;
   if (me.hpFraction < 0.72 || me.statusEffect || me.dots?.length || acts(me) < 1 || (!waiting && !foes.some((f) => f.boss))) return [];
   const spoils = (v: MoveSnap) => usable(v) && (UNDO.includes(v.id) || (v.category === 2 && (v.inflict === 2 || v.inflict === 3 || v.inflict === 4)) || v.dot === "seed" || v.dot === "salt" || v.dot === "curse" || v.scale === "ohko");
   if ([...foes, ...reserve].some((f) => has(f, "Unaware")) || foes.some((f) => !f.moves.length || f.moves.some(spoils))) return [];
@@ -322,8 +352,8 @@ function prepare(e: Env, me: MonSnap, m: MoveSnap, x: Seen, reserve: MonSnap[]):
 /** HP perdido ao entrar com armadilhas do nosso lado. */
 export function entryCost(e: Env, m: MonSnap): number {
   if (has(m, "Magic Guard") || item(m, "HEAVY_DUTY_BOOTS")) return 0;
-  const t = e.b.sideTags?.player ?? [];
-  return (t.includes("STEALTH_ROCK") ? Math.floor((m.maxHp * typeEff(5, m.types)) / 8) : 0) + (t.includes("SPIKES") && grounded(m) ? Math.floor(m.maxHp / 8) : 0);
+  const t = e.b.sideTags?.player ?? [], spikes = t.includes("SPIKES") ? (e.b.fieldTurns?.tags.find((x) => x.tag === "SPIKES" && x.side !== 2)?.layers ?? 1) : 0;
+  return (t.includes("STEALTH_ROCK") ? Math.floor((m.maxHp * typeEff(5, m.types)) / 8) : 0) + (spikes && (grounded(m) || t.includes("GRAVITY")) ? Math.floor(m.maxHp / (10 - 2 * spikes)) : 0);
 }
 const useless = (e: Env, m: MonSnap, foes: MonSnap[]) => foes.length > 0 && foes.every((f) => best(e, m, f) <= 0);
 const clearsNow = (e: Env, m: MonSnap, foes: MonSnap[]) => m.moves.some((v) => (foes.length === 1 || v.spread) && foes.every((f) => finishes(e, m, f, v, foes.length > 1 ? WIDE : 1) && first(e, m, f, v)));

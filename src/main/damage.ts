@@ -80,7 +80,7 @@ function oneDefender(ab: string, phys: boolean, target: MonSnap, move: MoveSnap,
 }
 
 const ATE = ["Pixilate", "Aerilate", "Refrigerate", "Galvanize", "Normalize"];
-const PINCH: Record<string, number> = { Overgrow: 11, Blaze: FIRE, Torrent: WATER, Swarm: 6 };
+export const PINCH: Record<string, number> = { Overgrow: 11, Blaze: FIRE, Torrent: WATER, Swarm: 6 };
 const TYPE_ABILITY: Record<string, [number, number]> = {
   "Water Bubble": [WATER, 2], Steelworker: [8, 1.5], "Steely Spirit": [8, 1.5], Transistor: [12, 1.3], "Dragon's Maw": [15, 1.5], "Dragons Maw": [15, 1.5],
   "Rocky Payload": [ROCK, 1.5], "Fire Mane": [FIRE, 1.5], "Dark Aura": [16, 4 / 3], "Fairy Aura": [17, 4 / 3],

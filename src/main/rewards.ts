@@ -1,12 +1,12 @@
 import { bossInBlock, bossOrder } from "./fights";
 import { tx } from "./i18n";
-import { abilitiesOf } from "./damage";
+import { abilitiesOf, critChance } from "./damage";
 import { bulk, natureValue, offense, role, statWeights } from "./roles";
 import { NATURE_NAMES, TYPE_NAMES, natureEffect } from "./constants";
 import { MIN_GAIN, itemGain, teamPower } from "./moveset";
 import { bestSwap } from "./learn";
 import { TYPE_CHART, uncoveredTypes } from "./type-chart";
-import type { HeldItem, MonSnap, PartyMon, RewardContext, RewardOption, StarterInfo } from "./types";
+import type { HeldItem, MonSnap, MoveSnap, PartyMon, RewardContext, RewardOption, StarterInfo } from "./types";
 import { STAT_LABELS, TYPE_LABELS } from "./ui/text";
 
 export type ScoredReward = { name: string; score: number; reason: string; icon?: string; source: RewardOption["source"]; cost: number; tier?: number };
@@ -33,16 +33,41 @@ const wavesLeft = (ctx: RewardContext) => {
   const end = ctx.modeId != null ? LAST_WAVE[ctx.modeId] : undefined;
   return end && ctx.wave ? Math.max(0, end - ctx.wave) : null;
 };
-type Ctx = RewardContext & { power: Map<number, number> };
+type Ctx = RewardContext & { power: Map<number, number>; revive?: number };
 const powerOf = (ctx: Ctx, m: MonSnap) => ctx.power.get(m.uid) ?? 0;
+/** Ondas até a próxima luta difícil: chefe de cada 10 ondas, rival, equipe vilã, Elite Four. */
+function toBig(ctx: RewardContext): number { const w = ctx.wave ?? 0, fixed = ctx.modeId === 0 ? bossInBlock(w) : null; return Math.min(10 - (w % 10), fixed ? fixed - w : 99); }
+/** X Attack e Dire Hit duram 5 lutas: valem quando uma difícil cai dentro delas. */
+function scoreTemp(o: RewardOption, ctx: Ctx, alive: PartyMon[]): [number, string] {
+  const big = toBig(ctx), top = carryOf(alive, ctx), s = o.stat;
+  // Atributo que quem carrega o time não usa não ajuda nem contra chefe.
+  const fit = !top || s === undefined || s > 5 ? 1 : Math.min(1, 0.35 + statWeights(top)[s] * 2.5);
+  // O item reinicia as 5 batalhas em vez de somar: se o ativo já alcança a luta difícil, outro rende pouco.
+  const active = ctx.temps?.find((t) => t.id === o.id && (o.id === "DIRE_HIT" || t.stat === s));
+  if (active && active.left >= Math.min(big, 5)) return [12, active.left === 1 ? tx("Já tem um ativo por mais 1 batalha, e outro só recomeça a contagem.") : tx`Já tem um ativo por mais ${active.left} batalhas, e outro só recomeça a contagem.`];
+  if (o.id === "DIRE_HIT" && top && big <= 5) {
+    const g = critGain(top);
+    return [clamp((BASE.DIRE_HIT + (big <= 2 ? 24 : 14)) * Math.min(1.35, 0.4 + 0.45 * Math.min(1, g * 12) + 1.2 * g)), big === 1 ? tx`${top.name} passa a dar +${Math.round(g * 100)}% de críticos. A próxima luta já é difícil.` : tx`${top.name} passa a dar +${Math.round(g * 100)}% de críticos. A luta difícil é daqui a ${big} ondas.`];
+  }
+  if (s === 6 && !alive.some((m) => powerOf(ctx, m) > 0.5 && attacks(m).some((v) => v.accuracy > 0 && v.accuracy < 95))) return [10, tx("Os golpes do time já acertam quase sempre.")];
+  if (big > 5) return [clamp(BASE.DIRE_HIT - 10), tx`Dura 5 batalhas, e a próxima luta difícil é daqui a ${big} ondas.`];
+  return [clamp((BASE.DIRE_HIT + (big <= 2 ? 24 : 14)) * fit), big === 1 ? tx("Dura 5 batalhas, e a próxima já é uma luta difícil.") : tx`Dura 5 batalhas e pega a luta difícil daqui a ${big} ondas.`];
+}
+/** Quanto a chance de crítico sobe com mais um estágio, pela média dos golpes de quem usa. */
+function critGain(m: PartyMon): number {
+  const l = attacks(m), all = l.reduce((a, v) => a + v.power, 0);
+  return all ? l.reduce((a, v) => a + v.power * (critChance({ ...m, teamCrit: 1 }, v) - critChance({ ...m, teamCrit: 0 }, v)), 0) / all : 0;
+}
+/** Falta de dinheiro diante de três Revives da loja, de 0 a 1; null sem loja na tela. */
+const shortOf = (ctx: Ctx) => (ctx.revive ? Math.max(0, 1 - ctx.money / (3 * ctx.revive)) : null);
 /** Quem carrega o time, entre os que podem usar o item. */
 const carryOf = (mons: PartyMon[], ctx: Ctx) => bestOf(mons, (m) => powerOf(ctx, m))?.item ?? null;
 /** Melhorar quem luta pouco rende menos do que melhorar quem carrega. */
 const share = (ctx: Ctx, m: MonSnap) => Math.pow(powerOf(ctx, m), 2);
-/** Vale sortear de novo? Na Daily o dinheiro não serve para mais nada: a exigência sobe com quantos sorteios ainda cabem por recompensa. */
-export function worthReroll(best: number, cost: number, money: number, daily: { wave: number } | null): boolean {
+/** Vale sortear de novo? reserve: o que as curas que valem comprar custam, para não gastar antes. Na Daily o dinheiro não serve para mais nada: a exigência sobe com quantos sorteios ainda cabem por recompensa. */
+export function worthReroll(best: number, cost: number, money: number, daily: { wave: number } | null, reserve = 0): boolean {
   if (!(cost > 0) || cost > money) return false;
-  if (!daily) return best < 45 && cost <= money * 0.3;
+  if (!daily) return best < 45 && cost <= money * 0.3 && money - cost >= reserve;
   const left = Math.max(1, Math.min(8, 49 - daily.wave));
   return best < 40 + 35 * Math.min(1, money / cost / left);
 }
@@ -139,7 +164,7 @@ function scoreHeal(o: RewardOption, ctx: Ctx, mons: PartyMon[]): [number, string
   const reviveLike = !!o.usableBy?.length && users.every((m) => m.fainted);
   if (/REVIVE/.test(id) || (reviveLike && id !== "SACRED_ASH")) return fainted.length ? [isDaily(ctx) && /MAX/.test(id) ? 92 : 85, tx`Revive ${fainted[0].name}.`] : [5, tx("Ninguém desmaiado.")];
   if (id === "SACRED_ASH") return fainted.length ? [clamp(60 + 10 * fainted.length), tx`Revive ${fainted.map((m) => m.name).join(", ")}.`] : [5, tx("Ninguém desmaiado.")];
-  if (/ETHER|ELIXIR/.test(id)) return users.length ? [30, tx`Recupera PP de ${users[0].name}.`] : [5, tx("Nenhum golpe sem PP.")];
+  if (/ETHER|ELIXIR/.test(id)) return scorePp(id, ctx, users);
   if (id === "FULL_HEAL") return users.length ? [65, tx`Cura o status de ${users[0].name}.`] : [5, tx("Ninguém com status.")];
   if (!users.length) return [5, tx("Ninguém precisa de cura.")];
   const h = o.heal ?? { points: 0, percent: 100 };
@@ -147,17 +172,47 @@ function scoreHeal(o: RewardOption, ctx: Ctx, mons: PartyMon[]): [number, string
   const healed = (m: PartyMon) => Math.min(Math.max(h.points, (h.percent / 100) * m.maxHp), m.maxHp - m.hp) / m.maxHp;
   const best = bestOf(users.filter((m) => !m.fainted && healed(m) > 0), (m) => healed(m) * 60 + (1 - m.hpFraction) * 40);
   if (!best) return [5, tx("Ninguém precisa de cura.")];
-  const pct = Math.round(best.item.hpFraction * 100);
+  const pct = Math.round(best.item.hpFraction * 100), left = fightsToHeal(ctx), top = powerOf(ctx, best.item) >= 0.8 * Math.max(...ctx.power.values());
+  // Só falta o chefe antes da cura de graça: importa quem vai lutar com ele.
+  if (left === 1) return top ? [clamp(best.value + 20), tx`Cura ${best.item.name}, que está com ${pct}% de HP. A próxima luta é contra um chefe.`]
+    : [clamp(best.value - 20), tx`${best.item.name} está com ${pct}% de HP, mas o time se cura de graça depois da próxima luta.`];
   // Na Daily a recompensa é a única cura entre as ondas de bioma novo: conta quanto HP volta. Uma Potion de 20 HP rende pouco depois do nível 25.
   return [clamp(isDaily(ctx) ? 25 + 60 * healed(best.item) + 15 * (1 - best.item.hpFraction) : best.value), tx`Cura ${best.item.name}, que está com ${pct}% de HP.`];
 }
 
+/** Lutas até a cura de graça que vem depois de cada 10ª onda. A recompensa aparece depois das ondas 1 a 9. */
+const fightsToHeal = (ctx: RewardContext): number | null => (ctx.freeHeal && ctx.wave && !isDaily(ctx) ? 10 - (ctx.wave % 10) : null);
+const attacks = (m: MonSnap) => m.moves.filter((x) => x.category !== 2 && x.power > 0);
+/** Quanto o time usa o golpe: a força dele no conjunto, pelo peso de quem o tem. */
+const useOf = (ctx: Ctx, m: PartyMon, v: MoveSnap) => { const top = Math.max(1, ...attacks(m).map((x) => x.power)); return share(ctx, m) * (v.category === 2 ? 0.4 : v.power / top); };
+
+/** Ether e Elixir: o golpe que mais falta vai fazer até a cura de graça. */
+function scorePp(id: string, ctx: Ctx, users: PartyMon[]): [number, string] {
+  const all = /ELIXIR/.test(id), full = /MAX/.test(id), low = users.filter((m) => !m.fainted).flatMap((m) => m.moves.filter((v) => v.ppLeft !== undefined && v.pp && v.ppLeft < v.pp).map((v) => ({ m, v, use: useOf(ctx, m, v) })));
+  const best = bestOf(low, (x) => { const back = full ? x.v.pp! - x.v.ppLeft! : Math.min(10, x.v.pp! - x.v.ppLeft!); return x.use * (1 - x.v.ppLeft! / x.v.pp!) * Math.min(1, back / 8); });
+  if (!best) return [5, tx("Nenhum golpe sem PP.")];
+  const { m, v, use } = best.item, left = fightsToHeal(ctx), top = Math.max(0.01, ...ctx.power.values()) ** 2, extra = all ? 4 : 0;
+  // Uma luta de chefe gasta uns 5 PP; uma comum, 1 ou 2.
+  const spend = left === null ? 12 : 5 + 1.5 * (left - 1), short = Math.max(0, 1 - v.ppLeft! / spend);
+  const why = tx`${m.name}: ${v.name} está com ${v.ppLeft!} de ${v.pp!} PP`;
+  return [clamp(12 + 65 * short * (use / top) + extra), short ? `${why}.` : left ? tx`${why}, o bastante até a cura de graça.` : `${why}.`];
+}
+
+/** PP Up: o golpe mais usado com poucos PP no máximo. */
+function scorePpUp(o: RewardOption, ctx: Ctx, users: PartyMon[]): [number, string] {
+  const best = bestOf(users.filter((m) => !m.fainted).flatMap((m) => m.moves.filter((v) => v.pp && v.pp > 1).map((v) => ({ m, v }))), ({ m, v }) => useOf(ctx, m, v) / Math.sqrt(v.pp!));
+  if (!best) return [15, tx("Nenhum golpe do time pode ganhar PP.")];
+  const { m, v } = best.item;
+  return [clamp((BASE[o.id] ?? 50) - 12 + (v.pp! <= 5 ? 16 : v.pp! <= 10 ? 10 : 0)), tx`Dê a ${m.name}, em ${v.name}: é o golpe mais usado com poucos PP (${v.pp!}).`];
+}
+
 function scoreBall(o: RewardOption, ctx: Ctx): [number, string] {
-  if (o.ballType === MASTER_BALL) return [BASE.MASTER_BALL, tx("Garante uma captura.")];
+  if (o.ballType === MASTER_BALL) { const n = ctx.balls[MASTER_BALL] ?? 0; return [n ? Math.max(40, BASE.MASTER_BALL - 18 * n) : BASE.MASTER_BALL, n ? tx`Garante uma captura. Você já tem ${n}.` : tx("Garante uma captura.")]; }
   const left = wavesLeft(ctx);
   if (left !== null && left < 5) return [8, tx("A run está acabando: capturar rende pouco.")];
   const total = ctx.balls.slice(0, 4).reduce((a, b) => a + b, 0);
-  const s = total < 5 ? 65 : total < 15 ? 42 : 24;
+  // Ultra e Rogue capturam o que as comuns não seguram: valem mais enquanto há poucas delas.
+  const strong = (ctx.balls[2] ?? 0) + (ctx.balls[3] ?? 0), kind = o.ballType ?? 0, s = (total < 5 ? 65 : total < 15 ? 42 : 24) + (kind >= 2 ? (strong < 5 ? 12 : strong < 12 ? 6 : 0) + (kind === 3 ? 3 : 0) : 0);
   return [s, tx`Você tem ${total} ${total === 1 ? tx("bola") : tx("bolas")}.`];
 }
 
@@ -211,6 +266,7 @@ function scoreOne(o: RewardOption, ctx: Ctx): [number, string] {
   if (o.ballType !== undefined || /_BALL$|^POKEBALL$/.test(id)) return scoreBall(o, ctx);
   const held = scoreHeld(id, o.usableBy ? users.filter((m) => !m.fainted) : alive, ctx);
   if (held) return held;
+  if (/^PP_(UP|MAX)$/.test(id)) return scorePpUp(o, ctx, users.length ? users : alive);
   if (o.heal || /POTION|RESTORE|REVIVE|ELIXIR|ETHER|FULL_HEAL|SACRED_ASH/.test(id)) return scoreHeal(o, ctx, mons);
   if (/EVOLUTION_ITEM/.test(id)) return users.length ? scoreEvo(o, users, ctx) : [5, tx("Ninguém do time evolui com ele.")];
   if (o.teraType !== undefined || /TERA_SHARD/.test(id)) return scoreTera(o, ctx, alive);
@@ -253,10 +309,17 @@ function scoreOne(o: RewardOption, ctx: Ctx): [number, string] {
   if (id === "MAP") return [longTerm(id, ctx), tx("Deixa escolher o próximo bioma.")];
   if (/^VOUCHER/.test(id)) return [BASE[id] ?? 54, tx("Vale ovos. Não ajuda nesta run.")];
   if (/EXP|LUCKY_EGG|GOLDEN_EGG/.test(id)) return [longTerm(id, ctx), tx`Mais experiência${tail(ctx)}.`];
+  // O dinheiro de uma vez vale pelo que falta para as curas, e a loja fecha assim que a recompensa é escolhida.
+  if (/NUGGET|RELIC_GOLD/.test(id) && shortOf(ctx) !== null) {
+    const short = shortOf(ctx)!, soon = toBig(ctx) === 1, s = longTerm(id, ctx) * (0.7 + 0.5 * short) * (soon ? 0.8 : 1);
+    return [clamp(s), soon ? tx("Dinheiro para a loja, mas só dá para gastar depois da próxima luta, que é difícil.") : short > 0.4 ? tx`Seu dinheiro está curto para as curas da loja${tail(ctx)}.` : tx`Você já tem dinheiro para as curas da loja${tail(ctx)}.`];
+  }
   if (/NUGGET|RELIC_GOLD|AMULET_COIN|COIN_CASE/.test(id)) return [longTerm(id, ctx), tx`Dinheiro para a loja${tail(ctx)}.`];
   if (LONG_TERM.has(id)) return [longTerm(id, ctx), tx`Efeito passivo para o resto da run${tail(ctx)}.`];
-  if (/TEMP_STAT|DIRE_HIT/.test(id)) return [BASE.DIRE_HIT, tx("Dura só algumas batalhas.")];
-  if (/LURE|REPEL/.test(id)) return [BASE[id] ?? 20, tx("Muda as chances de batalha dupla.")];
+  if (/TEMP_STAT|DIRE_HIT/.test(id)) return scoreTemp(o, ctx, alive);
+  // Dobra a chance de duas capturas e de mais experiência, o que perto do fim já não rende.
+  if (/LURE/.test(id)) { const left = wavesLeft(ctx); return [clamp((BASE[id] ?? 34) * (left === null ? 1 : Math.min(1, left / 60))), tx`Traz mais batalhas duplas${tail(ctx)}.`]; }
+  if (/REPEL/.test(id)) return [BASE[id] ?? 15, tx("Muda as chances de batalha dupla.")];
   if (o.usableBy && !users.length) return [5, tx("Ninguém do time pode usar.")];
   return [BASE[id] ?? 40, o.description || tx("Efeito descrito no jogo.")];
 }
@@ -266,6 +329,9 @@ export const ORB_ABILITIES: Record<string, string[]> = {
   TOXIC_ORB: ["Guts", "Poison Heal", "Toxic Boost", "Quick Feet", "Marvel Scale", "Magic Guard"],
   FLAME_ORB: ["Guts", "Flare Boost", "Quick Feet", "Marvel Scale", "Magic Guard"],
 };
+const SETTERS = new Set(["Drought", "Drizzle", "Sand Stream", "Snow Warning", "Orichalcum Pulse", "Hadron Engine", "Electric Surge", "Grassy Surge", "Misty Surge", "Psychic Surge", "Seed Sower", "Sand Spit"]);
+/** Rain Dance, Sunny Day, Sandstorm, Hail, Snowscape, Chilly Reception e os quatro terrenos. */
+const FIELD_MOVES = new Set([240, 241, 201, 258, 883, 881, 604, 580, 581, 678]);
 const SELF_DROP = /^(Close Combat|Overheat|Draco Meteor|Leaf Storm|Superpower|Psycho Boost|Fleur Cannon|Make It Rain|Hammer Arm|Ice Hammer|Armor Cannon|Headlong Rush|V-create|Dragon Ascent|Spin Out|Clanging Scales)$/;
 
 /** Item segurado: nome de quem deve segurar e nota pelo quanto essa pessoa aproveita. */
@@ -308,10 +374,22 @@ function scoreHeld(id: string, users: PartyMon[], ctx: Ctx): [number, string] | 
     }
     case "MULTI_LENS": {
       const m = pick((x) => attackers(x) * (x.moves.some((v) => (v.hits ?? 1) > 1) ? 0.6 : 1));
-      return say(m, base, tx("acerta um golpe extra, melhor em golpe de um acerto só"));
+      return say(m, base - 10, tx("25% do dano vira um segundo golpe, que passa de Sturdy e repete os efeitos extras. O dano total não muda"));
     }
-    case "SCOPE_LENS": case "LEEK": { const m = pick(attackers); return say(m, base, tx`é quem mais causa dano${m ? `, ${role(m)}` : ""}`); }
-    case "GRIP_CLAW": return say(pick(attackers), base, tx("rouba itens ao bater com contato"));
+    case "SCOPE_LENS": {
+      const b = bestOf(users, (x) => critGain(x) * attackers(x)), g = b ? critGain(b.item) : 0;
+      return b && g > 0 ? say(b.item, clamp(base - 10 + Math.min(24, 80 * g)), tx`+${Math.round(g * 100)}% de chance de crítico`) : [15, tx("Quem ataca no time já dá crítico sempre.")];
+    }
+    case "LEEK": { const m = pick(attackers); return say(m, base, tx`é quem mais causa dano${m ? `, ${role(m)}` : ""}`); }
+    case "GRIP_CLAW": {
+      const touch = (x: PartyMon) => Math.max(0, ...attacks(x).filter((v) => v.flags?.includes("contact")).map((v) => v.hits ?? 1));
+      const b = bestOf(users, (x) => attackers(x) * touch(x));
+      return b && b.value > 0 ? say(b.item, clamp(base + Math.min(14, 5 * (touch(b.item) - 1))), tx("rouba itens ao bater com contato")) : [12, tx("Ninguém do time usa golpes de contato.")];
+    }
+    case "MYSTICAL_ROCK": {
+      const b = bestOf(users.filter((x) => abilitiesOf(x).some((a) => SETTERS.has(a)) || x.moves.some((v) => FIELD_MOVES.has(v.id))), (x) => powerOf(ctx, x));
+      return b ? say(b.item, 42, tx("o clima ou terreno que ele cria dura mais")) : [8, tx("Ninguém do time cria clima ou terreno.")];
+    }
     case "SOUL_DEW": {
       const b = bestOf(users, (x) => (x.nature !== null ? natureValue(x.nature, statWeights(x)) * share(ctx, x) : -1));
       if (!b || b.value <= 0.01) return [30, tx("Aumenta o efeito da natureza, e ninguém do time tem uma que ajude.")];
@@ -334,13 +412,16 @@ function scoreHeld(id: string, users: PartyMon[], ctx: Ctx): [number, string] | 
       return m ? [BASE.WHITE_HERB, tx`Dê a ${m.name}: desfaz a queda de atributos dos golpes dele.`] : [10, tx("Ninguém do time usa golpes que baixam os próprios atributos.")];
     }
     case "MINI_BLACK_HOLE": return say(pick(attackers), base, tx("rouba itens do inimigo a cada turno"));
-    case "LUCKY_EGG": case "GOLDEN_EGG": case "SOOTHE_BELL": { const m = pick((x) => -x.level); return say(m, longTerm(id, ctx), tx`o de menor nível (Nv${m?.level ?? "?"})`); }
+    case "LUCKY_EGG": case "GOLDEN_EGG": case "SOOTHE_BELL": { // Quem está atrasado entre os que lutam: nível num Pokémon que fica no banco não rende.
+      const core = Math.max(0, ...users.map((x) => powerOf(ctx, x))) * 0.6, m = bestOf(users.filter((x) => powerOf(ctx, x) >= core), (x) => -x.level)?.item ?? null;
+      return say(m, longTerm(id, ctx), tx`o mais atrasado entre os que lutam (Nv${m?.level ?? "?"})`); }
     default: return null;
   }
 }
 
 export function scoreRewards(options: RewardOption[], base: RewardContext): ScoredReward[] {
-  const ctx: Ctx = { ...base, power: teamPower(base.party.filter((m) => !m.fainted), { wave: base.wave, modeId: base.modeId }) };
+  const revive = Math.min(...options.filter((o) => o.source === "shop" && o.id === "REVIVE" && o.cost > 0).map((o) => o.cost));
+  const ctx: Ctx = { ...base, ...(Number.isFinite(revive) ? { revive } : {}), power: teamPower(base.party.filter((m) => !m.fainted), { wave: base.wave, modeId: base.modeId }) };
   return options.map((o): ScoredReward => {
     let [score, reason] = scoreOne(o, ctx);
     if (o.source === "shop" && o.cost > ctx.money) { score = 0; reason = tx`Falta dinheiro (custa ₽${o.cost}). ${reason}`; }
@@ -349,6 +430,27 @@ export function scoreRewards(options: RewardOption[], base: RewardContext): Scor
     if (o.tier !== undefined) s.tier = o.tier;
     return s;
   }).sort((a, b) => b.score - a.score);
+}
+
+type Held = NonNullable<MonSnap["items"]>[number];
+export type Transfer = { item: string; from: string; to: string; why: string; gain: number };
+/** Itens que rendem mais com outro Pokémon. A troca é de graça na tela de recompensa. */
+export function transfers(base: RewardContext): Transfer[] {
+  const alive = base.party.filter((m) => !m.fainted); if (alive.length < 2) return [];
+  const ctx: Ctx = { ...base, power: teamPower(alive, { wave: base.wave, modeId: base.modeId }) }, rc = { wave: ctx.wave, modeId: ctx.modeId }, out: Transfer[] = [];
+  const without = (m: PartyMon, i: Held): PartyMon => ({ ...m, items: m.items?.flatMap((x) => (x !== i ? [x] : x.count > 1 ? [{ ...x, count: x.count - 1 }] : [])) });
+  for (const from of base.party) for (const i of from.items ?? []) {
+    if (!i.name || !i.max) continue;
+    const useless = !!heldWarning(i, from, ctx.lines ?? null), room = alive.filter((m) => m !== from && (m.items ?? []).filter((x) => x.id === i.id && x.moveType === i.moveType).reduce((a, x) => a + x.count, 0) < i.max! && !heldWarning(i, m, ctx.lines ?? null));
+    const known = /^(LEFTOVERS|SHELL_BELL|WIDE_LENS)$/.test(i.id), fighter = /^(REVIVER_SEED|SCOPE_LENS|FOCUS_BAND|MULTI_LENS|QUICK_CLAW|KINGS_ROCK|KING_S_ROCK)$/.test(i.id), type = i.moveType !== undefined;
+    const typed = (m: PartyMon) => { const l = attacks(m), all = l.reduce((a, x) => a + x.power, 0); return all ? l.filter((x) => x.type === i.moveType).reduce((a, x) => a + x.power, 0) / all : 0; };
+    const worth = (m: PartyMon) => (known ? 10 * itemGain(m, i.id, rc) * share(ctx, m) : type ? 30 * typed(m) * share(ctx, m) : fighter || useless ? 30 * share(ctx, m) : 0);
+    if (!known && !fighter && !type && !useless) continue;
+    const now = from.fainted || useless ? 0 : worth(known ? without(from, i) : from), best = bestOf(room, worth); if (!best) continue;
+    const gain = best.value - now; if (gain < 10 || best.value < now * 1.4) continue;
+    out.push({ item: i.name, from: from.name, to: best.item.name, gain, why: useless ? tx`não ajuda ${from.name}` : type ? tx`${best.item.name} bate mais com golpes desse tipo` : tx`${best.item.name} luta mais e aproveita melhor` });
+  }
+  return out.sort((a, b) => b.gain - a.gain).slice(0, 3);
 }
 
 /** Item de uso escolhido, pelo que mudou entre antes e depois da tela de recompensa. */
@@ -372,7 +474,7 @@ export function canEvolve(m: MonSnap, lines: StarterInfo[] | null | undefined): 
 }
 
 /** Item segurado que não faz nada (ou machuca) em quem segura. */
-export function heldWarning(item: HeldItem, m: MonSnap, lines: StarterInfo[] | null): string | null {
+export function heldWarning(item: Pick<HeldItem, "id" | "moveType">, m: MonSnap, lines: StarterInfo[] | null): string | null {
   if (ORB_ABILITIES[item.id] && !abilitiesOf(m).some((a) => ORB_ABILITIES[item.id].includes(a))) return tx("Só machuca: sem Guts ou habilidade parecida");
   if (item.moveType !== undefined && !m.moves.some((mv) => mv.category !== 2 && mv.type === item.moveType)) return tx`Sem golpe de ${TYPE_LABELS[item.moveType] ?? "?"}`;
   if (item.id === "EVIOLITE" && lines && !canEvolve(m, lines)) return tx("Já evoluiu: não faz nada");

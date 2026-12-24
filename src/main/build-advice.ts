@@ -29,11 +29,17 @@ export type BuildAdvice = {
  * Natureza pelo papel na run: o ataque que ele usa e a velocidade, ou as defesas num tanque.
  * O uso da Smogon é de lutas 6 contra 6 e só desempata.
  */
-function pickNature(b: StarterBuild): BuildAdvice["nature"] {
+function rankNatures(b: StarterBuild): { ranked: number[]; value: (n: number) => number; usage: Map<number, number> } {
   const usage = new Map(table.n[String(b.finalId)] ?? table.n[String(b.rootId)] ?? []);
   const w = statWeights({ stats: null, baseStats: b.stats, moves: [], types: [], abilityName: "" });
   const value = (n: number) => natureValue(n, w) + 0.0002 * (usage.get(n) ?? 0);
   const ranked = NATURE_NAMES.map((_, n) => n).sort((x, y) => value(y) - value(x));
+  return { ranked, value, usage };
+}
+/** As n melhores naturezas dele, tendo ou não. */
+export const bestNatures = (b: StarterBuild, n: number): number[] => rankNatures(b).ranked.slice(0, n);
+function pickNature(b: StarterBuild): BuildAdvice["nature"] {
+  const { ranked, value, usage } = rankNatures(b);
   const pick = ranked.find((n) => (b.natureAttr & natureBit(n)) !== 0n);
   if (pick === undefined) return null;
   return { id: pick, pct: usage.get(pick) ?? null, best: value(ranked[0]) - value(pick) > 0.02 ? NATURE_NAMES[ranked[0]] : null };

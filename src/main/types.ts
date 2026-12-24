@@ -69,6 +69,8 @@ export type MonSnap = {
   /** Bônus de poder ativo: Supreme Overlord (todos os golpes) e Flash Fire ou Charge (só o tipo). */
   /** Tipos sem a Tera: o STAB deles continua valendo. */
   ownTypes?: number[]; gender?: number;
+  /** Inimigo de treinador que vai terastalizar neste turno (só com informação escondida liberada). */
+  teraNext?: boolean;
   /** Protosynthesis ou Quark Drive ativos: atributo (enum Stat) e multiplicador. */
   statBoost?: { stat: number; mult: number };
   powerBoost?: { all: number; type?: number; mult?: number };
@@ -126,7 +128,7 @@ export type BattleSnap = { wave: number; modeId: number | null; weather: number 
   /** Treinador à vista na batalha (TrainerType do jogo). */
   trainerType?: number | null;
   /** Turnos restantes de clima, terreno e efeitos de campo (o painel de arena do jogo mostra). side: 0 os dois, 1 você, 2 inimigo. */
-  fieldTurns?: { weather: number; terrain: number; tags: { tag: string; side: number; turns: number }[] };
+  fieldTurns?: { weather: number; terrain: number; tags: { tag: string; side: number; turns: number; /** Camadas de Spikes e Toxic Spikes. */ layers?: number }[] };
   /** Tera Orb no time e a Tera deste bioma ainda não usada. */
   teraReady?: boolean; player: MonSnap[]; enemy: MonSnap[]; bench: MonSnap[] };
 
@@ -159,8 +161,12 @@ export type RewardContext = { money: number; balls: number[]; party: PartyMon[];
   sets?: import("./moveset").IdealSet[]; setsPending?: number;
   /** Itens do jogador que não ficam com um Pokémon (Exp. Charm, Amulet Coin...): id e pilhas. */
   bag?: Record<string, number>;
+  /** X itens e Dire Hit ativos: quantas batalhas ainda duram. */
+  temps?: { id: string; stat?: number; left: number }[];
   /** Limite de nível por experiência neste bloco de 10 ondas, e o que as lutas fixas já mostraram. */
-  maxLevel?: number; seen?: SeenFoes };
+  maxLevel?: number; seen?: SeenFoes;
+  /** O jogo cura o time todo de graça depois de cada 10ª onda; alguns desafios desligam. */
+  freeHeal?: boolean };
 
 export type WaveRecord = { wave: number; enemies: string[]; captured: string[]; reward: string | null; teamHpPct: number[] };
 

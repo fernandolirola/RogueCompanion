@@ -2,20 +2,27 @@
 // Usa só o que o painel já sabe: o banco do inimigo não entra na conta.
 import { CHAINED, abilitiesOf, chainAfter, critChance, damageFor, effectiveStat } from "./damage";
 import { PARA_LOST, currentHpOf, foeMoves, foeOptions, maxHpOf, shieldHit, speedOf, statusLands, works, type DmgFn, type EffFn } from "./recommend";
+import { typeEff } from "./type-chart";
 import type { BattleSnap, MonSnap, MoveSnap } from "./types";
 
 /**
  * Pesos da simulação à frente. lookMargin e lookSwitch: ganho mínimo para trocar a jogada e para trocar de Pokémon; lookTeam: HP do time no fim;
  * alive: quanto vale estar de pé, sem contar o HP; boost: atributo que continua contra os próximos do treinador; smart: o resto da partida usa prioridade e cura.
  */
-export const L = { lookGames: 48, lookTurns: 16, lookMargin: 0, lookTeam: 2.5, lookSwitch: 0.1, lookSure: 2, foeLeft: 0.5, alive: 0.4, boost: 0.08, ail: 0, smart: 1, entry: 1, guess: 88, cover: 0.6, known: 1 };
+export const L = { lookGames: 48, lookTurns: 16, lookMargin: 0, lookTeam: 2.5, lookSwitch: 0.1, lookSure: 2, foeLeft: 0.5, alive: 0.4, boost: 0.08, ail: 0, smart: 1, entry: 1, guess: 88, cover: 0.6, known: 1, field: 1 };
+/** Armadilhas de entrada: golpe que põe cada uma e o máximo de camadas. */
+export const TRAPS: Record<number, string> = { 446: "STEALTH_ROCK", 191: "SPIKES", 390: "TOXIC_SPIKES", 564: "STICKY_WEB", 830: "STEALTH_ROCK", 845: "SPIKES" };
+export const LAYERS: Record<string, number> = { STEALTH_ROCK: 1, SPIKES: 3, TOXIC_SPIKES: 2, STICKY_WEB: 1 };
+/** Protect e Detect; Roar e Whirlwind; Dragon Tail e Circle Throw; Rapid Spin e Mortal Spin; o que atravessa Protect. */
+export const GUARDS = [182, 197], ROARS = [46, 18];
+const TAILS = [525, 509], SPINS = [229, 866], DEFOG = 432, HAZE = 114, CLEAR_SMOG = 499, TIDY = 882, PIERCE = [364, 593, 621, 566, 467, 910, 887, 248, 353, 174];
 /** Quanto cada tipo aparece como cobertura nos times inimigos do jogo. */
 const COVER = [199, 103, 22, 33, 61, 49, 39, 19, 56, 54, 45, 32, 56, 32, 48, 21, 72, 58];
 
 export const rng = (seed: number) => { let x = (seed * 2654435761) >>> 0; return () => { x = (x + 0x6d2b79f5) >>> 0; let t = x; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
 const has = (m: MonSnap, a: string) => abilitiesOf(m).includes(a);
 
-export type Mon = MonSnap & { skip?: number; charge?: { move: MoveSnap; t: number } | null; flinch?: boolean; acted?: boolean; tox?: number; last?: number; superHit?: boolean; unseen?: number; repeat?: number; repeatAt?: number };
+export type Mon = MonSnap & { skip?: number; charge?: { move: MoveSnap; t: number } | null; flinch?: boolean; acted?: boolean; tox?: number; last?: number; superHit?: boolean; unseen?: number; repeat?: number; repeatAt?: number; /** Turno do último Protect que funcionou e quantos seguidos. */ guardAt?: number; guards?: number };
 export type Action = { move?: MoveSnap; target?: number; to?: number };
 type Side = "me" | "foe";
 const count = (m: MonSnap, id: string) => (m.items ?? []).filter((i) => i.id === id).reduce((a, i) => a + i.count, 0);
@@ -36,13 +43,15 @@ export type State = {
   fix: Map<string, number>;
   screens: { side: "player" | "enemy"; tag: string; t: number }[]; wind: { player: number; enemy: number }; room: number;
   /** Trocas seguidas do treinador, e se ele é chefe (troca com mais facilidade). */
+  /** Camadas de armadilha do lado de cada um. real: a partida de verdade do treino, sempre com as regras de campo. */
+  traps?: Record<Side, Record<string, number>>; real?: boolean;
   foeSwaps?: number; boss?: boolean; memo?: Map<string, number>;
   /** Future Sight e Doom Desire a caminho. */
   late?: { side: Side; slot: number; t: number; from: Mon; mv: MoveSnap }[];
 };
 
 const copy = (m: Mon): Mon => ({ ...m, items: (m.items ?? []).map((i) => ({ ...i })), statStages: Array.from({ length: 7 }, (_, i) => m.statStages[i] ?? 0), dots: [...(m.dots ?? [])], boss: m.boss ? { ...m.boss } : null, moves: m.moves.map((v) => ({ ...v })) });
-export const cloneState = (s: State): State => ({ ...s, me: s.me.map(copy), foe: s.foe.map(copy), screens: s.screens.map((x) => ({ ...x })), late: s.late?.map((x) => ({ ...x })), wind: { ...s.wind } });
+export const cloneState = (s: State): State => ({ ...s, me: s.me.map(copy), foe: s.foe.map(copy), screens: s.screens.map((x) => ({ ...x })), late: s.late?.map((x) => ({ ...x })), wind: { ...s.wind }, ...(s.traps ? { traps: { me: { ...s.traps.me }, foe: { ...s.traps.foe } } } : {}) });
 /** Golpe de cobertura que o inimigo pode esconder: cada partida simulada sorteia o seu. */
 export function imagine(s: State, R: () => number): State {
   if (L.cover) for (const m of s.foe) if (m.unseen && R() < L.cover * Math.min(1, m.unseen / 3) && !m.moves.some((v) => v.id > 0 && v.category !== 2 && !m.types.includes(v.type))) {
@@ -52,11 +61,16 @@ export function imagine(s: State, R: () => number): State {
   return s;
 }
 const up = (m: Mon) => m.hp > 0;
+const rules = (s: State) => s.real || L.field > 0;
+const trapsOf = (s: State) => (s.traps ??= { me: {}, foe: {} });
+const other = (x: Side): Side => (x === "me" ? "foe" : "me");
+const grounded = (m: Mon) => !m.types.includes(2) && !has(m, "Levitate");
 const active = (s: State, side: Side) => s[side].slice(0, s.n).filter(up);
 
 export function snap(s: State): BattleSnap {
   return { ...s.base, player: active(s, "me"), enemy: active(s, "foe"), bench: s.me.slice(s.n).filter(up),
-    trickRoom: s.room > 0, tailwind: { player: s.wind.player > 0, enemy: s.wind.enemy > 0 }, sideTags: { player: s.screens.filter((x) => x.side === "player").map((x) => x.tag), enemy: s.screens.filter((x) => x.side === "enemy").map((x) => x.tag) },
+    trickRoom: s.room > 0, tailwind: { player: s.wind.player > 0, enemy: s.wind.enemy > 0 }, sideTags: { player: [...s.screens.filter((x) => x.side === "player").map((x) => x.tag), ...Object.keys(s.traps?.me ?? {})], enemy: [...s.screens.filter((x) => x.side === "enemy").map((x) => x.tag), ...Object.keys(s.traps?.foe ?? {})] },
+    ...(s.traps ? { fieldTurns: { weather: 0, terrain: 0, ...s.base.fieldTurns, tags: [...(s.base.fieldTurns?.tags ?? []).filter((x) => !LAYERS[x.tag]), ...([["me", 1], ["foe", 2]] as const).flatMap(([k, side]) => Object.entries(s.traps![k]).map(([tag, layers]) => ({ tag, side, turns: 0, layers })))] } } : {}),
     trainerLeft: s.trainer ? { alive: s.foe.filter(up).length, total: s.foe.length } : null };
 }
 
@@ -132,12 +146,30 @@ export const smart = (me: MonSnap, b: BattleSnap, dmg: DmgFn): Action => {
 };
 
 function enter(s: State, side: Side, slot: number, i: number): void {
-  const l = s[side], out = l[slot]; out.statStages = [0, 0, 0, 0, 0, 0, 0]; out.dots = []; out.skip = 0; if (chains(out)) out.chain = { ids: [], n: 0 }; out.charge = null; out.firstTurn = true; for (const x of out.moves) if (x.spent && x.cond !== "stock") x.spent = false;
+  const l = s[side], out = l[slot]; out.statStages = [0, 0, 0, 0, 0, 0, 0]; out.dots = []; out.skip = 0; if (chains(out)) out.chain = { ids: [], n: 0 }; out.charge = null; out.guards = 0; out.firstTurn = true; for (const x of out.moves) if (x.spent && x.cond !== "stock") x.spent = false;
   [l[slot], l[i]] = [l[i], l[slot]]; l[slot].firstTurn = true;
   if (has(out, "Regenerator") && up(out)) setHp(out, out.hp + out.maxHp / 3);
   if (has(out, "Natural Cure")) out.statusEffect = 0;
-  arrive(s, side, l[slot]);
+  if (s.traps && rules(s)) trip(s, side, l[slot]);
+  if (up(l[slot])) arrive(s, side, l[slot]);
 }
+/** Quem entra pisa nas armadilhas do próprio lado. */
+function trip(s: State, side: Side, m: Mon): void {
+  const t = s.traps![side], safe = has(m, "Magic Guard"); m.guards = 0;
+  if (t.STEALTH_ROCK && !safe) setHp(m, m.hp - Math.max(1, m.maxHp * 0.125 * typeEff(5, m.types)));
+  if (!grounded(m) || !up(m)) return;
+  if (t.SPIKES && !safe) setHp(m, m.hp - Math.max(1, m.maxHp / (10 - 2 * t.SPIKES)));
+  if (t.TOXIC_SPIKES) { if (m.types.includes(3)) delete t.TOXIC_SPIKES; else if (!m.statusEffect && !m.types.includes(8) && !has(m, "Immunity")) m.statusEffect = t.TOXIC_SPIKES > 1 ? 2 : 1; }
+  if (t.STICKY_WEB && !SOLID.some((a) => has(m, a))) { bump(m, 5, -1); lowered(m); }
+}
+/** Roar e parecidos: o treinador (ou você) fica com outro do banco, sorteado. */
+function shove(s: State, side: Side, m: Mon, R: () => number): void {
+  // O jogo recusa quando só resta um inimigo, seja quem for que use o golpe.
+  if (s.foe.filter(up).length <= 1 || side === "foe" && !s.trainer || ["Suction Cups", "Guard Dog"].some((a) => has(m, a))) return;
+  const slot = s[side].indexOf(m), bench = s[side].map((_, i) => i).filter((i) => i >= s.n && up(s[side][i]));
+  if (slot >= 0 && slot < s.n && bench.length) enter(s, side, slot, bench[Math.floor(R() * bench.length)]);
+}
+const lay = (s: State, side: Side, tag: string) => { const t = trapsOf(s)[side]; t[tag] = Math.min(LAYERS[tag], (t[tag] ?? 0) + 1); };
 export function arrive(s: State, side: Side, m: Mon): void {
   if (has(m, "Intimidate")) for (const f of active(s, side === "me" ? "foe" : "me")) {
     if (has(f, "Guard Dog")) bump(f, 1, 1);
@@ -171,7 +203,21 @@ function useMove(s: State, a: Mon, side: Side, act: Action, R: () => number): vo
   if (mv.category === 2 && chains(a)) a.chain = chainAfter(a, aimed, mv, true);
   const st = (x: number) => (x >= 0 ? (3 + x) / 3 : 3 / (3 - x));
   const acc = a.statStages[5] + (a.teamBoosts?.[6] ?? 0), hit = (t: Mon) => t.charge && HIDES.includes(t.charge.move.id) && !has(a, "No Guard") && !has(t, "No Guard") ? false : mv.accuracy < 0 || has(a, "No Guard") || has(t, "No Guard") || R() < (mv.accuracy / 100) * st(Math.min(6, acc)) / st(t.statStages[6]) * (has(a, "Hustle") && mv.category === 0 ? 0.8 : 1) * (has(a, "Compound Eyes") ? 1.3 : 1) + 0.05 * count(a, "WIDE_LENS");
+  const field = rules(s), guarded = (t: Mon) => field && t.guardAt === s.turn && !PIERCE.includes(mv.id) && !(has(a, "Unseen Fist") && !!mv.flags?.includes("contact"));
+  if (field && !GUARDS.includes(mv.id)) a.guards = 0;
   if (mv.category === 2) {
+    if (field) {
+      if (GUARDS.includes(mv.id)) {
+        // Cada uso seguido tem um terço da chance do anterior, e não funciona para quem age por último.
+        if (foes.every((f) => f.acted) || R() >= (1 / 3) ** (a.guards ?? 0)) { a.guards = 0; return; }
+        a.guards = (a.guards ?? 0) + 1; a.guardAt = s.turn; return;
+      }
+      if (TRAPS[mv.id]) { if (!foes.some((f) => has(f, "Magic Bounce"))) lay(s, other(side), TRAPS[mv.id]); else lay(s, side, TRAPS[mv.id]); return; }
+      if (mv.id === HAZE) { for (const m of [...active(s, "me"), ...active(s, "foe")]) m.statStages = m.statStages.map(() => 0); return; }
+      if (mv.id === TIDY) s.traps = { me: {}, foe: {} };
+      if (mv.id === DEFOG) { s.traps = { me: {}, foe: {} }; s.screens = s.screens.filter((x) => x.side === team); }
+      if (ROARS.includes(mv.id)) { if (!has(aimed, "Magic Bounce") && !has(aimed, "Good as Gold") && !(mv.id === 46 && has(aimed, "Soundproof"))) shove(s, other(side), aimed as Mon, R); return; }
+    }
     if (mv.id === 156) { if (a.hp >= a.maxHp || a.statusEffect === 4 || has(a, "Insomnia") || has(a, "Vital Spirit") || s.base.terrain === 1 || s.base.terrain === 2) return; setHp(a, a.maxHp); a.statusEffect = 4; a.sleepTurns = 3; return; }
     if (mv.sap) setHp(a, a.hp + (aimed.stats?.[1] ?? 0) * st2x(aimed.statStages[0]));
     if (mv.heal) setHp(a, a.hp + a.maxHp * mv.heal);
@@ -183,7 +229,7 @@ function useMove(s: State, a: Mon, side: Side, act: Action, R: () => number): vo
     if ([262, 361, 461].includes(mv.id)) setHp(a, 0);
     if (!mv.inflict && !mv.dot && !mv.foeStages?.length) return;
     for (const t of mv.spread ? foes : [aimed]) {
-      if (has(t, "Magic Bounce") || has(t, "Good as Gold") || !hit(t)) continue;
+      if (has(t, "Magic Bounce") || has(t, "Good as Gold") || !hit(t) || guarded(t as Mon)) continue;
       if (mv.inflict && s.eff(t, mv.type, a) > 0 && statusLands(t, mv, side === "me" ? b : { ...b, sideTags: { player: [], enemy: [] } })) { t.statusEffect = mv.inflict; if (mv.inflict === 4) t.sleepTurns = 1 + Math.ceil(R() * 3); }
       if (mv.dot && !t.dots!.includes(mv.dot) && !(mv.dot === "seed" && t.types.includes(11))) { if (mv.dot === "curse") { if (!a.types.includes(7)) continue; setHp(a, a.hp - a.maxHp / 2); } t.dots!.push(mv.dot); }
       if (!SOLID.some((x) => has(t, x))) { const n0 = t.statStages.reduce((x, y) => x + y, 0); stage(t, mv.foeStages, R, sign(t)); if (t.statStages.reduce((x, y) => x + y, 0) < n0) lowered(t); }
@@ -192,11 +238,13 @@ function useMove(s: State, a: Mon, side: Side, act: Action, R: () => number): vo
   }
   let landed = false;
   for (const t0 of mv.spread ? foes : [aimed]) {
-    const t = t0 as Mon, top = dmg(a, t, mv); if (!hit(t) || top <= 0) { if (mv.crash && !has(a, "Magic Guard")) setHp(a, a.hp - a.maxHp / 2); continue; }
+    const t = t0 as Mon; if (guarded(t)) { if (mv.crash && !has(a, "Magic Guard")) setHp(a, a.hp - a.maxHp / 2); continue; }
+    const top = dmg(a, t, mv); if (!hit(t) || top <= 0) { if (mv.crash && !has(a, "Magic Guard")) setHp(a, a.hp - a.maxHp / 2); continue; }
     landed = true;
     const cp = ["Battle Armor", "Shell Armor"].some((x) => has(t, x)) ? 0 : critChance(a, mv), fixed = ["level", "halfHp", "matchHp", "ohko"].includes(mv.scale ?? ""), n = Math.max(1, Math.round((mv.hits ?? 1) - 0.5 + R()));
-    const before = t.hp; if (s.eff(t, mv.type, a) > 1) t.superHit = true;
+    const before = t.hp; let blows = 0; if (s.eff(t, mv.type, a) > 1) t.superHit = true;
     for (let h = 0; h < n && t.hp > 0; h++) {
+      blows++;
       let d = Math.max(1, Math.floor(top * (fixed ? 1 : (0.85 + 0.15 * R()) * (R() < cp ? 1.5 : 1))));
       if (has(t, "Sturdy") && t.hp === t.maxHp && !t.boss) d = Math.min(d, t.hp - 1);
       if (d >= t.hp && !t.boss?.index && count(t, "FOCUS_BAND") && R() < 0.1 * count(t, "FOCUS_BAND")) d = t.hp - 1;
@@ -208,7 +256,7 @@ function useMove(s: State, a: Mon, side: Side, act: Action, R: () => number): vo
     if (mv.drain) setHp(a, a.hp + (has(t, "Liquid Ooze") ? -1 : 1) * dealt * mv.drain);
     if (count(a, "SHELL_BELL")) setHp(a, a.hp + (dealt / 8) * count(a, "SHELL_BELL"));
     const touch = !!mv.flags?.includes("contact") && !has(a, "Long Reach");
-    if (touch && !has(a, "Magic Guard")) { if (has(t, "Rough Skin") || has(t, "Iron Barbs")) setHp(a, a.hp - a.maxHp / 8); if (t.hp <= 0 && has(t, "Aftermath")) setHp(a, a.hp - a.maxHp / 4); }
+    if (touch && !has(a, "Magic Guard")) { if (has(t, "Rough Skin") || has(t, "Iron Barbs")) setHp(a, a.hp - (a.maxHp / 8) * (field ? blows : 1)); if (t.hp <= 0 && has(t, "Aftermath")) setHp(a, a.hp - a.maxHp / 4); }
     if (t.hp <= 0) {
       if (has(a, "Moxie") || has(a, "Chilling Neigh")) bump(a, 1, 1); if (has(a, "Grim Neigh")) bump(a, 3, 1);
       if (has(a, "Beast Boost") && a.stats) { const x = a.stats.slice(1).reduce((b, v, i, l) => (v > l[b] ? i : b), 0); bump(a, x + 1, 1); }
@@ -237,7 +285,11 @@ function useMove(s: State, a: Mon, side: Side, act: Action, R: () => number): vo
       if (!SOLID.some((x) => has(t, x))) { const n0 = t.statStages.reduce((x, y) => x + y, 0); stage(t, mv.foeStages, R, sign(t)); if (t.statStages.reduce((x, y) => x + y, 0) < n0) lowered(t); }
     }
     if (mv.dot && !t.dots!.includes(mv.dot)) t.dots!.push(mv.dot);
+    if (field && mv.id === CLEAR_SMOG) t.statStages = t.statStages.map(() => 0);
+    if (field && TAILS.includes(mv.id) && up(a)) shove(s, other(side), t, R);
   }
+  if (field && landed && TRAPS[mv.id]) lay(s, other(side), TRAPS[mv.id]);
+  if (field && landed && SPINS.includes(mv.id) && s.traps) s.traps[side] = {};
   if (mv.spread === "all") for (const p of active(s, side)) if (p !== a) { const d = dmg(a, p, mv); if (d > 0) setHp(p, p.hp - d * (0.85 + 0.15 * R())); }
   if (chains(a)) a.chain = chainAfter(a, aimed, mv, landed);
   if (landed) { stage(a, mv.selfStages?.filter((x) => !(has(a, "Sheer Force") && x.stages > 0)), R, sign(a)); if (mv.drawback === "recharge") a.skip = 1; }
@@ -278,10 +330,11 @@ export function step(s: State, mine: Map<number, Action>, R: () => number, their
   }
   const order = [...active(s, "me").filter((m) => mine.has(m.uid) && mine.get(m.uid)!.to === undefined).map((m) => ({ m, side: "me" as const, a: mine.get(m.uid)! })), ...active(s, "foe").filter((m) => !gone.has(m.uid)).map((m) => ({ m, side: "foe" as const, a: their.get(m.uid) ?? {} }))]
     .map((x) => ({ ...x, pr: (x.m.charge?.move ?? x.a.move)?.priority ?? 0, sp: speedOf(x.m, b), q: R() < 0.1 * count(x.m, "QUICK_CLAW") ? 1 : 0, r: R() })).sort((x, y) => y.pr - x.pr || y.q - x.q || (s.room ? x.sp - y.sp : y.sp - x.sp) || x.r - y.r);
-  for (const m of [...s.me, ...s.foe]) { m.flinch = false; m.acted = false; }
+  for (const m of [...s.me, ...s.foe]) { m.flinch = false; m.acted = gone.has(m.uid); }
   const hp0 = new Map(order.map((x) => [x.m.uid, x.m.hp]));
   for (const { m, side, a } of order) {
-    if (!up(m)) continue;
+    // Roar pode ter tirado de campo quem ainda ia agir.
+    if (!up(m) || s[side].indexOf(m) >= s.n) continue;
     m.acted = true;
     if (m.skip) { m.skip--; continue; }
     if (m.statusEffect === 4) { m.sleepTurns = (m.sleepTurns ?? 1) - 1; if (m.sleepTurns > 0) continue; m.statusEffect = 0; }
@@ -342,9 +395,10 @@ export function stateOf(b: BattleSnap, dmg: DmgFn, eff: EffFn, seen: MonSnap[] =
   const norm = (m: MonSnap): Mon => { const maxHp = maxHpOf(m), hp = Math.max(1, Math.round(currentHpOf(m))); return copy({ ...m, hp, maxHp, hpFraction: hp / maxHp }); };
   // Golpes ainda não vistos: um STAB de cada tipo, com ids próprios para as contas não se misturarem.
   const guess = (m: MonSnap): MonSnap => (m.movesComplete === false || !m.moves.some((v) => v.category !== 2) ? { ...m, movesComplete: true, moves: [...m.moves, ...foeMoves({ ...m, movesComplete: false }).filter((v) => v.id === -1).map((v) => ({ ...v, id: -100 - v.type, power: L.guess ? Math.round(L.guess * Math.min(1, 0.45 + m.level / 130)) : v.power })).filter((v) => !L.known || !m.moves.some((x) => x.type === v.type && x.category !== 2 && x.power >= 60))], unseen: 4 - m.moves.length } as MonSnap : m);
-  const tags = (side: "player" | "enemy") => (b.sideTags?.[side] ?? []).map((tag) => ({ side, tag, t: Math.max(1, b.fieldTurns?.tags.find((x) => x.tag === tag && x.side !== (side === "player" ? 2 : 1))?.turns ?? 3) }));
+  const tags = (side: "player" | "enemy") => (b.sideTags?.[side] ?? []).filter((tag) => !LAYERS[tag]).map((tag) => ({ side, tag, t: Math.max(1, b.fieldTurns?.tags.find((x) => x.tag === tag && x.side !== (side === "player" ? 2 : 1))?.turns ?? 3) }));
   const s: State = { me: [...b.player, ...b.bench].map(norm), foe: [...b.enemy, ...seen].map((m) => norm(guess(m))), n: b.player.length, trainer: !!b.trainerLeft, turn: 1, base: b, eff, fix: new Map(),
     screens: [...tags("player"), ...tags("enemy")], wind: { player: b.tailwind?.player ? 3 : 0, enemy: b.tailwind?.enemy ? 3 : 0 }, room: b.trickRoom ? 3 : 0 };
+  for (const [side, who, n] of [["me", "player", 1], ["foe", "enemy", 2]] as const) for (const tag of new Set(b.sideTags?.[who] ?? [])) if (LAYERS[tag]) trapsOf(s)[side][tag] = b.fieldTurns?.tags.find((x) => x.tag === tag && x.side === n)?.layers ?? 1;
   const est = dmgOf(s, snap(s));
   for (const [as, ts] of [[[...b.player, ...b.bench], b.enemy], [b.enemy, [...b.player, ...b.bench]]]) for (const a0 of as) for (const t of ts) { const a = as === b.enemy ? guess(a0) : a0; for (const m of a.moves) {
     if (m.category === 2) continue;

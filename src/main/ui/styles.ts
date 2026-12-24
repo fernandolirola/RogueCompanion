@@ -47,7 +47,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 .chip::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;background:var(--dust)}
 .chip.on{color:var(--bone)}.chip.on::before{background:var(--good)}
 .chip.off::before{background:var(--dust)}.chip.daily::before{background:var(--bad)}
-.dialog{position:absolute;inset:0;background:rgba(15,13,20,.78);display:flex;align-items:center;justify-content:center;padding:16px;z-index:2}
+.dialog{position:absolute;inset:0;background:rgba(15,13,20,.78);display:flex;align-items:center;justify-content:center;padding:16px;z-index:4}
 .dialog[hidden]{display:none}
 .dialog .box{background:var(--slate);border:2px solid var(--meh);border-radius:8px;padding:14px;max-width:320px}
 .dialog h3{margin:0 0 8px;font-size:15px}

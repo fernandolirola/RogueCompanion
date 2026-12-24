@@ -20,7 +20,7 @@ import { RARITY_LABELS, STAT_LABELS, TYPE_LABELS, esc, typeNames, typeTag } from
 
 export type UpcomingEvo = { name: string; into: string | null; level: number; left: number; conditional: boolean };
 
-export type NextBiome = { biome: number; chanceNoMap: number; huntNames: string[]; uncaught: number; catches: string[]; catchScore: number; trainer: number; best?: boolean };
+export type NextBiome = { biome: number; chanceNoMap: number; huntNames: string[]; uncaught: number; catches: string[]; catchScore: number; trainer: number; /** Parte dos encontros que o time não vence com folga, de 0 a 1, e os piores. */ danger: number; threats: string[]; best?: boolean };
 
 const line = (label: string, body: string, tip = "") => `<div class="ln"${tip ? ` title="${esc(tip)}"` : ""}><i>${label}</i><div>${body}</div></div>`;
 
@@ -381,10 +381,11 @@ export function nextBiomeSection(list: NextBiome[] | null | undefined): string {
   if (!list || !list.length) return "";
   const pct = (p: number) => `${p >= 0.1 ? Math.round(p * 100) : num((p * 100).toFixed(1))}%`;
   return `<details class="sec" data-fold="next" open><summary><h2>${tx("Próximo bioma")}</h2></summary><div class="grid">${list.map((n) => {
-    const tip = [n.catches.length ? tx`Bons pro time: ${n.catches.join(", ")}` : tx("Nenhuma captura que tape buraco do time"), tx`Treinadores em ~${Math.round(n.trainer * 100)}% das ondas comuns`].join(". ");
+    const tip = [n.catches.length ? tx`Bons pro time: ${n.catches.join(", ")}` : tx("Nenhuma captura que tape buraco do time"), tx`Treinadores em ~${Math.round(n.trainer * 100)}% das ondas comuns`, n.threats.length ? tx`Mais difíceis para o time: ${n.threats.join(", ")}` : ""].filter(Boolean).join(". ");
     return `<div class="card nb${n.huntNames.length ? " hunt" : ""}${n.best ? " best" : ""}" title="${esc(tip)}"><div class="name">${n.best ? "★ " : ""}${esc(biomeName(n.biome))}<span class="lv">${tx`${pct(n.chanceNoMap)} sem Mapa`}</span></div>`
     + (n.huntNames.length ? `<ul class="reasons"><li>${tx`Caça: ${n.huntNames.map(esc).join(", ")}`}</li></ul>` : "")
     + (n.catches.length ? `<div class="meta nb-c">${tx`Capture ${esc(n.catches.slice(0, 2).join(", "))}`}</div>` : "")
+    + `<div class="meta">${n.danger >= 0.4 ? tx`Perigo alto: ${esc(n.threats.slice(0, 2).join(", "))}` : n.danger >= 0.2 ? tx("Perigo médio") : tx("Perigo baixo")}</div>`
     + `<div class="meta">${tx`${n.uncaught} ${n.uncaught === 1 ? tx("espécie que falta") : tx("espécies que faltam")} na sua Dex`}</div></div>`;
   }).join("")}</div>`
     + `<p class="meta">${tx("Com Mapa você escolhe entre os que aparecerem.")}</p></details>`;
