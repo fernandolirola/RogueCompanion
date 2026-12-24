@@ -222,19 +222,23 @@ function teamScore(ms: Member[]): number {
   return ms.reduce((a, x) => a + power(x), 0) - 0.5 * uncoveredOf(ms).length - sharedOf(ms).reduce((a, s) => a + 0.8 * (s.weak - 2), 0);
 }
 
-type FullTeam = { ms: Member[]; base: number; late: { r: LateRival; rows: number[][]; base: number; level: number } | null };
+/** O único com Pokérus não sai do time. Qualquer infectado passa o vírus aos vizinhos (trySpreadPokerus): com dois ou mais, todos podem sair. */
+const soleCarrier = (party: MonSnap[]): number | null => { const c = party.filter((m) => m.pokerus); return c.length === 1 ? c[0].uid : null; };
+
+type FullTeam = { keep: number | null; ms: Member[]; base: number; late: { r: LateRival; rows: number[][]; base: number; level: number } | null };
 const fullTeam = (party: MonSnap[], idx: Map<number, Line>, r: LateRival | null): FullTeam => {
   const ms = party.map((m) => memberOf(m, idx)), rows = r ? party.map((m) => rivalRow(m, r)) : [];
-  return { ms, base: teamScore(ms), late: r && { r, rows, base: rivalScore(rows), level: Math.round(sum(party.map((m) => m.level)) / party.length) } };
+  return { keep: soleCarrier(party), ms, base: teamScore(ms), late: r && { r, rows, base: rivalScore(rows), level: Math.round(sum(party.map((m) => m.level)) / party.length) } };
 };
 /** Peso medido em lutas simuladas das ondas 190 e 195 com um time cheio e seis candidatos. */
 const LATE_WEIGHT = 2;
 
 /** Melhor troca de um time cheio por este candidato; null se nenhuma troca ganha o bastante. */
-function bestSwap(cand: Member, { ms, base, late }: FullTeam): Upgrade | null {
+function bestSwap(cand: Member, { keep, ms, base, late }: FullTeam): Upgrade | null {
   let best: { i: number; gain: number; late: number } | null = null;
   const row = late && cand.base?.length === 6 ? rivalRow(rookie(cand.def, cand.base, late.level, ms[0].mon!), late.r) : null;
-  ms.forEach((_, i) => {
+  ms.forEach((x0, i) => {
+    if (x0.mon!.uid === keep) return;
     const boss = row ? rivalScore(late!.rows.map((x, j) => (j === i ? row : x))) - late!.base : 0;
     const gain = teamScore(ms.map((x, j) => (j === i ? cand : x))) - base + LATE_WEIGHT * boss;
     if (!best || gain > best.gain) best = { i, gain, late: boss };

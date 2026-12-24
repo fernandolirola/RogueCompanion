@@ -288,6 +288,18 @@ export const rivalRow = (m: MonSnap, r: LateRival) => { const g = grown(m, r.wav
 /** Quem ainda não está no time: atributos médios e um golpe de cada tipo da forma final. */
 export const rookie = (types: number[], base: number[], level: number, like: MonSnap): MonSnap => ({ ...like, types, baseStats: base, seenBase: undefined, stats: averagedStats(base, level), level, moves: stabs(types, base), abilityName: "", abilities: undefined, nature: null, ivs: null });
 
+/** Quem mais rende contra o Campeão ou o último rival, do melhor para o pior. Vazio antes da onda 100, quando o time ainda muda muito. */
+export function bossOrder(party: MonSnap[], wave: number | undefined, modeId: number | null | undefined, seen: SeenFoes = { trainers: {}, rival: [] }): number[] {
+  if (modeId !== 0 || !wave || wave < 100 || wave >= LAST_RIVAL || !party.length) return [];
+  const at = wave < CHAMPION ? CHAMPION : LAST_RIVAL, left = regions("e4", seen);
+  const foes = at === LAST_RIVAL ? rivalFoes(at, seen).foes
+    : left.flatMap((i) => DATA.waves[at][1][i].flatMap((t, _, all) => trainerFoes(t, 1 / left.length / all.length)));
+  return party.map((m) => ({ uid: m.uid, v: rivalRow(m, { foes, wave, at }).reduce((a, x) => a + x, 0) })).sort((a, b) => b.v - a.v).map((x) => x.uid);
+}
+
+/** Última luta fixa que ainda vem neste bloco de 10 ondas: até ela um nível acima do limite continua valendo. */
+export const bossInBlock = (wave: number): number | null => [...RIVALS, ...EVIL_BOSSES, ...ELITE, CHAMPION].filter((w) => w > wave && Math.ceil(w / 10) === Math.ceil(wave / 10)).sort((a, b) => b - a)[0] ?? null;
+
 /** Anota o que uma batalha fixa mostrou. Devolve true se há novidade. */
 export function noteFoes(seen: SeenFoes, wave: number, trainer: number | null | undefined, speciesIds: number[]): boolean {
   let changed = false;

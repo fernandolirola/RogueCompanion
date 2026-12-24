@@ -1,3 +1,4 @@
+import { bossInBlock, bossOrder } from "./fights";
 import { tx } from "./i18n";
 import { abilitiesOf } from "./damage";
 import { bulk, natureValue, offense, role, statWeights } from "./roles";
@@ -202,10 +203,22 @@ function scoreOne(o: RewardOption, ctx: Ctx): [number, string] {
   if (o.teraType !== undefined || /TERA_SHARD/.test(id)) return scoreTera(o, ctx, alive);
   if (/FORM_CHANGE_ITEM/.test(id)) return users.length ? [id.startsWith("RARE") ? 74 : 66, tx`Muda a forma de ${users[0].name}.`] : [5, tx("Ninguém do time usa.")];
   if (id === "RARE_CANDY") {
-    const top = carryOf(alive, ctx);
-    return [BASE.RARE_CANDY, top ? tx`Sobe 1 nível. Rende mais em ${top.name}, quem mais bate no time.` : tx("Sobe 1 nível.")];
+    const top = carryOf(alive, ctx), cap = ctx.maxLevel, wave = ctx.wave ?? 0;
+    if (!top) return [BASE.RARE_CANDY, tx("Sobe 1 nível.")];
+    // Itens e níveis num Pokémon só vencem muito mais o Campeão e o último rival do que espalhados.
+    const order = bossOrder(alive, ctx.wave, ctx.modeId, ctx.seen).map((u) => alive.find((m) => m.uid === u)!), star = order[0] ?? top;
+    if (ctx.modeId !== 0 || !cap) return [BASE.RARE_CANDY, tx`Sobe 1 nível. Rende mais em ${top.name}, quem mais bate no time.`];
+    // Doce passa do limite e o nível não se perde quando ele sobe (medido no jogo). Acima do 200 cada nível dá 10% de poder ao Dynamax Cannon, até dobrar.
+    if (star.level >= 200) {
+      const next = (order.length ? order : [...alive].sort((a, b) => powerOf(ctx, b) - powerOf(ctx, a))).find((m) => m.level < 200);
+      return next ? [BASE.RARE_CANDY, tx`Dê para ${next.name}. ${star.name} já está no nível ${star.level}, e acima do 200 o Dynamax Cannon do Eternatus fica mais forte.`]
+        : [34, tx("Todos já estão no nível 200 ou mais. Acima disso, o Dynamax Cannon do Eternatus fica mais forte.")];
+    }
+    const boss = bossInBlock(wave), score = boss === 190 ? 90 : boss === 195 ? 84 : BASE.RARE_CANDY;
+    return star.level < cap ? [score, tx`Dê para ${star.name}, nível ${star.level}. Um só com nível alto vence mais que o time todo um pouco acima.`]
+      : [score, tx`Dê para ${star.name}, nível ${star.level}. Está no limite de experiência (${cap}), e o doce passa dele.`];
   }
-  if (id === "RARER_CANDY") return [clamp(BASE.RARER_CANDY - 4 * Math.max(0, 4 - alive.length)), tx("Sobe 1 nível do time todo.")];
+  if (id === "RARER_CANDY") return [ctx.modeId === 0 && bossInBlock(ctx.wave ?? 0) === 190 ? 92 : clamp(BASE.RARER_CANDY - 4 * Math.max(0, 4 - alive.length)), tx("Sobe 1 nível do time todo.")];
   if (id === "ATTACK_TYPE_BOOSTER" && o.boostType !== undefined) {
     const t = o.boostType;
     const best = bestOf(alive, (m) => {

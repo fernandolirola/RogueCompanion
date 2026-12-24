@@ -99,7 +99,7 @@ export function createTracker() {
     noteCapture(log: CaptureLog | null): boolean {
       if (!run || !log || log.result === null || throwsSeen.has(log)) return false;
       throwsSeen.add(log);
-      run.throws = [...(run.throws ?? []), { chance: log.chance, caught: log.result === "caught" }];
+      run.throws = [...(run.throws ?? []), { chance: log.chance, caught: log.result === "caught", ball: log.ball }];
       return true;
     },
     current(): RunRecord | null {

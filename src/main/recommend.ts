@@ -1,9 +1,9 @@
 import { lazy, num, tx } from "./i18n";
 import { blocksFirstKo } from "./ability-warn";
 import { BALL_MULTIPLIERS, catchChance } from "./catch";
-import { lookahead, type Action } from "./lookahead";
+import { L, entries, lookahead, type Action } from "./lookahead";
 import { T } from "./tuning";
-import { abilitiesOf, statsOf, CRIT, critChance, effectiveStat } from "./damage";
+import { CHAINED, chainGrowth, abilitiesOf, statsOf, CRIT, critChance, effectiveStat } from "./damage";
 import { SELF_FAINT } from "./move-facts";
 import type { BattleSnap, MonSnap, MoveSnap } from "./types";
 import { typeEff } from "./type-chart";
@@ -67,12 +67,18 @@ export type TeraPlay = { type: number; moveName: string; targetName: string; win
 export type Spent = { by: string; into?: string };
 
 /** A jogada veio da simulação à frente: partidas jogadas, jogada que ela substituiu, e chance de derrubar o inimigo e HP do time no fim com cada uma. */
-export type LookNote = { games: number; instead: string; ko: number; nowKo: number; team: number; nowTeam: number };
+export type LookNote = { games: number; instead: string; /** Mesmo golpe, outro alvo: quem ele mirava antes. */ aim?: string; ko: number; nowKo: number; team: number; nowTeam: number };
+
+/** Dupla: o parceiro age antes no mesmo alvo. Se ele cair, o jogo passa este golpe para o outro inimigo (redirectMoves). */
+export type Cover = { by: string; into: string; pct: number };
+
+/** Vai cair antes de atacar e mesmo assim nenhuma troca termina melhor: quem mandar depois. */
+export type Stay = { games: number; send: string };
 
 export type MovePick =
   | { attackerUid: number; moveName: string; targetUid: number; targetName: string; effectiveness: number; damagePct: number; kos: boolean; actsFirst: boolean; variable: boolean;
       koChance: number; turns: number; hits?: number; drawback?: MoveSnap["drawback"]; verdict: Verdict;
-      ppLeft?: number; alt?: { moveName: string; targetName: string; damagePct: number }; plan?: Plan; switch?: SwitchPlay; tera?: TeraPlay; ally?: AllyHit; spent?: Spent; look?: LookNote }
+      ppLeft?: number; alt?: { moveName: string; targetName: string; damagePct: number }; plan?: Plan; switch?: SwitchPlay; tera?: TeraPlay; ally?: AllyHit; spent?: Spent; look?: LookNote; cover?: Cover; stay?: Stay }
   | { attackerUid: number; none: true; plan?: Plan; switch?: SwitchPlay; look?: LookNote }
   | { attackerUid: number; catchStep: CatchStep };
 
@@ -465,12 +471,13 @@ function rampDamage(me: MonSnap, target: MonSnap, m: MoveSnap, d: number, goal: 
   const per = (xs: MoveSnap["selfStages"], stat: number, sign: number) => (xs ?? []).filter((x) => x.stages * sign > 0 && x.stats.includes(stat)).reduce((a, x) => a + (x.stages * x.chance) / 100, 0);
   const sheer = has(me, "Sheer Force");
   const up = has(target, "Unaware") || sheer || m.atkFrom === "foe" ? 0 : per(m.selfStages, mine, 1) * turn, down = sheer ? 0 : per(m.foeStages, theirs, -1);
-  if (!up && !down && !chip && !once) return d;
+  const grows = CHAINED.has(m.id);
+  if (!up && !down && !chip && !once && !grows) return d;
   const mult = (x: number) => { const v = Math.max(-6, Math.min(6, x)); return v >= 0 ? (2 + v) / 2 : 2 / (2 - v); };
   const a0 = me.statStages[mine - 1] ?? 0, d0 = target.statStages[theirs - 1] ?? 0;
   let sum = 0, n = 0;
   while (n < MAX_USES && sum < goal) {
-    const own = d * (mult(a0 + up * n) / mult(a0)) * (mult(d0) / mult(d0 + down * n));
+    const own = d * (mult(a0 + up * n) / mult(a0)) * (mult(d0) / mult(d0 + down * n)) * (grows ? chainGrowth(me, target, m, n) : 1);
     sum += (n > 0 ? Math.max(once ? 0 : own, follow) + chip : own);
     n++;
   }
@@ -1060,8 +1067,15 @@ function catchActions(me: MonSnap, foe: MonSnap, st: CState, b: BattleSnap, dmg:
  * Por quantas bolas o sono ou o gelo ainda dura, com a chance de cada caso (doSetStatus, checkSleep, checkFreeze).
  * Vale até acordar: depois disso a bola perde o ×2,5. usedFirst: quem aplica o status age antes do alvo, que já gasta um turno nele.
  */
-function statusBalls(status: number, turnsLeft: number | undefined, fresh: boolean, usedFirst: boolean, spent: number): [number, number][] {
+function statusBalls(status: number, turnsLeft: number | undefined, fresh: boolean, usedFirst: boolean, spent: number, foe?: MonSnap): [number, number][] {
+  // Lum Berry cura no fim do turno em que o status entra.
+  if (fresh && status && foe?.items?.some((i) => i.id === "BERRY" && i.berry === 1)) return [[0, 1]];
   if (status !== 4 && status !== 5) return [[Infinity, 1]];
+  // Early Bird gasta dois turnos de sono por vez.
+  if (status === 4 && foe && abilitiesOf(foe).includes("Early Bird")) {
+    const half: [number, number][] = !fresh ? (turnsLeft !== undefined ? [[turnsLeft, 1]] : [[1, 0.5], [2, 0.5]]) : [[2, 1 / 3], [3, 2 / 3]];
+    return half.map(([n, p]) => [Math.max(0, Math.ceil(n / 2) - (fresh && usedFirst ? 1 : 0) - spent), p]);
+  }
   const lens: [number, number][] = status === 4
     ? (!fresh ? (turnsLeft !== undefined ? [[turnsLeft, 1]] : [[1, 0.5], [2, 0.5]]) : usedFirst ? [[1, 1 / 3], [2, 2 / 3]] : [[2, 1 / 3], [3, 2 / 3]])
     : usedFirst || !fresh ? [[1, 0.25], [2, 0.75]] : [[1, 0.25], [2, 0.19], [3, 0.56]];
@@ -1095,6 +1109,8 @@ function planCatchFor(me: MonSnap, foe: MonSnap, b: BattleSnap, dmg: DmgFn, eff:
   const s0: CState = { hp: currentHpOf(foe), status: foe.statusEffect ?? 0 };
   let best: CPlan | null = null;
   const leftovers = itemCount(foe, "LEFTOVERS") / 16;
+  // Recover e parecidos, pela chance de ele usar um golpe assim no turno.
+  const heals = (foe.statusEffect === 4 || foe.statusEffect === 5) || !foe.moves.some((m) => m.heal && m.category === 2) ? 0 : foeOptions(foe, b, dmg).reduce((a, o) => a + (o.move.category === 2 ? o.p * (o.move.heal ?? 0) : 0), 0);
   const sitrus = (foe.items ?? []).some((it) => it.id === "BERRY" && it.berry === 0);
   // Quem cai é trocado por outro, que continua jogando bolas; sem mais ninguém, a captura acaba ali.
   const backup = b.bench.some((m) => m.hpFraction > 0) || b.player.some((m) => m.uid !== me.uid && m.hpFraction > 0);
@@ -1113,8 +1129,8 @@ function planCatchFor(me: MonSnap, foe: MonSnap, b: BattleSnap, dmg: DmgFn, eff:
     for (const a of pre) ok *= (1 - a.ko);
     const at = pre.findIndex((x) => x.kind === "status");
     const one = (i: number, status: number) => (ball.i === 4 ? 1
-      : catchChance({ ...foe, hpFraction: Math.min(1, end.hp / max + leftovers * i), statusEffect: status }, BALL_MULTIPLIERS[ball.i], ctx.dexCount, ctx.charm, ctx.daily, ctx.fresh));
-    const lens = statusBalls(end.status, foe.sleepTurns, at >= 0, faster(me, foe, b) || (at >= 0 && pre[at].move.priority > 0), at >= 0 ? pre.length - 1 - at : startTurns + pre.length);
+      : catchChance({ ...foe, hpFraction: Math.min(1, end.hp / max + (leftovers + (status === 4 || status === 5 ? 0 : heals)) * i), statusEffect: status }, BALL_MULTIPLIERS[ball.i], ctx.dexCount, ctx.charm, ctx.daily, ctx.fresh));
+    const lens = statusBalls(end.status, foe.sleepTurns, at >= 0, faster(me, foe, b) || (at >= 0 && pre[at].move.priority > 0), at >= 0 ? pre.length - 1 - at : startTurns + pre.length, foe);
     const good = throwSeries(n, (i, on) => one(i, on ? end.status : 0), lens);
     // Status que erra deixa o alvo como estava em todas as bolas, então é um caso à parte e não uma média por bola.
     const lands = at >= 0 ? pre[at].hit * paraMult(me) : 1;
@@ -1340,11 +1356,17 @@ function withAction(b: BattleSnap, p: MovePick, a: Action, dmg: DmgFn, eff: EffF
   return c.best ? pickOf(c, c.best, eff) : { attackerUid: me.uid, none: true, plan: c.plan, switch: c.sw };
 }
 
+/** Dá para capturar agora ou mais adiante na luta. Inimigo de treinador nunca, mesmo de espécie nova. */
+export const canBeCaught = (f: MonSnap): boolean => f.catchable !== false || !!f.catchLater || !!f.shieldUp;
+
+/** O inimigo age antes e derruba: o golpe sugerido nem sai. */
+export const fallsBefore = (p: MovePick): boolean => "verdict" in p && !p.actsFirst && p.verdict.race === "lose" && p.verdict.theirs === 1;
+
 /**
  * Confere a sugestão jogando a luta à frente e troca a jogada quando outra termina claramente melhor.
  * canSwitch: false logo depois de uma troca, para não ficar trocando sem parar. Captura fica com o planejador dela.
  */
-export function refine(b: BattleSnap, picks: MovePick[], dmg: DmgFn, eff: EffFn, opts: { canSwitch?: boolean; ms?: number; games?: number; bench?: MonSnap[] } = {}): MovePick[] {
+export function refine(b: BattleSnap, picks: MovePick[], dmg: DmgFn, eff: EffFn, opts: { canSwitch?: boolean; ms?: number; games?: number; bench?: MonSnap[]; /** Há alguém para capturar: só vale tirar de campo quem está perdendo. */ swapOnly?: boolean } = {}): MovePick[] {
   const own = new Map<number, Action>();
   for (const p of picks) {
     const a = actionOf(p, b.player.find((m) => m.uid === p.attackerUid)!);
@@ -1353,14 +1375,37 @@ export function refine(b: BattleSnap, picks: MovePick[], dmg: DmgFn, eff: EffFn,
   }
   const sure = picks.length === 1 && "verdict" in picks[0] && picks[0].koChance >= 0.95 && picks[0].actsFirst && own.get(picks[0].attackerUid)!.move?.category !== 2;
   if (sure || picks.length !== b.player.length) return picks;
+  if (opts.swapOnly && !picks.some((p) => "verdict" in p && p.verdict.race === "lose")) return picks;
   const taken = new Set([...own.values()].map((a) => a.to));
-  const options = new Map(b.player.map((me) => { const now = own.get(me.uid)!; return [me.uid, optionsFor(b, me, dmg, eff).filter((a) => (a.to === undefined ? a.move!.id !== now.move?.id || a.target !== now.target : opts.canSwitch !== false && !taken.has(a.to)))]; }));
+  const options = new Map(b.player.map((me) => { const now = own.get(me.uid)!; return [me.uid, optionsFor(b, me, dmg, eff).filter((a) => (a.to === undefined ? !opts.swapOnly && a.move!.id !== now.move?.id || a.target !== now.target : opts.canSwitch !== false && !taken.has(a.to)))]; }));
   const r = lookahead(b, own, options, dmg, eff, opts);
-  if (!r) return picks;
+  if (!r) {
+    const p = picks[0], bench = b.bench.filter((m) => m.hpFraction > 0);
+    if (picks.length !== 1 || !bench.length || !fallsBefore(p) || own.get(p.attackerUid)!.to !== undefined || opts.canSwitch === false) return picks;
+    const top = entries({ ...b, player: [], bench }, dmg, eff, opts.games, opts.bench, opts.ms)[0], send = bench.find((m) => m.uid === top?.uid)?.name;
+    return send ? [{ ...p, stay: { games: opts.games ?? L.lookGames, send } } as MovePick] : picks;
+  }
   const i = picks.findIndex((p) => p.attackerUid === r.uid), old = own.get(r.uid)!, next = withAction(b, picks[i], r.action, dmg, eff);
   if (!next || "catchStep" in next) return picks;
   const instead = old.move?.name ?? b.bench.find((m) => m.uid === old.to)?.name ?? "?";
-  return picks.map((p, k) => (k === i ? { ...next, look: { games: r.games, instead, ko: r.ko, nowKo: r.nowKo, team: r.team, nowTeam: r.nowTeam } } : p));
+  const aim = r.action.move && r.action.move.id === old.move?.id ? b.enemy.find((f) => f.uid === old.target)?.name : undefined;
+  return picks.map((p, k) => (k === i ? { ...next, look: { games: r.games, instead, ...(aim ? { aim } : {}), ko: r.ko, nowKo: r.nowKo, team: r.team, nowTeam: r.nowTeam } } : p));
+}
+
+/** Marca o segundo de dois golpes no mesmo alvo: ele cobre um erro do primeiro ou acerta o outro inimigo. */
+export function withCover(b: BattleSnap, picks: MovePick[], dmg: DmgFn): MovePick[] {
+  if (picks.length !== 2 || b.enemy.length !== 2) return picks;
+  const aims = picks.map((p) => {
+    const me = b.player.find((m) => m.uid === p.attackerUid), a = me && actionOf(p, me);
+    return a?.move && a.move.category !== 2 && !a.move.spread && a.move.drawback !== "delay" && "verdict" in p && !p.spent && a.target === p.targetUid ? { me: me!, move: a.move, p } : null;
+  });
+  const [x, y] = aims;
+  if (!x || !y || x.p.targetUid !== y.p.targetUid) return picks;
+  const before = x.move.priority !== y.move.priority ? x.move.priority > y.move.priority : faster(x.me, y.me, b);
+  const [first, second] = before ? [x, y] : [y, x], other = b.enemy.find((f) => f.uid !== x.p.targetUid)!;
+  if (first.p.koChance < 0.05) return picks;
+  const pct = Math.round(Math.min(1, (dmg(second.me, other, second.move) * (second.move.hits ?? 1)) / Math.max(1, currentHpOf(other))) * 100);
+  return picks.map((p) => (p === second.p ? { ...second.p, cover: { by: first.me.name, into: other.name, pct } } : p));
 }
 
 const STELLAR = 19;

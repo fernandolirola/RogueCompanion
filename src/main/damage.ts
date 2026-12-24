@@ -180,7 +180,17 @@ const partners = (b: BattleSnap | undefined, m: MonSnap): string[] => {
 };
 
 const hpOf = (m: MonSnap) => (Number.isFinite(m.hp) ? m.hp : (statsOf(m)[0] ?? 1) * m.hpFraction);
-const holds = (m: MonSnap) => (m.items ?? []).reduce((a, i) => a + i.count, 0) > 0;
+/** Pilhas de itens que podem ser passados: só essas contam para Acrobatics e Knock Off. */
+const held = (m: MonSnap) => (m.items ?? []).reduce((a, i) => a + (i.stuck ? 0 : i.count), 0);
+/**
+ * Golpes que dobram conforme a ordem do turno, que o jogo ainda não sabe na hora da escolha.
+ * Payback: o alvo já agiu. Avalanche e Revenge: o alvo já bateu; contra você vale o pior caso.
+ */
+function turnPower(a: MonSnap, t: MonSnap, id: number, mineHit: boolean): number {
+  if (id === 371) return effectiveStat(a, 5) < effectiveStat(t, 5) ? 2 : 1;
+  if (id !== 419 && id !== 279) return 1;
+  return t.moves.length && (mineHit ? t.moves.some((x) => x.category !== 2) : t.moves.every((x) => x.category !== 2)) ? 2 : 1;
+}
 
 /** Dano que não passa pela fórmula: nível, metade do HP, nocaute direto, valor fixo e contra-ataques (sem golpe recebido, 1). */
 function fixedDamage(a: MonSnap, t: MonSnap, m: MoveSnap): number | null {
@@ -194,6 +204,29 @@ function fixedDamage(a: MonSnap, t: MonSnap, m: MoveSnap): number | null {
   return [68, 243, 368, 894].includes(m.id) ? 1 : null;
 }
 
+/** Golpes que crescem a cada uso seguido: grupo, soma por uso (0 dobra), teto de poder e se volta ao começo depois do teto. */
+const CHAINS: Record<number, { add: number; max: number; loop?: boolean }> = { 205: { add: 0, max: 480, loop: true }, 301: { add: 0, max: 480, loop: true }, 210: { add: 0, max: 160 }, 497: { add: 40, max: 200 } };
+export const CHAINED = new Set(Object.keys(CHAINS).map(Number));
+/** Sequência depois de usar um golpe na simulação. Defense Curl vale como um uso de Rollout e Ice Ball. */
+export function chainAfter(a: MonSnap, t: MonSnap, m: MoveSnap, landed: boolean): MonSnap["chain"] {
+  const c = CHAINS[m.id];
+  if (m.id === 111 && landed) return { ids: [205, 301], n: 1 };
+  // Echoed Voice não perde a sequência quando erra.
+  if (!c || (!landed && m.id !== 497)) return { ids: [], n: 0 };
+  const now = livePower(a, t, m);
+  if (c.loop && now >= c.max) return { ids: [], n: 0 };
+  return { ids: [m.id], n: Math.round(c.add ? (now - m.power) / c.add : Math.log2(now / m.power)) + 1 };
+}
+
+/** Quanto o golpe em sequência cresce depois de mais n usos, já contando que errar volta ao começo. 1 para os outros golpes. */
+export function chainGrowth(a: MonSnap, t: MonSnap, m: MoveSnap, n: number): number {
+  if (!CHAINS[m.id] || n < 1) return 1;
+  let me = a;
+  for (let i = 0; i < n; i++) me = { ...me, chain: chainAfter(me, t, m, true) };
+  const kept = m.accuracy > 0 && m.id !== 497 ? Math.min(1, m.accuracy / 100) ** n : 1, now = livePower(a, t, m);
+  return (kept * livePower(me, t, m) + (1 - kept) * m.power) / now;
+}
+
 /** Poder agora, para golpes que dependem do HP, do status ou dos itens de quem está em campo. */
 export function livePower(a: MonSnap, t: MonSnap, m: MoveSnap): number {
   const hp = a.hpFraction, status = t.statusEffect ?? 0, own = a.statusEffect ?? 0;
@@ -201,8 +234,11 @@ export function livePower(a: MonSnap, t: MonSnap, m: MoveSnap): number {
     case 175: case 179: return hp < 0.0417 ? 200 : hp < 0.1042 ? 150 : hp < 0.2083 ? 100 : hp < 0.3542 ? 80 : hp < 0.6875 ? 40 : 20;
     case 378: case 462: return Math.max(1, Math.floor(120 * t.hpFraction));
     case 912: return Math.max(1, Math.floor(100 * t.hpFraction));
-    case 512: return holds(a) ? m.power : m.power * 2;
-    case 282: return holds(t) ? m.power * 1.5 : m.power;
+    case 512: return Math.floor(m.power * Math.max(1, 2 - 0.2 * held(a)));
+    case 360: return Math.max(1, Math.floor(Math.min(150, (25 * effectiveStat(t, 5)) / Math.max(1, effectiveStat(a, 5)) + 1)));
+    case 486: { const r = effectiveStat(t, 5) / Math.max(1, effectiveStat(a, 5)); return r <= 0.25 ? 150 : r <= 1 / 3 ? 120 : r <= 0.5 ? 80 : r <= 1 ? 60 : 40; }
+    case 371: case 419: case 279: return m.power;
+    case 282: return held(t) > 0 ? m.power * 1.5 : m.power;
     case 362: return t.hpFraction <= 0.5 ? m.power * 2 : m.power;
     case 506: case 844: return status ? m.power * 2 : m.power;
     case 474: return status === 1 || status === 2 ? m.power * 2 : m.power;
@@ -211,6 +247,8 @@ export function livePower(a: MonSnap, t: MonSnap, m: MoveSnap): number {
   }
   if (m.scale === "userHp") return Math.max(1, Math.floor(m.power * hp));
   if (m.scale === "boosts") return m.power + 20 * a.statStages.reduce((x, s) => x + Math.max(0, s), 0);
+  const c = CHAINS[m.id];
+  if (c && a.chain) { const n = a.chain.ids.includes(m.id) ? a.chain.n : 0; return Math.min(c.max, c.add ? m.power + c.add * n : m.power * 2 ** n); }
   return m.live?.[t.uid] ?? m.power;
 }
 
@@ -225,7 +263,7 @@ export type DamageCtx = {
 export function damageFor(ctx: DamageCtx, attacker: MonSnap, target: MonSnap, move: MoveSnap): number {
   if (ctx.allowHidden) {
     const real = ctx.adapter.simulateDamage(attacker.uid, target.uid, move.id);
-    if (real !== null) return real;
+    if (real !== null) return real * turnPower(attacker, target, move.id, !ctx.battle?.enemy.some((f) => f.uid === target.uid));
   }
   const b = ctx.battle;
   const targetIsFoe = !!b?.enemy.some((f) => f.uid === target.uid);
@@ -253,7 +291,7 @@ export function damageFor(ctx: DamageCtx, attacker: MonSnap, target: MonSnap, mo
   if (fixed !== null) return fixed;
   // Freeze-Dry é super efetivo contra Água, que normalmente resiste a gelo.
   const real = move.id === 573 && target.types.includes(WATER) ? eff * 4 : eff;
-  const hit = estimateDamage(attacker, target, { ...move, power: livePower(attacker, target, move) }, real, env);
+  const hit = estimateDamage(attacker, target, { ...move, power: livePower(attacker, target, move) * turnPower(attacker, target, move.id, !targetIsFoe) }, real, env);
   // False Swipe e Hold Back sempre deixam 1 de HP.
   return move.id === 206 || move.id === 610 ? Math.min(hit, Math.max(0, Math.floor(hpOf(target)) - 1)) : hit;
 }

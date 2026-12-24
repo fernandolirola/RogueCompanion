@@ -1,7 +1,9 @@
 // Seções da aba Batalha fora da luta: time, starters, builds, golpe novo, encontro, GTS e próximo bioma.
 import { lazy, num, tx } from "../i18n";
 import { NATURE_NAMES, biomeName, natureEffect, sum } from "../constants";
-import { biases } from "../accuracy";
+import { biases, checkAll } from "../accuracy";
+import { BALL_NAMES } from "../catch";
+import type { Check, Throw } from "../check";
 import type { FightPlan } from "../fights";
 import type { IdealSet } from "../moveset";
 import type { TeamAnalysis } from "../type-chart";
@@ -230,9 +232,10 @@ function biasName(key: string): string {
 }
 
 /** Acerto das previsões em todas as runs guardadas, e onde a conta erra sempre para o mesmo lado. */
-export function accuracySection(a: Accuracy): string {
-  const n = a.mine[0] + a.theirs[0];
-  if (!n) return "";
+const VERDICT = lazy({ ok: ["✓", "good", "As porcentagens batem com o que aconteceu"], high: ["▼", "bad", "Aconteceu menos do que o painel promete, e o acaso não explica"], low: ["▲", "bad", "Aconteceu mais do que o painel promete, e o acaso não explica"], few: ["…", "", "Poucos casos para dizer se a porcentagem está certa"] } as const);
+export function accuracySection(a: Accuracy, throws: Throw[] = []): string {
+  const n = a.mine[0] + a.theirs[0], rep = checkAll(a, throws, BALL_NAMES);
+  if (!n && !throws.length) return "";
   const dec = (x: number) => num(Math.round(x * 10) / 10);
   const pct = (t: [number, number, number]) => Math.round((t[1] / t[0]) * 100);
   const cls = (p: number) => (p >= 85 ? "good" : p >= 65 ? "" : "bad");
@@ -240,13 +243,18 @@ export function accuracySection(a: Accuracy): string {
   const row = (label: string, value: string, tip: string, c = "") => rows.push(`<div class="ac-row" title="${esc(tip)}"><span>${label}</span><b class="${c}">${value}</b></div>`);
   if (a.mine[0]) row(tx("Seu dano"), `${pct(a.mine)}%`, tx`${a.mine[1]} de ${a.mine[0]} golpes seus dentro da faixa prevista`, cls(pct(a.mine)));
   if (a.theirs[0]) row(tx("Dano do inimigo"), `${pct(a.theirs)}%`, tx`${a.theirs[1]} de ${a.theirs[0]} golpes do inimigo dentro da faixa prevista`, cls(pct(a.theirs)));
-  const odds = (label: string, t: [number, number, number], what: string) => { if (t[0]) row(label, `${t[2]} <small>${tx`esperado ${dec(t[1])}`}</small>`, `${what}: ${t[2]}\n${tx`Esperado pela soma das chances: ${dec(t[1])}`}\n${tx`Em ${t[0]} ${t[0] === 1 ? tx("caso") : tx("casos")}`}`); };
-  odds(tx("Nocautes"), a.ko, tx("Nocautes no turno, seguindo a jogada sugerida"));
-  odds(tx("Lutas vencidas"), a.win, tx("Um contra um vencidos, seguindo a jogada sugerida"));
-  odds(tx("Golpe do inimigo"), a.foe, tx("Vezes em que o inimigo usou o golpe mais provável"));
+  const odds = (label: string, c: Check | null, what: string) => {
+    if (!c) return;
+    const [mark, cl, why] = VERDICT[c.verdict];
+    row(label, `${Math.round(c.gotPct)}% <small>${tx`esperado ${Math.round(c.expectedPct)}%`}</small> ${mark}`, `${what}: ${tx`${c.got} de ${c.n}`}\n${tx`Esperado pela soma das chances: ${dec(c.expected)}`}\n${why}`, cl);
+  };
+  odds(tx("Nocautes"), rep.ko, tx("Nocautes no turno, seguindo a jogada sugerida"));
+  odds(tx("Lutas vencidas"), rep.win, tx("Um contra um vencidos, seguindo a jogada sugerida"));
+  odds(tx("Golpe do inimigo"), rep.foe, tx("Vezes em que o inimigo usou o golpe mais provável"));
+  odds(tx("Bolas"), rep.ball, tx("Bolas que pegaram, sem contar captura garantida"));
   const bad = biases(a);
   const list = bad.length ? `<h3 class="tm-h ac-h" title="${tx("Golpe, habilidade, item ou clima com desvio médio de 12% ou mais em pelo menos 3 golpes")}">${tx("Onde a conta erra")}</h3><div>${bad.map((b) => `<div class="ac-row" title="${esc(tx`Em ${b.n} golpes, tirou em média ${Math.abs(b.pct)}% ${b.pct > 0 ? tx("a mais") : tx("a menos")} que o previsto`)}"><span>${esc(biasName(b.key))}</span><b>${b.pct > 0 ? "+" : "−"}${Math.abs(b.pct)}%</b></div>`).join("")}</div>` : "";
-  return shutFold("accuracy", tx("Acerto das previsões"), `${Math.round(((a.mine[1] + a.theirs[1]) / n) * 100)}%`, `<div class="card">${n < 20 ? `<div class="why">${tx`Poucos dados ainda: ${n} ${n === 1 ? tx("golpe") : tx("golpes")}`}</div>` : ""}${rows.join("")}${list}</div>`
+  return shutFold("accuracy", tx("Acerto das previsões"), n ? `${Math.round(((a.mine[1] + a.theirs[1]) / n) * 100)}%` : "", `<div class="card">${n && n < 20 ? `<div class="why">${tx`Poucos dados ainda: ${n} ${n === 1 ? tx("golpe") : tx("golpes")}`}</div>` : ""}${rows.join("")}${list}</div>`
     + `<button type="button" class="btn ac-x" data-act="export-accuracy">${tx("Exportar previsões")}</button>`, tx("Compara o que o painel previu com o que aconteceu, em todas as runs guardadas."));
 }
 

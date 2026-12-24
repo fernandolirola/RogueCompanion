@@ -1,9 +1,10 @@
 import { tx } from "./i18n";
 import { TIER_ODDS } from "./biomes";
 import { PHASE, natureBit, PASSIVE_UNLOCKED_BIT } from "./constants";
-import { BALL_MULTIPLIERS, catchChance, catchMath, type CaptureLog } from "./catch";
+import { BALL_MULTIPLIERS, catchChance, catchMath, catchRateOf, setShinyCatch, type CaptureLog } from "./catch";
 import { DELAYED, MOVE_COND, REGEN, SCREENS } from "./move-facts";
 import { abilityName } from "./build-advice";
+import { CHAINED } from "./damage";
 import type { TurnLog, HeldItem, FaintEvent, EggInfo, EvoInfo, BattleSnap, StarterInfo, StarterScreen, BiomeInfo, BiomeTable, DexEntry, MonSnap, MoveSnap, PartyMon, RewardContext, RewardOption, SpeciesDetail, StarterBuild, GtsGroup, EncounterSnap } from "./types";
 
 class AdapterError extends Error {}
@@ -279,6 +280,7 @@ function monSnap(p: Any): MonSnap {
     gender: safe(() => Number(p.gender), undefined),
     moves: safe(() => p.moveset.filter(Boolean).map((m: Any) => moveSnap(m, p)), []),
     revealedMoveIds: safe(() => [...new Set<number>(p.getLastXMoves(0).map((t: Any) => t.move))], []),
+    ...(safe(() => !!p.pokerus, false) ? { pokerus: true } : {}),
     catchRate: safe(() => Number(p.species.catchRate) || 0, 0),
     boss: safe(() => (p.isBoss() ? { segments: Number(p.bossSegments) || 1, index: Number(p.bossSegmentIndex) || 0 } : null), null),
     statusEffect: safe(() => Number(p.status?.effect) || 0, 0),
@@ -373,8 +375,21 @@ export function createAdapter(scene: unknown) {
     try { return fn(); } finally { safe(() => { if (b && "battleSeedState" in b) b.battleSeedState = seed; }, undefined); }
   };
 
+  /**
+   * Rollout, Ice Ball, Fury Cutter e Echoed Voice contam os usos anteriores pulando o mais novo, que o jogo já anotou como o uso atual.
+   * Antes de agir falta essa anotação: sem ela a conta fica um uso atrás. Só vale durante a leitura.
+   */
+  const asUsed = <T>(p: Any, mv: Any, fn: () => T): T => {
+    if (!p || !CHAINED.has(safe(() => Number(mv.id), 0)) || typeof p.getLastXMoves !== "function" || Object.prototype.hasOwnProperty.call(p, "getLastXMoves")) return fn();
+    const now = { move: Number(mv.id), targets: [], result: 1 };
+    try {
+      Object.defineProperty(p, "getLastXMoves", { configurable: true, value: (n = 1) => { const all = [now, ...(p.getMoveHistory() as Any[]).slice().reverse()]; return n <= 0 ? all : all.slice(0, n); } });
+      return fn();
+    } finally { safe(() => delete p.getLastXMoves, false); }
+  };
+
   /** Poder dos golpes variáveis pela função do jogo. Poder sorteado (Magnitude) fica de fora: mudaria a cada leitura. */
-  const livePower = (p: Any, mv: Any, foes: Any[]): Record<number, number> | null => {
+  const livePower = (p: Any, mv: Any, foes: Any[], before = true): Record<number, number> | null => {
     const list = mv ? attrs(mv, "VariablePowerAttr") : [];
     if (!list.length) return null;
     const seed = () => safe(() => String(S.currentBattle.battleSeedState), "");
@@ -382,7 +397,8 @@ export function createAdapter(scene: unknown) {
       const at = seed(), out: Record<number, number> = {};
       for (const t of foes) {
         const power = { value: Number(mv.power) };
-        if (!safe(() => { for (const a of list) a.apply(p, t, mv, [power]); return true; }, false)) return null;
+        const run = () => safe(() => { for (const a of list) a.apply(p, t, mv, [power]); return true; }, false);
+        if (!(before ? asUsed(p, mv, run) : run())) return null;
         if (power.value > 0) out[uidOf(t)] = power.value;
       }
       return at === seed() && Object.keys(out).length ? out : null;
@@ -416,6 +432,8 @@ export function createAdapter(scene: unknown) {
   const wrapped = new WeakSet<object>();
   let capture: CaptureLog | null = null;
   const captureCtx = () => {
+    // A tela de título guarda o evento ativo; a tabela de eventos não é alcançável daqui.
+    setShinyCatch(safe(() => { const e = (S.ui.handlers as Any[]).find((h) => h?.eventDisplay)?.eventDisplay.event, now = Date.now(); return e && now > +e.startDate && now < +e.endDate ? Number(e.shinyCatchMultiplier) : undefined; }, undefined));
     const charm = safe(() => Number((S.modifiers as Any[]).find((m: Any) => m?.type?.id === "CATCHING_CHARM")?.stackCount) || 0, 0);
     return { charm, daily: safe(() => !!S.gameMode.isDaily, false), fresh: safe(() => !!S.gameMode.isFreshStartChallenge(), false) };
   };
@@ -427,12 +445,14 @@ export function createAdapter(scene: unknown) {
       const ballType = safe(() => Number(ph.pokeballType), 0);
       const mult = ballType === 4 ? -1 : BALL_MULTIPLIERS[ballType] ?? 1;
       const c = captureCtx();
+      const shiny = safe(() => !!p.isShiny(), false);
       const rate = safe(() => Number(p.species.catchRate) || 0, 0);
+      const eased = catchRateOf(rate, shiny);
       const hpf = safe(() => p.hp / p.getMaxHp(), 1);
       const status = safe(() => Number(p.status?.effect) || 0, 0);
-      const math = catchMath(rate, hpf, status, mult, dexCount, c.charm, c.daily, c.fresh);
-      const chance = mult < 0 ? 1 : catchChance({ catchRate: rate, hpFraction: hpf, statusEffect: status } as MonSnap, mult, dexCount, c.charm, c.daily, c.fresh);
-      capture = { wave: safe(() => S.currentBattle.waveIndex, 0), uid: uidOf(p), name: safe(() => p.name, "?"), ball: ballType, shiny: safe(() => !!p.isShiny(), false), math, chance, critRoll: value, shakes: [], result: null };
+      const math = catchMath(eased, hpf, status, mult, dexCount, c.charm, c.daily, c.fresh);
+      const chance = mult < 0 ? 1 : catchChance({ catchRate: eased, hpFraction: hpf, statusEffect: status } as MonSnap, mult, dexCount, c.charm, c.daily, c.fresh);
+      capture = { wave: safe(() => S.currentBattle.waveIndex, 0), uid: uidOf(p), name: safe(() => p.name, "?"), ball: ballType, shiny, math, chance, critRoll: value, shakes: [], result: null };
     } else if (range === 65536 && capture && capture.uid === uidOf(p) && capture.result === null) {
       capture.shakes.push(value);
     }
@@ -485,7 +505,7 @@ export function createAdapter(scene: unknown) {
         return mods.filter((m: Any) => m && m.pokemonId === id).map((m: Any) => {
           const mt = safe(() => m.type.moveType, undefined as number | undefined);
           const berry = safe(() => m.berryType, undefined as number | undefined);
-          return { id: safe(() => String(m.type.id), ""), count: safe(() => Number(m.stackCount) || 1, 1), ...(typeof mt === "number" ? { moveType: mt } : {}), ...(typeof berry === "number" ? { berry } : {}) };
+          return { id: safe(() => String(m.type.id), ""), count: safe(() => Number(m.stackCount) || 1, 1), ...(typeof mt === "number" ? { moveType: mt } : {}), ...(typeof berry === "number" ? { berry } : {}), ...(safe(() => m.isTransferable === false, false) ? { stuck: true } : {}) };
         });
       };
       // Itens X e Dire Hit valem para o time inteiro por algumas batalhas.
@@ -840,7 +860,7 @@ export function createAdapter(scene: unknown) {
       if (!source || !target) return null;
       const pm = safe(() => source.moveset.find((m: Any) => m && m.moveId === moveId), null as Any);
       if (!pm) return null;
-      return keepSeed(() => safe(() => target.getAttackDamage({ source, move: pm.getMove(), simulated: true }).damage, null));
+      return keepSeed(() => asUsed(source, safe(() => pm.getMove(), null as Any), () => safe(() => target.getAttackDamage({ source, move: pm.getMove(), simulated: true }).damage, null)));
     },
 
     /** Liga o registro nos inimigos em campo e devolve a última bola jogada, com o resultado quando a fase de captura termina. */
@@ -932,7 +952,8 @@ export function createAdapter(scene: unknown) {
         const id = safe(() => String(m.type.id), "");
         if (id && safe(() => m.pokemonId === undefined, true)) bag[id] = (bag[id] ?? 0) + safe(() => Number(m.stackCount) || 1, 1);
       }
-      return { money: safe(() => S.money, 0), balls: ballCounts(), party, bag, wave: safe(() => Number(S.currentBattle.waveIndex) || undefined, undefined), modeId: safe(() => Number(S.gameMode.modeId), null) };
+      return { money: safe(() => S.money, 0), balls: ballCounts(), party, bag, wave: safe(() => Number(S.currentBattle.waveIndex) || undefined, undefined), modeId: safe(() => Number(S.gameMode.modeId), null),
+        maxLevel: safe(() => Number(S.getMaxExpLevel()) || undefined, undefined) };
     },
 
     readHeldBy(): Record<number, HeldItem[]> {
@@ -1107,7 +1128,10 @@ export function createAdapter(scene: unknown) {
           const atShield = seg > 0 && (!last || Math.abs(hp / seg - Math.round(hp / seg)) * seg <= 1.5);
           const from = mons.filter((x) => safe(() => Number(x.id), -2) === Number(h.sourceId));
           const src = from.find((x) => safe(() => (x.moveset as Any[]).some((k) => k && Number(k.moveId) === Number(h.move)), false)) ?? from[0];
-          const snap = src ? safe(() => { const pm = (src.moveset as Any[]).find((x) => x && Number(x.moveId) === Number(h.move)); return pm ? moveSnap(pm, src) : undefined; }, undefined as MoveSnap | undefined) : undefined;
+          const snap = src ? safe(() => { const pm = (src.moveset as Any[]).find((x) => x && Number(x.moveId) === Number(h.move)); if (!pm) return undefined;
+            // Depois do golpe o uso atual já está anotado: aqui a conta do jogo dá o poder que ele teve.
+            const live = CHAINED.has(Number(h.move)) ? livePower(src, pm.getMove(), [p], false) : null;
+            return { ...moveSnap(pm, src), ...(live ? { live } : {}) }; }, undefined as MoveSnap | undefined) : undefined;
           out.hits.push({ source: src ? uidOf(src) : Number(h.sourceId), target: uid, move: Number(h.move), frac: Number(h.damage) / max, crit: !!h.critical, capped: killed || atShield, killed, ...(snap ? { snap } : {}) });
         }
       }

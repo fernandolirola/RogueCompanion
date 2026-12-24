@@ -6,7 +6,7 @@ import { damageFor } from "./damage";
 import { compareWithDex, ownedLine, type DexCompare } from "./dex-compare";
 import { canUseHidden, hiddenState, redact, redactMon, type Settings, type Tab } from "./redact";
 import { entries } from "./lookahead";
-import { catchKeep, recommend, refine, risks, threats } from "./recommend";
+import { canBeCaught, catchKeep, recommend, refine, risks, threats, withCover } from "./recommend";
 import { guessUsedReward, heldWarning, scoreRewards } from "./rewards";
 import { createTracker } from "./run-tracker";
 import type { RunRecord, BattleSnap, BiomeInfo, BiomeTable, DexEntry, EggInfo, EvoInfo, MonSnap, RewardContext, RewardOption, SpeciesDetail, StarterInfo } from "./types";
@@ -674,7 +674,7 @@ function createLoop(deps: LoopDeps) {
             const thrown: Record<number, number> = {};
             for (const f of battle.enemy) thrown[f.uid] = misses.get(`${battle.wave}:${f.uid}`) ?? 0;
             const ballCtx = catchCtx ? { ...catchCtx, value, thrown } : undefined;
-            const catchUids = new Set(battle.enemy.filter((f) => fits.has(f.uid) || hunt.includes(f.rootSpeciesId) || (dex.get(f.uid)?.reasons.length ?? 0) > 0).map((f) => f.uid));
+            const catchUids = new Set(battle.enemy.filter((f) => canBeCaught(f) && (fits.has(f.uid) || hunt.includes(f.rootSpeciesId) || (dex.get(f.uid)?.reasons.length ?? 0) > 0)).map((f) => f.uid));
             // Quem acabou de entrar por troca não sai de novo no turno seguinte.
             const uids = battle.player.map((m) => m.uid), old = lastField?.wave === battle.wave ? lastField.uids : uids;
             const swapped = battle.player.some((m) => m.firstTurn && !old.includes(m.uid)) && old.some((u) => battle.bench.some((m) => m.uid === u && m.hpFraction > 0));
@@ -683,7 +683,9 @@ function createLoop(deps: LoopDeps) {
             for (const f of battle.enemy) seenFoes.mons.set(f.uid, { ...f, statStages: [0, 0, 0, 0, 0, 0, 0], dots: [], firstTurn: true });
             const bench = battle.trainerLeft ? adapter.aliveFoes([...seenFoes.mons.keys()]).filter((u) => !battle.enemy.some((f) => f.uid === u)).map((u) => seenFoes.mons.get(u)!) : [];
             const first = recommend(battle, dmg, eff, catchUids, ballCtx);
-            const picks = battle.enemy.some((f) => catchUids.has(f.uid)) ? first : refine(battle, first, dmg, eff, { canSwitch: !swapped, ms: LOOK_MS, bench });
+            const swapOnly = battle.enemy.some((f) => catchUids.has(f.uid));
+            const refined = refine(battle, first, dmg, eff, { canSwitch: !swapped, ms: LOOK_MS, bench, swapOnly });
+            const picks = swapOnly ? refined : withCover(battle, refined, dmg);
             const send = choosing ? entries(battle, dmg, eff, undefined, bench, 2 * LOOK_MS) : [];
             recorder.picks(picks, battle);
             const out = renderBattle({
@@ -719,18 +721,19 @@ function createLoop(deps: LoopDeps) {
         draw("run", JSON.stringify([cur, past.length, team, evos, catches, teras, items, sets, fights]), () => renderRun(cur, past, assets, {
           now: todoSection(runTodos(assets, sets.list, warned, catches), sets.pending > 0) + fightsSection(fights, assets)
             + teamSection(team, assets, { party, kos: cur?.kos, faints: cur?.faints, warns, evos, catches, teras }),
-          more: setsSection(sets, assets) + heldSection(items, assets) + accuracySection(sumAccuracy([...past.map((r) => r.acc), cur?.acc])),
+          more: setsSection(sets, assets) + heldSection(items, assets) + accuracySection(sumAccuracy([...past.map((r) => r.acc), cur?.acc]), [...past, ...(cur ? [cur] : [])].flatMap((r) => r.throws ?? [])),
         }));
       } else if (tab === "dex") {
         renderDexNow();
       } else if (tab === "rewards") {
         const base = adapter.readRewardContext();
         const tm = teamOf(base.party);
-        const ctx = { ...base, lines: linesNow(), teras: new Map(teraPicks(base.party, tm, lastModeId === 0 && lastWave >= 100).map((p) => [p.uid, p.type])) };
+        const seen = tracker.current()?.seen;
+        const ctx = { ...base, seen, lines: linesNow(), teras: new Map(teraPicks(base.party, tm, lastModeId === 0 && lastWave >= 100).map((p) => [p.uid, p.type])) };
         let scored: ReturnType<typeof scoreRewards> | null = null;
         if (rewardOptions) {
           const sets = ideal.request(base.party.filter((m) => !m.fainted), (uid) => adapter.readRelearn(uid), runCtx());
-          const key = JSON.stringify([rewardOptions, base, [...ctx.teras], sets]);
+          const key = JSON.stringify([rewardOptions, base, seen, [...ctx.teras], sets]);
           const options = rewardOptions;
           scored = rewardMemo([key], () => scoreRewards(options, { ...ctx, sets: sets.list, setsPending: sets.pending }));
         }

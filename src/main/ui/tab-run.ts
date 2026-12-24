@@ -1,5 +1,6 @@
 import { locale, num, tx } from "../i18n";
-import { sumAccuracy } from "../accuracy";
+import { exportAccuracy, sumAccuracy } from "../accuracy";
+import { BALL_NAMES } from "../catch";
 import { toCsv } from "../run-tracker";
 import type { HeldItem, MonSnap, RunRecord } from "../types";
 import type { Assets } from "./assets";
@@ -109,7 +110,8 @@ export function bindRunActions(container: HTMLElement, getCurrent: () => RunReco
     } else if (act === "export-all") {
       downloadCsv("roguecompanion-runs.csv", getPast());
     } else if (act === "export-accuracy") {
-      download("roguecompanion-previsoes.json", JSON.stringify(sumAccuracy([...getPast().map((r) => r.acc), getCurrent()?.acc]), null, 1), "application/json");
+      const now = getCurrent(), runs = now ? [...getPast().filter((r) => r.id !== now.id), now] : getPast();
+      download("roguecompanion-previsoes.json", JSON.stringify(exportAccuracy(sumAccuracy(runs.map((r) => r.acc)), runs.flatMap((r) => r.throws ?? []), BALL_NAMES), null, 1), "application/json");
     }
   });
 }

@@ -2,8 +2,8 @@ import { lazy, num, tx } from "../i18n";
 import { NATURE_NAMES, natureEffect } from "../constants";
 import { BALL_FRAMES, BALL_MULTIPLIERS, BALL_NAMES, catchChance, expectedResult, type CaptureLog } from "../catch";
 import type { DexCompare } from "../dex-compare";
-import type { AllyHit, CatchCtx, LookNote, MovePick, Plan, Risk, SwitchPlay, Threat } from "../recommend";
-import { CATCH_TURNS, pickBall, speedOf } from "../recommend";
+import type { AllyHit, CatchCtx, Cover, LookNote, MovePick, Plan, Risk, Stay, SwitchPlay, Threat } from "../recommend";
+import { CATCH_TURNS, fallsBefore, pickBall, speedOf } from "../recommend";
 import { abilityWarning } from "../ability-warn";
 import type { Entry } from "../lookahead";
 import type { BattleSnap, MonSnap } from "../types";
@@ -43,7 +43,11 @@ function planLine(p: Plan | undefined): string {
   return p ? `<div class="plan" title="${esc(p.tip)}">${p.kind === "heal" ? "✚" : p.kind === "boost" ? "▲" : "◎"} <b>${esc(p.moveName)}</b> ${esc(p.text)}</div>` : "";
 }
 /** A simulação à frente trocou a jogada: o que ela substituiu e como cada uma termina. */
-const lookLine = (l: LookNote | undefined): string => (l ? `<div class="alt" title="${esc(`${tx`Joguei esta luta ${l.games} vezes a partir daqui com cada opção`}\n${tx`Derruba o inimigo: ${Math.round(l.ko * 100)}%, contra ${Math.round(l.nowKo * 100)}% com ${l.instead}`}\n${tx`HP do time que sobra: ${Math.round(l.team * 100)}%, contra ${Math.round(l.nowTeam * 100)}%`}`)}">${tx`Termina melhor que <b>${esc(l.instead)}</b> na simulação`}</div>` : "");
+const lookLine = (l: LookNote | undefined): string => (l ? `<div class="alt" title="${esc(`${tx`Joguei esta luta ${l.games} vezes a partir daqui com cada opção`}\n${tx`Derruba o inimigo: ${Math.round(l.ko * 100)}%, contra ${Math.round(l.nowKo * 100)}% com ${l.aim ? tx`${l.instead} em ${l.aim}` : l.instead}`}\n${tx`HP do time que sobra: ${Math.round(l.team * 100)}%, contra ${Math.round(l.nowTeam * 100)}%`}`)}">${l.aim ? tx`Melhor aqui do que em <b>${esc(l.aim)}</b>, na simulação` : tx`Termina melhor que <b>${esc(l.instead)}</b> na simulação`}</div>` : "");
+/** Vai cair antes de atacar e trocar não compensa. */
+const stayLine = (s: Stay | undefined): string => (s ? `<div class="alt" title="${esc(tx`Joguei esta luta com cada troca possível e nenhuma termina melhor: quem entra agora leva o golpe, e depois da queda entra sem apanhar`)}">${tx`Trocar agora custa mais HP. Depois mande <b>${esc(s.send)}</b>`}</div>` : "");
+/** Segundo golpe no mesmo alvo, em dupla. */
+const coverLine = (c: Cover | undefined): string => (c ? `<div class="alt" title="${esc(tx`${c.by} age antes. Se o alvo cair, o jogo passa este golpe para ${c.into}`)}">${tx`Se ${esc(c.by)} já derrubar, acerta <b>${esc(c.into)}</b> (até ${c.pct}%)`}</div>` : "");
 /** Golpe em área que também pega o parceiro. */
 const allyText = (a: AllyHit): string => tx`⚠ Também acerta ${a.name}: ${a.ko >= 0.05 ? tx`${Math.round(a.ko * 100)}% de derrubar` : tx`até ${a.pct}%`}`;
 const allyLine = (a: AllyHit | undefined): string => (a ? `<div class="alt ally" title="${esc(tx`O golpe acerta todos em volta, inclusive ${a.name}`)}">${esc(allyText(a))}</div>` : "");
@@ -276,9 +280,10 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
     const raceTip = [v.race ? tx`${Math.round(v.win * 100)}% de derrubar antes de cair` : "", mine ? tx`Seus golpes até o nocaute: ${mine}` : "", v.theirs === null ? "" : tx`Golpes dele até você cair: ${est}${v.theirs}. ${estTip}`].filter(Boolean).join("\n");
     const falls = v.koNow === "always" ? `<b class="ko" title="${tx("Nocaute garantido se acertar")}">KO</b> ${tx("neste turno")}` : v.koNow === "maybe" ? `<b class="ko maybe" title="${koTip}">${tx`${Math.round(v.koRoll * 100)}% de KO`}</b> ${tx("agora")}` : mine ? tx`ele cai ${inTurns(mine)}` : tx("sem nocaute");
     const RACE = { win: ["✓", tx("Você vence")], lose: ["✕", tx("Você perde")], close: ["≈", tx("Disputado")] } as const;
+    const early = fallsBefore(p);
     const say = v.shieldAt !== null
       ? `<b>🛡 ${mine === "1" ? tx("Quebra o escudo agora") : tx`Quebra o escudo ${mine ? inTurns(mine) : tx("em ? turnos")}`}</b>${theirs ? `, ${theirs}` : ""}`
-      : v.race ? `<b class="race ${v.race}">${RACE[v.race][0]} ${RACE[v.race][1]}:</b> ${falls}${theirs && v.koNow !== "always" ? `, ${theirs}` : ""}`
+      : v.race ? `<b class="race ${v.race}">${RACE[v.race][0]} ${RACE[v.race][1]}:</b> ${early ? tx("cai antes de atacar") : `${falls}${theirs && v.koNow !== "always" ? `, ${theirs}` : ""}`}`
       : `${v.koNow ? falls : falls[0].toUpperCase() + falls.slice(1)}${theirs && v.koNow !== "always" ? `, ${theirs}` : ""}`;
     // Uma linha extra no máximo: plano, troca mais rápida ou PP; o resto vai na dica do cartão.
     const lostN = Math.max(1, Math.round(v.lost));
@@ -289,11 +294,11 @@ export function renderBattle(input: BattleInput): { html: string; memory: Render
     if (p.ppLeft !== undefined && p.ppLeft <= 3) extras.push(`<div class="alt"><span class="pp" title="${tx`PP restantes${p.alt ? tx`. Depois: ${esc(p.alt.moveName)} ${p.alt.damagePct}%` : ""}`}">⚠ PP ${p.ppLeft}</span></div>`);
     const spdTip = `${p.actsFirst ? tx("Você ataca primeiro") : tx("Você ataca depois")}${me && target ? ` ${tx`· Vel. ${speedOf(me, b)} vs ~${speedOf(target, b)}${b.trickRoom ? " (Trick Room)" : ""}`}` : ""}${p.variable && !showHidden ? `
 ${tx("Poder variável, estimado")}` : ""}`;
-    mini(me, `${me?.name ?? "?"} → ${p.targetName}`, p.moveName, v.race ?? "", v.koNow === "always" ? "KO" : v.koNow === "maybe" ? `${Math.round(v.koRoll * 100)}% KO` : `${v.race ? `${RACE[v.race][0]} ` : ""}${mine ? one(mine) : ""}`, raceTip);
+    mini(me, `${me?.name ?? "?"} → ${p.targetName}`, p.moveName, v.race ?? "", early ? `✕ ${tx("cai antes")}` : v.koNow === "always" ? "KO" : v.koNow === "maybe" ? `${Math.round(v.koRoll * 100)}% KO` : `${v.race ? `${RACE[v.race][0]} ` : ""}${mine ? one(mine) : ""}`, raceTip);
     put(p.targetUid, `<div class="ans pick${changed ? " flash" : ""}"><div class="pk">${icon(me, "ic bob")}<div class="who">${esc(me?.name ?? "?")} → ${esc(p.targetName)}${abilityWarning(target) ? ` <span class="abw" tabindex="0" title="${esc(`${target!.abilityName}: ${abilityWarning(target)}`)}">⚠</span>` : ""}</div>`
       + `<div class="move">${esc(p.moveName)}${p.hits ? `<small class="mk" title="${tx`${num(Math.round(p.hits * 10) / 10)} acertos em média, já somados no dano`}">${tx`${Number.isInteger(p.hits) ? "" : "~"}${Math.round(p.hits)} golpes`}</small>` : ""}${p.drawback ? `<small class="mk" title="${DRAWBACK[p.drawback][1]}">${DRAWBACK[p.drawback][0]}</small>` : ""}</div>${p.effectiveness === 1 ? "" : `<span class="mult ${m.cls}">${m.text}</span>`}</div>`
       + `<div class="say"><span tabindex="0" title="${esc(raceTip)}">${say}</span>${v.shieldAt !== null && v.allHits ? ` <span title="${tx("Golpes até o nocaute, escudo por escudo")}">${tx`(KO em ~${v.allHits})`}</span>` : ""}<small><span class="spd" tabindex="0" title="${esc(spdTip)}" aria-label="${p.actsFirst ? tx("ataca primeiro") : tx("ataca depois")}">${p.actsFirst ? tx("⚡ Age antes") : tx("🐢 Age depois")}</span>${v.range[1] > 0 && dmgTxt ? ` ${tx`· tira ${dmgTxt}`}` : ""}${hitTxt(v.hit)}${p.variable && !showHidden ? " ~" : ""}${v.lost ? ` <b class="slp" tabindex="0" title="${esc(tx`${me?.name ?? "?"} ${me?.statusEffect === 5 ? tx("está congelado") : tx("está dormindo")}: perde ~${turnsText(lostN)} antes de agir${showHidden ? "" : ` ${tx("(média; o contador do jogo é escondido)")}`}. A corrida já conta isso`)}">${me?.statusEffect === 5 ? "❄" : "💤"} ${lostN}t</b>` : ""}${v.para ? ` <b class="slp" tabindex="0" title="${tx("Paralisado: perde 1 turno em 4. A corrida já conta isso")}">⚡¼</b>` : ""}</small></div>`
-      + allyLine(p.ally) + (lookLine(p.look) || (extras[0] ?? "")) + `</div>`);
+      + allyLine(p.ally) + coverLine(p.cover) + (lookLine(p.look) || stayLine(p.stay) || (extras[0] ?? "")) + `</div>`);
   }
 
   const later = b.enemy.some((f) => f.catchLater);

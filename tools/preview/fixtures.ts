@@ -157,7 +157,9 @@ export function scenes(): Record<string, string> {
     search: renderDex(rows.map((r) => (r.speciesId === 7 ? { ...r, evos: ["Wartortle", "Blastoise"] } : r)), "all", "blast", 0, "dex", assets),
     team, gts, fights, mini: bar(duoOut), minifloat: bar(duoOut, "float"),
     accuracy: accuracySection({ v: 1, mine: [64, 57, 2], theirs: [41, 27, 5], ko: [30, 21.4, 19], win: [18, 13.2, 14], foe: [35, 19.8, 22], off: [],
-      by: { "m:Knock Off": [5, 1.6], "d:Multiscale": [4, -2.6], "j:EVIOLITE": [3, -0.6], "w:2": [6, 0.1] } }),
+      cal: { ko: [[30, 21.4, 19]], win: [[18, 13.2, 14]], foe: [[35, 19.8, 22]] },
+      by: { "m:Knock Off": [5, 1.6], "d:Multiscale": [4, -2.6], "j:EVIOLITE": [3, -0.6], "w:2": [6, 0.1] } },
+      Array.from({ length: 26 }, (_, i) => ({ chance: 0.62, caught: i < 9, ball: i % 3 }))),
     dex: renderDex(rows, "all", "", 0, "dex", assets, [{ hatchWaves: 3, speciesId: 147, tier: 2 }]), sheet,
     rewards, run: renderRun(cur, past, assets, parts), sets, last: renderRun(null, past, assets),
     single: renderBattle(base(single, singlePicks, { threats, risks, dex: new Map([[cop.uid, cmp([tx("Shiny novo")])]]) })).html,
@@ -166,6 +168,7 @@ export function scenes(): Record<string, string> {
     // Alguém caiu: quem mandar. E a jogada trocada pela simulação à frente.
     send: renderBattle({ ...base({ ...sw, player: [], bench: [blast, zard] }, [], {}), send: [{ uid: blast.uid, v: 1, ko: 0.83, team: 0.71 }, { uid: zard.uid, v: 0.8, ko: 0.46, team: 0.62 }] }).html,
     look: renderBattle(base(single, [{ ...singlePicks[0], look: { games: 48, instead: "Roost", ko: 0.92, nowKo: 0.74, team: 0.81, nowTeam: 0.7 } } as MovePick], {})).html,
+    doomed: renderBattle(base(single, [{ ...singlePicks[0], actsFirst: false, verdict: { ...(singlePicks[0] as { verdict: Verdict }).verdict, koNow: "always", race: "lose", theirs: 1, win: 0.05, shieldAt: null }, stay: { games: 48, send: "Venusaur" } } as MovePick], {})).html,
     lookswitch: renderBattle(base(sw, [{ ...swPicks[0], switch: { ...(swPicks[0] as { switch: object }).switch, kind: "sim" }, look: { games: 48, instead: "Thunderbolt", ko: 0.71, nowKo: 0.2, team: 0.66, nowTeam: 0.31 } } as MovePick], {})).html,
     switch: renderBattle(base(sw, swPicks, { threats: [{ foeUid: gar.uid, moveName: "Earthquake", type: 4, estimated: false, targetUid: pika.uid, pct: 100, tank: { uid: blast.uid, name: "Blastoise", pct: 34 } }] })).html,
   };

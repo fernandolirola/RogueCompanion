@@ -1,6 +1,6 @@
 // Simulação à frente: joga a luta várias vezes a partir de agora com cada ação possível e aponta a que termina melhor.
 // Usa só o que o painel já sabe: o banco do inimigo não entra na conta.
-import { abilitiesOf, critChance, damageFor } from "./damage";
+import { CHAINED, abilitiesOf, chainAfter, critChance, damageFor } from "./damage";
 import { currentHpOf, foeMoves, foeOptions, maxHpOf, shieldHit, speedOf, statusLands, works, type DmgFn, type EffFn } from "./recommend";
 /**
  * Pesos da simulação à frente. lookMargin e lookSwitch: ganho mínimo para trocar a jogada e para trocar de Pokémon; lookTeam: HP do time no fim;
@@ -62,7 +62,7 @@ export function snap(s: State): BattleSnap {
 export const dmgOf = (s: State, b: BattleSnap): DmgFn => {
   // O dano só muda com HP em faixas (habilidades de aperto, Multiscale), fora os golpes que dependem do HP exato.
   const memo = (s.memo ??= new Map()), field = `|${b.weather}|${b.terrain}|${b.sideTags?.player}|${b.sideTags?.enemy}|${b.player.map((x) => x.uid)}|${b.enemy.map((x) => x.uid)}|${b.tailwind?.player}${b.tailwind?.enemy}`;
-  const own = new Map<MonSnap, string>(), key = (m: MonSnap) => { let k = own.get(m); if (!k) own.set(m, k = `${m.uid},${m.hp >= m.maxHp ? 3 : m.hp * 2 > m.maxHp ? 2 : m.hp * 3 > m.maxHp ? 1 : 0},${m.statStages},${m.statusEffect},${(m.items ?? []).length},${m.types}`); return k; };
+  const own = new Map<MonSnap, string>(), key = (m: MonSnap) => { let k = own.get(m); if (!k) own.set(m, k = `${m.uid},${m.hp >= m.maxHp ? 3 : m.hp * 2 > m.maxHp ? 2 : m.hp * 3 > m.maxHp ? 1 : 0},${m.statStages},${m.statusEffect},${(m.items ?? []).length},${m.types},${m.chain ? m.chain.ids + ":" + m.chain.n : ""}`); return k; };
   return (a, t, m) => {
     const k = `${m.id}|${key(a)}|${key(t)}${field}${m.scale || HPMOVES.has(m.id) ? `|${a.hp}|${t.hp}` : ""}`;
     let d = memo.get(k);
@@ -131,7 +131,7 @@ export const smart = (me: MonSnap, b: BattleSnap, dmg: DmgFn): Action => {
 };
 
 function enter(s: State, side: Side, slot: number, i: number): void {
-  const l = s[side], out = l[slot]; out.statStages = [0, 0, 0, 0, 0, 0, 0]; out.dots = []; out.skip = 0; out.charge = null; out.firstTurn = true; for (const x of out.moves) if (x.spent && x.cond !== "stock") x.spent = false;
+  const l = s[side], out = l[slot]; out.statStages = [0, 0, 0, 0, 0, 0, 0]; out.dots = []; out.skip = 0; if (chains(out)) out.chain = { ids: [], n: 0 }; out.charge = null; out.firstTurn = true; for (const x of out.moves) if (x.spent && x.cond !== "stock") x.spent = false;
   [l[slot], l[i]] = [l[i], l[slot]]; l[slot].firstTurn = true;
   if (has(out, "Regenerator") && up(out)) setHp(out, out.hp + out.maxHp / 3);
   if (has(out, "Natural Cure")) out.statusEffect = 0;
@@ -148,6 +148,7 @@ export function arrive(s: State, side: Side, m: Mon): void {
   for (const [a, w] of Object.entries(W)) if (has(m, a)) s.base = { ...s.base, weather: w };
   for (const [a, w] of Object.entries(T)) if (has(m, a)) s.base = { ...s.base, terrain: w };
 }
+const chains = (m: Mon) => m.moves.some((v) => CHAINED.has(v.id));
 const setHp = (m: Mon, hp: number) => { m.hp = Math.max(0, Math.min(m.maxHp, Math.round(hp))); m.hpFraction = m.hp / m.maxHp; };
 const stage = (m: Mon, xs: { stats: number[]; stages: number; chance?: number }[] | undefined, R: () => number, mult = 1) => {
   for (const x of xs ?? []) if ((x.chance ?? 100) >= 100 || R() * 100 < x.chance!) for (const k of x.stats) if (k >= 1 && k <= 7) m.statStages[k - 1] = Math.max(-6, Math.min(6, m.statStages[k - 1] + x.stages * mult));
@@ -166,6 +167,7 @@ function useMove(s: State, a: Mon, side: Side, act: Action, R: () => number): vo
   if (mv.id === 254) for (const x of a.moves) if (x.cond === "stock") x.spent = false;
   if (mv.drawback === "delay") { const to = foes.indexOf(aimed); if (!s.late?.some((x) => x.side !== side && x.slot === to)) (s.late ??= []).push({ side: side === "me" ? "foe" : "me", slot: to, t: 3, from: a, mv }); return; }
   const b = snap(s), dmg = dmgOf(s, b), team = side === "me" ? "player" : "enemy";
+  if (mv.category === 2 && chains(a)) a.chain = chainAfter(a, aimed, mv, true);
   const st = (x: number) => (x >= 0 ? (3 + x) / 3 : 3 / (3 - x));
   const acc = a.statStages[5] + (a.teamBoosts?.[6] ?? 0), hit = (t: Mon) => t.charge && HIDES.includes(t.charge.move.id) && !has(a, "No Guard") && !has(t, "No Guard") ? false : mv.accuracy < 0 || has(a, "No Guard") || has(t, "No Guard") || R() < (mv.accuracy / 100) * st(Math.min(6, acc)) / st(t.statStages[6]) * (has(a, "Hustle") && mv.category === 0 ? 0.8 : 1) * (has(a, "Compound Eyes") ? 1.3 : 1) + 0.05 * count(a, "WIDE_LENS");
   if (mv.category === 2) {
@@ -237,6 +239,7 @@ function useMove(s: State, a: Mon, side: Side, act: Action, R: () => number): vo
     if (mv.dot && !t.dots!.includes(mv.dot)) t.dots!.push(mv.dot);
   }
   if (mv.spread === "all") for (const p of active(s, side)) if (p !== a) { const d = dmg(a, p, mv); if (d > 0) setHp(p, p.hp - d * (0.85 + 0.15 * R())); }
+  if (chains(a)) a.chain = chainAfter(a, aimed, mv, landed);
   if (landed) { stage(a, mv.selfStages?.filter((x) => !(has(a, "Sheer Force") && x.stages > 0)), R, sign(a)); if (mv.drawback === "recharge") a.skip = 1; }
   if (landed && mv.cond === "ownType") a.types = a.types.filter((x) => x !== mv.type);
   if (mv.drawback === "selfKo") setHp(a, 0);

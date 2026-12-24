@@ -1,10 +1,11 @@
 // Confere as próprias previsões: guarda o que foi previsto antes de cada turno e compara com o que o jogo registrou.
 import { statsOf } from "./damage";
 import { foeOptions, type MovePick } from "./recommend";
+import { addBand, ballStats, bandNames, checkOdds, type Check, type Throw } from "./check";
 import type { Accuracy, BattleSnap, MonSnap, MoveSnap, TurnLog } from "./types";
 
 /** Muda quando a conta de dano muda, para erros já corrigidos não se misturarem aos novos. */
-export const ENGINE = 3;
+export const ENGINE = 5;
 const LOW = 0.85, MID = 0.925;
 /** Folga: com a conta do jogo só o arredondamento; na estimativa, IVs, natureza e treino que não aparecem. */
 const SLACK = { game: 0.04, guess: 0.15 };
@@ -21,9 +22,13 @@ export type RecorderDeps = {
 
 type Turn = {
   key: string; battle: BattleSnap; exact: boolean; pre: Map<string, number>; foe: Map<number, { move: number; p: number }>;
-  picks: MovePick[]; used: Map<number, number>; chosen: Map<number, number>; kills: Set<string>;
+  dealt: Map<string, number>; picks: MovePick[]; used: Map<number, number>; chosen: Map<number, number>; kills: Set<string>;
 };
-type Duel = { wave: number; me: number; foe: number; win: number };
+type Duel = { wave: number; me: number; foe: number; win: number; at: Miss };
+type Miss = NonNullable<Accuracy["miss"]>[number];
+/** A partir daqui o painel praticamente prometeu. */
+const SURE = 0.8;
+function noteMiss(acc: Accuracy, m: Miss): void { if (m.p < SURE) return; const list = (acc.miss ??= []); list.push({ ...m, p: Math.round(m.p * 100) / 100 }); if (list.length > MAX_OFF) list.shift(); }
 
 const all = (b: BattleSnap) => [...b.player, ...b.enemy, ...b.bench];
 const maxHp = (m: MonSnap) => (Number.isFinite(m.maxHp) && m.maxHp > 0 ? m.maxHp : statsOf(m)[0] ?? 1);
@@ -34,6 +39,8 @@ const field = (b: BattleSnap) => JSON.stringify([b.weather, b.terrain, b.sideTag
 const critView = (m: MonSnap, attacks: boolean): MonSnap => ({ ...m, statStages: m.statStages.map((s, i) => (i > 3 ? s : attacks === (i % 2 === 0) ? (attacks ? Math.max(0, s) : Math.min(0, s)) : s)) });
 const brief = (m: MonSnap) => `${m.level} ${Math.round(m.hpFraction * 100)}% [${m.statStages.join()}] st${m.statusEffect ?? 0}${m.terastallized ? " tera" : ""}`;
 
+/** Soma uma previsão em porcentagem ao total e à faixa dela. */
+function odds(acc: Accuracy, k: "ko" | "win" | "foe", p: number, hit: boolean): void { bump(acc[k], p, hit ? 1 : 0); addBand(((acc.cal ??= {})[k] ??= []), p, hit); }
 function bump(t: [number, number, number], a: number, b: number): void { t[0]++; t[1] += a; t[2] += b; }
 
 export function createRecorder(deps: RecorderDeps) {
@@ -53,14 +60,15 @@ export function createRecorder(deps: RecorderDeps) {
       const top = [...by].sort((x, y) => y[1] - x[1])[0];
       if (top && top[0] > 0) foe.set(f.uid, { move: top[0], p: Math.min(1, top[1]) });
     }
-    return { key, battle, exact, pre, foe, picks: [], used: new Map(), chosen: new Map(), kills: new Set() };
+    return { key, battle, exact, pre, foe, dealt: new Map(), picks: [], used: new Map(), chosen: new Map(), kills: new Set() };
   }
 
   function hit(acc: Accuracy, h: TurnLog["hits"][number], wave: number): boolean {
     const t = turn!, b = prev ?? t.battle;
     const find = (uid: number) => all(b).find((m) => m.uid === uid) ?? all(t.battle).find((m) => m.uid === uid);
     const a = find(h.source), d = find(h.target);
-    const mv = a && [...a.moves, ...(all(t.battle).find((m) => m.uid === a.uid)?.moves ?? []), ...(h.snap ? [h.snap] : [])].find((m) => m.id === h.move);
+    // O poder de golpe em sequência só é certo no retrato tirado na hora do golpe.
+    const mv = a && [...(h.snap?.live ? [h.snap] : []), ...a.moves, ...(all(t.battle).find((m) => m.uid === a.uid)?.moves ?? []), ...(h.snap ? [h.snap] : [])].find((m) => m.id === h.move);
     if (!a || !d || !mv || mv.category === 2 || h.frac < 0.03) return false;
     const a0 = all(t.battle).find((m) => m.uid === a.uid), d0 = all(t.battle).find((m) => m.uid === d.uid);
     const same = !!a0 && !!d0 && shape(a) === shape(a0) && shape(d) === shape(d0) && field(b) === field(t.battle);
@@ -73,8 +81,8 @@ export function createRecorder(deps: RecorderDeps) {
     // O golpe que derruba ou quebra um escudo é cortado no HP que restava: só prova erro se passou do previsto.
     if (h.capped && got <= top) return false;
     const r = got / top, slack = pre !== undefined ? SLACK.game : SLACK.guess;
-    // Com pouco HP o arredondamento do jogo pesa: 4 de dano no máximo pode virar 3.
-    const ok = (r >= LOW - slack || got * maxHp(d) >= Math.floor(max * LOW) - 0.01) && r <= 1 + slack;
+    // Com pouco HP o arredondamento do jogo pesa: 4 de dano no máximo pode virar 3, e um crítico de 5,1 pode virar 6.
+    const ok = (r >= LOW - slack || got * maxHp(d) >= Math.floor(max * LOW) - 0.01) && (r <= 1 + slack || (h.crit && (got * 1.5 - top * 1.5) * maxHp(d) < 1));
     const err = Math.max(-2, Math.min(2, Math.log(r / MID)));
     bump(t.battle.enemy.some((f) => f.uid === a.uid) || b.enemy.some((f) => f.uid === a.uid) ? acc.theirs : acc.mine, ok ? 1 : 0, err);
     const known = (x: string) => x && x !== "?";
@@ -91,17 +99,20 @@ export function createRecorder(deps: RecorderDeps) {
     return true;
   }
 
-  function close(acc: Accuracy, down: Set<number>): boolean {
+  function close(acc: Accuracy, down: Set<number>, next: BattleSnap | null): boolean {
     const t = turn;
     turn = null;
     if (!t) return false;
     let changed = false;
     for (const [uid, g] of t.foe) {
       const used = t.used.get(uid);
-      if (used !== undefined) { bump(acc.foe, g.p, used === g.move ? 1 : 0); changed = true; }
+      if (used !== undefined) { odds(acc, "foe", g.p, used === g.move); changed = true; }
     }
     const single = t.battle.player.length === 1 && t.battle.enemy.length === 1;
     let followed = false;
+    // Treinador que troca o alvo não prova nada sobre o golpe nem sobre a luta.
+    const left = (uid: number) => !!next && !down.has(uid) && !next.enemy.some((f) => f.uid === uid);
+    if (duel && (!t.battle.enemy.some((f) => f.uid === duel!.foe) || !t.battle.player.some((m) => m.uid === duel!.me) || left(duel.foe))) duel = null;
     for (const p of t.picks) {
       if (!("verdict" in p)) continue;
       const me = t.battle.player.find((m) => m.uid === p.attackerUid);
@@ -109,13 +120,17 @@ export function createRecorder(deps: RecorderDeps) {
       // Só dá para cobrar a previsão da jogada que foi feita.
       if (id === undefined || t.chosen.get(p.attackerUid) !== id || !single) continue;
       followed = true;
-      const shield = (t.battle.enemy[0].boss?.index ?? 0) > 0;
-      if (!shield) { bump(acc.ko, p.koChance, t.kills.has(`${p.attackerUid}:${p.targetUid}`) ? 1 : 0); changed = true; }
-      if (!duel) duel = { wave: t.battle.wave, me: p.attackerUid, foe: p.targetUid, win: p.verdict.win };
+      const foe = t.battle.enemy[0], dealt = t.dealt.get(`${p.attackerUid}:${p.targetUid}`), used = foe.moves.find((m) => m.id === t.used.get(foe.uid))?.name;
+      const at: Miss = { k: "ko", w: t.battle.wave, a: me!.name, d: foe.name, m: p.moveName, p: p.koChance, need: Math.round(foe.hpFraction * 1000) / 10,
+        ...(dealt !== undefined ? { hit: Math.round(dealt * 1000) / 10 } : {}), ...(used ? { foe: used } : {}), ctx: `${brief(me!)} > ${brief(foe)}` };
+      const shield = (foe.boss?.index ?? 0) > 0;
+      // Quem caiu antes de agir também não testou o nocaute: isso é conta da luta.
+      if (!shield && t.used.get(p.attackerUid) === id && !left(p.targetUid)) { odds(acc, "ko", p.koChance, t.kills.has(`${p.attackerUid}:${p.targetUid}`)); if (!t.kills.has(`${p.attackerUid}:${p.targetUid}`)) noteMiss(acc, at); changed = true; }
+      if (!duel && !left(p.targetUid)) duel = { wave: t.battle.wave, me: p.attackerUid, foe: p.targetUid, win: p.verdict.win, at: { ...at, k: "win", p: p.verdict.win } };
     }
     if (duel) {
       const foeDown = down.has(duel.foe), meDown = down.has(duel.me);
-      if (foeDown !== meDown && followed) { bump(acc.win, duel.win, foeDown ? 1 : 0); changed = true; duel = null; }
+      if (foeDown !== meDown && followed) { odds(acc, "win", duel.win, foeDown); if (!foeDown) noteMiss(acc, duel.at); changed = true; duel = null; }
       else if (foeDown || meDown || !followed || !single) duel = null;
     }
     return changed;
@@ -137,16 +152,17 @@ export function createRecorder(deps: RecorderDeps) {
         for (const u of log.used) if (!turn.used.has(u.uid)) turn.used.set(u.uid, u.move);
         for (const h of log.hits) {
           if (h.killed) turn.kills.add(`${h.source}:${h.target}`);
+          turn.dealt.set(`${h.source}:${h.target}`, (turn.dealt.get(`${h.source}:${h.target}`) ?? 0) + h.frac);
           if (hit(acc, h, log.wave)) changed = true;
         }
       }
       if (command && battle) {
         const key = `${log.wave}:${log.turn}`;
-        if (turn && turn.key !== key) changed = close(acc, down) || changed;
+        if (turn && turn.key !== key) changed = close(acc, down, battle) || changed;
         if (duel && duel.wave !== log.wave) duel = null;
         if (!turn || JSON.stringify(turn.battle) !== JSON.stringify(battle)) turn = open(key, battle, exact);
       } else if (turn && (log.wave !== turn.battle.wave || (turn.battle.enemy.every((f) => down.has(f.uid)) && turn.used.size > 0))) {
-        changed = close(acc, down) || changed;
+        changed = close(acc, down, null) || changed;
       }
       prev = battle && battle.wave === log.wave ? battle : null;
       return changed;
@@ -162,8 +178,15 @@ export function sumAccuracy(list: (Accuracy | undefined)[]): Accuracy {
   for (const x of list) {
     if (!x || x.v !== ENGINE) continue;
     for (const k of ["mine", "theirs", "ko", "win", "foe"] as const) add(out[k], x[k]);
+    for (const k of ["ko", "win", "foe"] as const) {
+      // Runs gravadas antes das faixas entram numa só, pela média.
+      const from = x.cal?.[k] ?? [], rest = [0, 1, 2].map((i) => x[k][i] - from.reduce((a, b) => a + (b?.[i] ?? 0), 0)), to = ((out.cal ??= {})[k] ??= []);
+      from.forEach((b, i) => { if (b) add((to[i] ??= [0, 0, 0]), b); });
+      if (rest[0] > 0) add((to[Math.min(9, Math.max(0, Math.floor((rest[1] / rest[0]) * 10)))] ??= [0, 0, 0]), rest as [number, number, number]);
+    }
     for (const [k, [n, s]] of Object.entries(x.by)) { const e = (out.by[k] ??= [0, 0]); e[0] += n; e[1] += s; }
     out.off.push(...x.off);
+    if (x.miss) (out.miss ??= []).push(...x.miss);
   }
   return out;
 }
@@ -175,4 +198,21 @@ export function biases(a: Accuracy, max = 5): Bias[] {
     .filter((x) => x.n >= 3 && Math.abs(x.mean) >= Math.log(1.12))
     .sort((x, y) => Math.abs(y.mean) * Math.sqrt(y.n) - Math.abs(x.mean) * Math.sqrt(x.n))
     .slice(0, max).map(({ key, n, mean }) => ({ key, n, pct: Math.round((Math.exp(mean) - 1) * 100) }));
+}
+
+/** Dano: quase todo golpe tem de cair na faixa prevista. */
+const DAMAGE_OK = 0.95;
+export type DamageCheck = { n: number; inRange: number; pct: number; verdict: "ok" | "off" | "few" };
+const damageCheck = ([n, hit]: [number, number, number]): DamageCheck | null => (n ? { n, inRange: hit, pct: Math.round((hit / n) * 1000) / 10, verdict: n < 20 ? "few" : hit / n >= DAMAGE_OK ? "ok" : "off" } : null);
+
+export type Report = { mine: DamageCheck | null; theirs: DamageCheck | null; ko: Check | null; win: Check | null; foe: Check | null; ball: Check | null };
+/** Confere cada número: vale o que mostramos? */
+export function checkAll(a: Accuracy, throws: Throw[], balls: string[]): Report {
+  return { mine: damageCheck(a.mine), theirs: damageCheck(a.theirs), ko: checkOdds(a.cal?.ko ?? []), win: checkOdds(a.cal?.win ?? []), foe: checkOdds(a.cal?.foe ?? []), ball: ballStats(throws, balls).check };
+}
+
+/** O arquivo exportado: a conferência primeiro, depois as bolas e os dados crus. */
+export function exportAccuracy(a: Accuracy, throws: Throw[], balls: string[]): object {
+  const { cal, ...raw } = a, { check: _, ...ball } = ballStats(throws, balls);
+  return { check: checkAll(a, throws, balls), balls: ball, bands: Object.fromEntries(Object.entries(cal ?? {}).map(([k, b]) => [k, bandNames(b)])), ...raw };
 }

@@ -3,6 +3,10 @@ import type { MonSnap } from "./types";
 
 /** Multiplicador de Poké, Great, Ultra e Rogue Ball. Master Ball sempre captura. */
 export const BALL_MULTIPLIERS = [1, 1.5, 2, 3];
+/** getShinyCatchMultiplier: 2 fora de evento; o evento ativo pode mudar (o de fim de ano usa 3). */
+let shinyCatch = 2;
+export const setShinyCatch = (n: number | undefined): void => { shinyCatch = n && n > 0 ? n : 2; };
+export const catchRateOf = (rate: number, shiny: boolean): number => (shiny ? rate * shinyCatch : rate);
 export const BALL_FRAMES = ["pb", "gb", "ub", "rb", "mb"];
 export const BALL_NAMES = ["Poké", "Great", "Ultra", "Rogue", "Master"];
 
@@ -23,9 +27,9 @@ export function catchMath(rate: number, hpFraction: number, status: number, ball
   return { modified, shakeNeed, critNeed, sure: modified >= 255 };
 }
 
-/** Chance (0..1) de capturar com a bola de multiplicador `ball`, pela fração de HP da barra. Sem o bônus de shiny de evento. */
+/** Chance (0..1) de capturar com a bola de multiplicador `ball`, pela fração de HP da barra. Shiny é mais fácil de pegar. */
 export function catchChance(m: MonSnap, ball: number, dexCount: number, charm = 0, daily = false, fresh = false): number {
-  const rate = m.catchRate ?? 0;
+  const rate = catchRateOf(m.catchRate ?? 0, m.shiny);
   if (!rate) return 0;
   const c = catchMath(rate, m.hpFraction, m.statusEffect ?? 0, ball, dexCount, charm, daily, fresh);
   if (c.sure) return 1;

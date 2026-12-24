@@ -82,7 +82,7 @@ export type MonSnap = {
   /** false: moves tem só os golpes vistos e ainda podem faltar golpes (informação escondida desligada). */
   movesComplete?: boolean;
   /** Itens segurados visíveis (id do modificador e pilhas), lidos do jogo. */
-  items?: { id: string; count: number; moveType?: number; berry?: number; name?: string; max?: number }[]; iconKey: string; iconFrame: string;
+  items?: { id: string; count: number; stuck?: boolean; moveType?: number; berry?: number; name?: string; max?: number }[]; iconKey: string; iconFrame: string;
   /** Disfarce da habilidade Ilusão (o que o jogo mostra), ou null. */
   illusion?: { name: string; speciesId: number; shiny: boolean; types: number[] } | null;
   /** Só inimigos: dá para jogar Poké Ball comum agora (não é treinador, chefe com escudo, nem luta proibida). */
@@ -99,6 +99,10 @@ export type MonSnap = {
   statusEffect?: number;
   /** Primeiro turno em campo nesta batalha: Fake Out e First Impression só funcionam nele. Sem valor quando o jogo não informa. */
   firstTurn?: boolean;
+  /** Tem Pokérus. */
+  pokerus?: boolean;
+  /** Só na simulação: golpes que estão em sequência e quantos usos já contam. Sem valor vale o poder lido do jogo. */
+  chain?: { ids: number[]; n: number };
   /** Turnos de sono que faltam (contador do jogo, informação escondida). */
   sleepTurns?: number;
   /** Chefe: total de segmentos de HP e índice atual (quantos escudos ainda restam). */
@@ -152,7 +156,9 @@ export type RewardContext = { money: number; balls: number[]; party: PartyMon[];
   /** Set ideal de cada um que já foi calculado, para o Memory Mushroom, e quantos faltam. */
   sets?: import("./moveset").IdealSet[]; setsPending?: number;
   /** Itens do jogador que não ficam com um Pokémon (Exp. Charm, Amulet Coin...): id e pilhas. */
-  bag?: Record<string, number> };
+  bag?: Record<string, number>;
+  /** Limite de nível por experiência neste bloco de 10 ondas, e o que as lutas fixas já mostraram. */
+  maxLevel?: number; seen?: SeenFoes };
 
 export type WaveRecord = { wave: number; enemies: string[]; captured: string[]; reward: string | null; teamHpPct: number[] };
 
@@ -176,6 +182,10 @@ export type TurnLog = {
 export type Accuracy = {
   v: number; mine: [number, number, number]; theirs: [number, number, number]; ko: [number, number, number]; win: [number, number, number]; foe: [number, number, number];
   by: Record<string, [number, number]>;
+  /** Nocaute, luta e golpe do inimigo por faixa de chance, para conferir a porcentagem. */
+  cal?: Partial<Record<"ko" | "win" | "foe", import("./check").Band[]>>;
+  /** Nocautes e lutas dados como quase certos que não aconteceram. hit: quanto o golpe tirou, em % do HP; sem valor, não acertou. */
+  miss?: { k: "ko" | "win"; w: number; a: string; d: string; m: string; p: number; need: number; hit?: number; foe?: string; ctx: string }[];
   /** Últimos golpes fora da faixa: previsto (máximo) e tirado, em % do HP. */
   off: { w: number; a: string; d: string; m: string; exp: number; got: number; crit?: boolean; exact?: boolean; by: string[]; ctx?: string }[];
 };
@@ -186,7 +196,7 @@ export type RunRecord = {
   /** Nocautes feitos por cada Pokémon do time e quantas vezes cada um desmaiou, pelo nome. */
   kos?: Record<string, number>; faints?: Record<string, number>;
   /** Cada bola jogada: a chance mostrada e se pegou. */
-  throws?: { chance: number; caught: boolean }[];
+  throws?: { chance: number; caught: boolean; ball?: number }[];
   seen?: SeenFoes;
   acc?: Accuracy;
 };
