@@ -1,3 +1,4 @@
+import { weighPool, type PoolMove } from "./move-pool";
 import type { Stock } from "./earned";
 import { tx } from "./i18n";
 import { TIER_ODDS } from "./biomes";
@@ -321,6 +322,25 @@ const DOT_TAGS: Record<string, string> = {
   SAND_TOMB: "trap", MAGMA_STORM: "trap", SNAP_TRAP: "trap", THUNDER_CAGE: "trap", INFESTATION: "trap",
 };
 
+const pools = new Map<string, PoolMove[]>();
+/** Golpes por nível da espécie que está em campo: a lista é pública (tela de infos do jogo) e o conjunto sorteado não é lido. */
+export function poolOf(p: Any): PoolMove[] {
+  const trainer = safe(() => !!p.hasTrainer(), false), boss = safe(() => !!p.isBoss(), false), level = Number(p.level) || 1;
+  const key = [safe(() => p.species.speciesId, 0), safe(() => p.formIndex, 0), safe(() => p.fusionSpecies?.speciesId ?? 0, 0), level, trainer, boss].join();
+  let r = pools.get(key);
+  if (!r) {
+    const Ctor = safe(() => p.moveset.find(Boolean).constructor, null as Any), list: [number, MoveSnap][] = [];
+    if (!Ctor) return [];
+    for (const [lv, id] of safe(() => p.getLevelMoves({ startingLevel: 1, includeEvolutionMoves: true, includePrevolutionMoves: true, includeRelearnerMoves: trainer }) as [number, number][], [])) {
+      const m = lv > level ? null : safe(() => { const x = new Ctor(id); return x.getMove().isUnimplemented ? null : moveSnap(x, p); }, null as MoveSnap | null);
+      if (m) list.push([Number(lv), m]);
+    }
+    if (pools.size > 200) pools.clear();
+    pools.set(key, r = weighPool(list, safe(() => [...p.species.baseStats] as number[], []), level, trainer, boss));
+  }
+  return r;
+}
+
 /** Nome com a região ("Ponyta de Galar"): sem ela, o regional aparece igual ao comum. */
 const fullName = (sp: Any): string => String(safe(() => sp.getExpandedSpeciesName(), null) || sp.name);
 
@@ -552,7 +572,7 @@ export function createAdapter(scene: unknown) {
       const snap = (p: Any): MonSnap => {
         const s = monSnap(p), raw = safe(() => (p.moveset as Any[]).filter(Boolean), [] as Any[]);
         const foes = enemyRaw.includes(p) ? playerRaw : enemyRaw;
-        return { ...s, ...(enemyRaw.includes(p) ? rival : team), items: itemsOf(p), moves: s.moves.map((mv, i) => {
+        return { ...s, ...(enemyRaw.includes(p) ? { ...rival, pool: () => poolOf(p) } : team), items: itemsOf(p), moves: s.moves.map((mv, i) => {
           const live = mv.category === 2 || SPEED_POWER.includes(mv.id) ? null : livePower(p, safe(() => raw[i].getMove(), null as Any), foes);
           return live ? { ...mv, live } : mv;
         }) };

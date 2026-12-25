@@ -1,6 +1,7 @@
 // Simulação à frente: joga a luta várias vezes a partir de agora com cada ação possível e aponta a que termina melhor.
 // Usa só o que o painel já sabe: o banco do inimigo não entra na conta.
 import { CHAINED, abilitiesOf, chainAfter, critChance, damageFor, effectiveStat } from "./damage";
+import { drawMoves } from "./move-pool";
 import { PARA_LOST, currentHpOf, foeMoves, foeOptions, maxHpOf, shieldHit, speedOf, statusLands, works, type DmgFn, type EffFn } from "./recommend";
 import { typeEff } from "./type-chart";
 import type { BattleSnap, MonSnap, MoveSnap } from "./types";
@@ -9,7 +10,7 @@ import type { BattleSnap, MonSnap, MoveSnap } from "./types";
  * Pesos da simulação à frente. lookMargin e lookSwitch: ganho mínimo para trocar a jogada e para trocar de Pokémon; lookTeam: HP do time no fim;
  * alive: quanto vale estar de pé, sem contar o HP; boost: atributo que continua contra os próximos do treinador; smart: o resto da partida usa prioridade e cura.
  */
-export const L = { lookGames: 48, lookTurns: 16, lookMargin: 0, lookTeam: 2.5, lookSwitch: 0.1, lookSure: 2, foeLeft: 0.5, alive: 0.4, boost: 0.08, ail: 0, smart: 1, entry: 1, guess: 88, cover: 0.6, known: 1, field: 1 };
+export const L = { lookGames: 48, lookTurns: 16, lookMargin: 0, lookTeam: 2.5, lookSwitch: 0.1, lookSure: 2, foeLeft: 0.5, alive: 0.4, boost: 0.08, ail: 0, smart: 1, entry: 1, guess: 88, cover: 0.6, known: 1, field: 1, bail: 1, pool: 1, tm: 0.3 };
 /** Armadilhas de entrada: golpe que põe cada uma e o máximo de camadas. */
 export const TRAPS: Record<number, string> = { 446: "STEALTH_ROCK", 191: "SPIKES", 390: "TOXIC_SPIKES", 564: "STICKY_WEB", 830: "STEALTH_ROCK", 845: "SPIKES" };
 export const LAYERS: Record<string, number> = { STEALTH_ROCK: 1, SPIKES: 3, TOXIC_SPIKES: 2, STICKY_WEB: 1 };
@@ -22,7 +23,7 @@ const COVER = [199, 103, 22, 33, 61, 49, 39, 19, 56, 54, 45, 32, 56, 32, 48, 21,
 export const rng = (seed: number) => { let x = (seed * 2654435761) >>> 0; return () => { x = (x + 0x6d2b79f5) >>> 0; let t = x; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
 const has = (m: MonSnap, a: string) => abilitiesOf(m).includes(a);
 
-export type Mon = MonSnap & { skip?: number; charge?: { move: MoveSnap; t: number } | null; flinch?: boolean; acted?: boolean; tox?: number; last?: number; superHit?: boolean; unseen?: number; repeat?: number; repeatAt?: number; /** Turno do último Protect que funcionou e quantos seguidos. */ guardAt?: number; guards?: number };
+export type Mon = MonSnap & { skip?: number; charge?: { move: MoveSnap; t: number } | null; flinch?: boolean; acted?: boolean; tox?: number; last?: number; superHit?: boolean; unseen?: number; drawn?: boolean; repeat?: number; repeatAt?: number; /** Turno do último Protect que funcionou e quantos seguidos. */ guardAt?: number; guards?: number };
 export type Action = { move?: MoveSnap; target?: number; to?: number };
 type Side = "me" | "foe";
 const count = (m: MonSnap, id: string) => (m.items ?? []).filter((i) => i.id === id).reduce((a, i) => a + i.count, 0);
@@ -54,7 +55,14 @@ const copy = (m: Mon): Mon => ({ ...m, items: (m.items ?? []).map((i) => ({ ...i
 export const cloneState = (s: State): State => ({ ...s, me: s.me.map(copy), foe: s.foe.map(copy), screens: s.screens.map((x) => ({ ...x })), late: s.late?.map((x) => ({ ...x })), wind: { ...s.wind }, ...(s.traps ? { traps: { me: { ...s.traps.me }, foe: { ...s.traps.foe } } } : {}) });
 /** Golpe de cobertura que o inimigo pode esconder: cada partida simulada sorteia o seu. */
 export function imagine(s: State, R: () => number): State {
-  if (L.cover) for (const m of s.foe) if (m.unseen && R() < L.cover * Math.min(1, m.unseen / 3) && !m.moves.some((v) => v.id > 0 && v.category !== 2 && !m.types.includes(v.type))) {
+  if (L.pool) for (const m of s.foe) {
+    const pool = m.unseen ? m.pool?.() : undefined;
+    if (!pool?.some((x) => x.m.category !== 2)) continue;
+    // Um conjunto sorteado por partida, no lugar dos golpes genéricos.
+    const known = m.moves.filter((v) => v.id > 0);
+    m.moves = [...known, ...drawMoves({ ...m, moves: known }, pool, s.trainer, R).map((v) => ({ ...v, ppLeft: v.pp ?? 10 }))]; m.drawn = true;
+  }
+  if (L.cover) for (const m of s.foe) if (m.unseen && (!m.drawn || s.trainer && m.level >= 25) && R() < (m.drawn ? L.tm : L.cover) * Math.min(1, m.unseen / 3) && !m.moves.some((v) => v.id > 0 && v.category !== 2 && !m.types.includes(v.type))) {
     let x = R() * COVER.reduce((a, v) => a + v, 0), t = 0; while (t < 17 && (x -= COVER[t]) > 0) t++;
     if (!m.types.includes(t)) m.moves = [...m.moves, { id: -200 - t, name: "", type: t, power: Math.round(90 * Math.min(1, 0.45 + m.level / 130)), accuracy: 100, category: (m.baseStats[1] ?? 0) >= (m.baseStats[3] ?? 0) ? 0 : 1, priority: 0 }];
   }
@@ -390,6 +398,28 @@ export function step(s: State, mine: Map<number, Action>, R: () => number, their
 }
 
 
+/** Quem tirar de campo na partida simulada: o ativo cairia antes de agir (ou sem nocautear) e alguém do banco aguenta a entrada e o golpe seguinte, ou entra e nocauteia antes. */
+function bailTo(s: State, b: BattleSnap, me: MonSnap, dmg: DmgFn, taken: Set<number>): number | undefined {
+  if (me.trapped || (me as Mon).last === s.turn - 1 || (me as Mon).skip || (me as Mon).charge) return;
+  const hit = (m: MonSnap) => b.enemy.reduce((a, f) => a + Math.max(0, ...f.moves.map((v) => (v.category === 2 || v.ppLeft === 0 ? 0 : dmg(f, m, v) * (v.hits ?? 1) * 0.92))), 0) / b.player.length;
+  if (hit(me) < me.hp) return;
+  const kill = (m: MonSnap) => b.enemy.some((f) => !f.boss?.index && m.moves.some((v) => v.category !== 2 && v.ppLeft !== 0 && (v.accuracy <= 0 || v.accuracy >= 90) && works(v, m, b.enemy) && dmg(m, f, v) * (v.hits ?? 1) * 0.92 >= f.hp && (v.priority > 0 || speedOf(m, b) >= speedOf(f, b) !== !!b.trickRoom)));
+  if (kill(me)) return;
+  let best: { v: number; uid: number } | undefined;
+  for (const m of b.bench) {
+    if (m.hp <= 0 || taken.has(m.uid)) continue;
+    const h = hit(m), left = m.hp - h; if (left <= 0 || left <= h && !kill(m)) continue;
+    const v = (left - h) / m.maxHp + Math.max(0, ...b.enemy.flatMap((f) => m.moves.map((x) => (x.category === 2 ? 0 : Math.min(1, dmg(m, f, x) * (x.hits ?? 1) / f.hp)))));
+    if (!best || v > best.v) best = { v, uid: m.uid };
+  }
+  return best?.uid;
+}
+/** Como o jogador segue a partida simulada depois da primeira ação. */
+function follow(s: State, b: BattleSnap, dmg: DmgFn): Map<number, Action> {
+  const taken = new Set<number>();
+  return new Map(b.player.map((m) => { const to = L.bail ? bailTo(s, b, m, dmg, taken) : undefined; if (to !== undefined) { taken.add(to); return [m.uid, { to }]; } return [m.uid, (L.smart ? smart : strongest)(m, b, dmg)]; }));
+}
+
 /** Estado inicial a partir do que o painel leu (seen: reservas do treinador que já apareceram nesta luta), com o dano calibrado pelo do jogo. */
 export function stateOf(b: BattleSnap, dmg: DmgFn, eff: EffFn, seen: MonSnap[] = []): State {
   const norm = (m: MonSnap): Mon => { const maxHp = maxHpOf(m), hp = Math.max(1, Math.round(currentHpOf(m))); return copy({ ...m, hp, maxHp, hpFraction: hp / maxHp }); };
@@ -419,7 +449,7 @@ export function entryOrder(s0: State, slot: number, games: number): { uid: numbe
     if (!up(s0.me[i])) continue; let v = 0;
     for (let k = 0; k < games; k++) {
       const R = rng(s0.turn * 131 + k * 77 + 5), s = imagine(cloneState(s0), rng(s0.turn * 131 + k * 77 + 5 + 9001)); enter(s, "me", slot, i);
-      for (let d = 0; d < L.lookTurns; d++) { const b = snap(s), dm = dmgOf(s, b); if (!step(s, new Map(b.player.map((m) => [m.uid, (L.smart ? smart : strongest)(m, b, dm)])), R)) break; }
+      for (let d = 0; d < L.lookTurns; d++) { const b = snap(s), dm = dmgOf(s, b); if (!step(s, follow(s, b, dm), R)) break; }
       v += finish(s, s0.me[i].uid, hp0).v / games;
     }
     out.push({ uid: s0.me[i].uid, v });
@@ -445,7 +475,7 @@ export function entries(b: BattleSnap, dmg: DmgFn, eff: EffFn, games = L.lookGam
   while (n < games && !(n >= 8 && performance.now() > end)) {
     for (const { s0, hp0, r } of list) {
       const R = rng(b.wave * 131 + n * 77 + 5), s = imagine(cloneState(s0), rng(b.wave * 131 + n * 77 + 5 + 9001));
-      for (let d = 0; d < L.lookTurns; d++) { const v = snap(s), dm = dmgOf(s, v); if (!step(s, new Map(v.player.map((m) => [m.uid, (L.smart ? smart : strongest)(m, v, dm)])), R)) break; }
+      for (let d = 0; d < L.lookTurns; d++) { const v = snap(s), dm = dmgOf(s, v); if (!step(s, follow(s, v, dm), R)) break; }
       const f = finish(s, r.uid, hp0); r.v += f.v; r.ko += f.ko; r.team += f.team;
     }
     n++;
@@ -485,7 +515,7 @@ export function fleeLook(b: BattleSnap, own: Map<number, Action>, dmg: DmgFn, ef
     for (let d = 0; d < L.lookTurns; d++) {
       if (run && R() * 100 < fleeChance(active(s, "me"), active(s, "foe"), b.fleeTries + d)) { out = true; break; }
       if (!step(s, acts, R)) break;
-      if (!run) { const v = snap(s), dm = dmgOf(s, v); acts = new Map(v.player.map((m) => [m.uid, (L.smart ? smart : strongest)(m, v, dm)])); }
+      if (!run) { const v = snap(s), dm = dmgOf(s, v); acts = follow(s, v, dm); }
     }
     const f = finish(s, lead, hp0);
     // Tentou até o fim e não saiu: conta como luta perdida, senão o HP do banco parece salvo.
@@ -530,7 +560,7 @@ export function lookahead(b: BattleSnap, own: Map<number, Action>, options: Map<
     for (let d = 0; d < L.lookTurns; d++) {
       if (!step(s, acts, R)) break;
       const v = snap(s), dm = dmgOf(s, v);
-      acts = new Map(v.player.map((m) => [m.uid, (L.smart ? smart : strongest)(m, v, dm)]));
+      acts = follow(s, v, dm);
     }
     const r = finish(s, x.uid, hp0);
     x.r.v += r.v; x.r.ko += r.ko; x.r.team += r.team; x.r.faint += r.faint; x.n++;

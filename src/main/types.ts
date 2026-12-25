@@ -83,6 +83,8 @@ export type MonSnap = {
   evoNeeds?: { move?: number; type?: number; into: string; level: number }[];
   /** false: moves tem só os golpes vistos e ainda podem faltar golpes (informação escondida desligada). */
   movesComplete?: boolean;
+  /** Só inimigos: golpes que a espécie pode ter neste nível, com o peso do jogo. Função para não entrar nas chaves de cache. */
+  pool?: () => import("./move-pool").PoolMove[];
   /** Itens segurados visíveis (id do modificador e pilhas), lidos do jogo. */
   items?: { id: string; count: number; stuck?: boolean; moveType?: number; berry?: number; name?: string; max?: number }[]; iconKey: string; iconFrame: string;
   /** Disfarce da habilidade Ilusão (o que o jogo mostra), ou null. */
